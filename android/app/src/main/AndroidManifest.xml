@@ -109,6 +109,15 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="false" />
 
+        <!-- The app icon's "Music" shortcut: opens the music player above on the Liked songs, or brings it to the front -->
+        <activity
+            android:name=".tools.RayMusicShortcutActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity="com.damirl.ray.musicshortcut"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
+
         <!-- The headset mic test (MicProbeActivity): adb only (android.permission.DUMP), debug builds only -->
         <activity
             android:name=".audio.MicProbeActivity"

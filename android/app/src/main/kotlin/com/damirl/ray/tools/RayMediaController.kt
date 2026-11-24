@@ -64,6 +64,8 @@ class RayMediaController(private val context: Context) {
         const val LOCKED_START = "Not playing yet: the phone is locked, and a song opened behind the lock screen " +
             "doesn't play; it opens and plays as soon as the user unlocks the phone (within 5 minutes). Say only " +
             "this to the user: \"It starts as soon as you unlock the phone.\""
+        /** The signed-in user's Liked songs: what Ray plays for "play music" (tools/phone_mcp.py LIKED_SONGS). */
+        const val LIKED_SONGS = "https://music.youtube.com/watch?list=LM"
         private const val AUTOSTART_MS = 300_000L            // long enough to take the phone out and unlock it
         private val PLAYABLE = Regex("""^https://(music\.|www\.|m\.)?youtube\.com/.*|^https://youtu\.be/.*""")
     }

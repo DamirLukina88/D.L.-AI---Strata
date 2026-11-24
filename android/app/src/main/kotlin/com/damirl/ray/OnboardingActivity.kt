@@ -334,6 +334,10 @@ fun PermissionsDashboard(
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
         }
 
+        // which build this is (app/build.gradle.kts: 1.0.<date>-<commit>), readable without ADB
+        Text("Version ${BuildConfig.VERSION_NAME}", color = StrataInkMuted, fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally))
+
         Spacer(modifier = Modifier.height(8.dp))
     }
 }

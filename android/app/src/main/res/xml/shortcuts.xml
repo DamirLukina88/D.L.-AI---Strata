@@ -12,4 +12,16 @@
             android:targetPackage="com.damirl.ray"
             android:targetClass="com.damirl.ray.OnboardingActivity" />
     </shortcut>
+    <!-- Ray's lock-screen music player on the Liked songs, without asking Ray (RayMusicShortcutActivity) -->
+    <shortcut
+        android:shortcutId="music"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_music"
+        android:shortcutShortLabel="@string/shortcut_music_short"
+        android:shortcutLongLabel="@string/shortcut_music_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.damirl.ray"
+            android:targetClass="com.damirl.ray.tools.RayMusicShortcutActivity" />
+    </shortcut>
 </shortcuts>

@@ -1,4 +1,6 @@
 import java.net.URI
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Properties
 import java.util.zip.ZipFile
 
@@ -14,6 +16,20 @@ if (secretsFile.exists()) {
     secrets.load(secretsFile.inputStream())
 }
 
+/** The build time in [pattern] (local time). */
+fun buildStamp(pattern: String): String =
+    LocalDateTime.now().format(DateTimeFormatter.ofPattern(pattern))
+
+/** The checkout's commit, short; null outside a git checkout. */
+fun gitShortSha(): String? = try {
+    providers.exec {
+        commandLine("git", "rev-parse", "--short", "HEAD")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().ifEmpty { null }
+} catch (e: Exception) {
+    null
+}
+
 android {
   namespace = "com.damirl.ray"
   compileSdk = 36
@@ -22,8 +38,10 @@ android {
     applicationId = "com.damirl.ray"
     minSdk = 28
     targetSdk = 35
-    versionCode = 1
-    versionName = "1.0"
+    // Every build says which one it is: versionName 1.0.<date>-<commit> (Settings > Apps and the Setup screen show
+    // it), versionCode the build hour yyMMddHH, so a newer build always installs over an older one
+    versionCode = buildStamp("yyMMddHH").toInt()
+    versionName = "1.0.${buildStamp("yyyyMMdd")}" + (gitShortSha()?.let { "-$it" } ?: "")
 
     // 64-bit ARM phones only: Vosk's native libraries for every other CPU added ~30 MB
     ndk { abiFilters += "arm64-v8a" }

@@ -6,4 +6,6 @@
     <string name="accessibility_service_description">Allows Ray Assistant to read screen content when requested.</string>
     <string name="shortcut_setup_short">Setup</string>
     <string name="shortcut_setup_long">Setup &amp; permissions</string>
+    <string name="shortcut_music_short">Music</string>
+    <string name="shortcut_music_long">Play Liked songs</string>
 </resources>
