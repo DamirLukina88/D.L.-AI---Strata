@@ -2,6 +2,7 @@
 expert cache keep the encoder's VRAM free and then starts it, later pictures use it as it is, an idle encoder stops and
 the cache takes its VRAM back, a POST /v1/vram reserve stacks on the encoder's share, and the engine's load never starts
 it on its own."""
+import contextlib
 import tempfile
 import time
 import unittest
@@ -23,6 +24,8 @@ class ElasticVision:
         self.dir = Path(d)
         self.rows = self.dir / "img.sve"
         self.rows.write_bytes(b"rows")
+
+    batch = staticmethod(contextlib.nullcontext)
 
     def alive(self):
         return self.up
