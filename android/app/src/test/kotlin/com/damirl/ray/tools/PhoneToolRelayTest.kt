@@ -87,6 +87,54 @@ class PhoneToolRelayTest {
         assertEquals(listOf("c1" to "done"), link.posted)
     }
 
+    // a long poll: the server held the request for its wait (the fake clock jumps 20 s per poll) and answered empty,
+    // so the next poll goes out at once; once the answers come back quickly, the relay waits pollMs between them again
+    @Test
+    fun aHeldEmptyAnswerIsFollowedAtOnce() = runTest {
+        var clock = 0L
+        var held = 3
+        val link = object : PhoneRelayLink {
+            var polls = 0
+            override fun pending(): PhoneToolCall? {
+                polls++
+                if (held > 0) { held--; clock += 20_000 }
+                return null
+            }
+            override fun post(id: String, result: String) {}
+        }
+        val relay = PhoneToolRelay(link, { _, _ -> "" }, 1000, StandardTestDispatcher(testScheduler), nowMs = { clock })
+        val job = launch { relay.run() }
+        runCurrent()
+        assertEquals("three held polls, then one quick one that waits", 4, link.polls)
+        advanceTimeBy(1001)
+        runCurrent()
+        assertEquals(5, link.polls)
+        job.cancelAndJoin()
+    }
+
+    // a server without ?wait answers at once: the relay never asks more often than once per pollMs (300 ms of the
+    // second went to the request, 700 ms are waited)
+    @Test
+    fun aQuickEmptyAnswerWaitsTheRestOfPollMs() = runTest {
+        var clock = 0L
+        val link = object : PhoneRelayLink {
+            var polls = 0
+            override fun pending(): PhoneToolCall? { polls++; clock += 300; return null }
+            override fun post(id: String, result: String) {}
+        }
+        val relay = PhoneToolRelay(link, { _, _ -> "" }, 1000, StandardTestDispatcher(testScheduler), nowMs = { clock })
+        val job = launch { relay.run() }
+        runCurrent()
+        assertEquals(1, link.polls)
+        advanceTimeBy(650)
+        runCurrent()
+        assertEquals(1, link.polls)
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(2, link.polls)
+        job.cancelAndJoin()
+    }
+
     @Test
     fun stopsPollingWhenTheTurnEnds() = runTest {
         val link = FakeLink()

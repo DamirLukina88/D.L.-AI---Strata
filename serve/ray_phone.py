@@ -14,6 +14,7 @@ from serve.late import server as _server
 class PhoneBridge:
     def __init__(self):
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)    # a call was enqueued: a long poll (wait_pending_call) wakes
         self.pending_calls: dict[str, dict] = {}
         self.last_seen = 0.0
         self.is_connected = False
@@ -39,6 +40,7 @@ class PhoneBridge:
             ev = threading.Event()
             entry = {"id": call_id, "tool": tool, "args": args, "created": time.time(), "event": ev, "result": None, "dispatched": False}
             self.pending_calls[call_id] = entry
+            self.changed.notify_all()
         finished = ev.wait(timeout)
         with self.lock:
             res_entry = self.pending_calls.pop(call_id, None)
@@ -58,6 +60,28 @@ class PhoneBridge:
                 entry["dispatched"] = True
                 return {"id": entry["id"], "tool": entry["tool"], "args": entry["args"]}
         return None
+
+    LONG_POLL_TICK_S = 1.5
+
+    def wait_pending_call(self, timeout: float, tick=None) -> dict | None:
+        """A long poll: pop_pending_call(), waiting up to `timeout` s for a call to be enqueued, so the phone asks a few
+        times a minute instead of every 1-2 s and gets a call at once.  Every LONG_POLL_TICK_S of the wait the phone's
+        heartbeat is kept fresh (it never looks gone, get_status / enqueue_call) and `tick()` runs outside the lock: a
+        True from it ends the wait early (the PC's clipboard changed: the answer carries it)."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            call = self.pop_pending_call()
+            if call is not None:
+                return call
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            with self.lock:
+                if not any(not e.get("dispatched") for e in self.pending_calls.values()):
+                    self.changed.wait(min(left, self.LONG_POLL_TICK_S))
+            self.report_heartbeat()
+            if tick is not None and tick():
+                return None
 
     def post_result(self, call_id: str, result: str) -> bool:
         with self.lock:

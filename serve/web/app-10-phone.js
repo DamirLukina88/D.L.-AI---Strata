@@ -690,21 +690,31 @@ function runPhoneToolAsync(p) {
 function startPhoneCompanionBridge() {
   if (phoneBridgePollerRunning) return;
   phoneBridgePollerRunning = true;
-  let heartbeatTick = 0;
+  let lastStatusAt = 0;
+  // A long poll: the server holds the request until a call is waiting (or the PC's clipboard changed) and answers
+  // after PHONE_WAIT_S at the latest, so the page asks a few times a minute, not every 1.5 s.  An empty answer that
+  // came back sooner than POLL_MIN_MS (a server without ?wait, or an error) is followed by a pause, so the rate is
+  // never higher than the old 1.5 s poll.
+  const PHONE_WAIT_S = 20;
+  const POLL_MIN_MS = 1500;
 
   async function pollLoop() {
     if (typeof window === "undefined" || !window.RayAndroid) {
       phoneBridgePollerRunning = false;
       return;
     }
+    const started = Date.now();
+    let gotCall = false;
     try {
-      if (++heartbeatTick % 10 === 1) {
+      if (started - lastStatusAt >= 15000) {
+        lastStatusAt = started;
         fetch("api/phone/status", { method: "POST", headers: headers(true), body: "{}" }).catch(() => {});
       }
-      const r = await fetch("api/phone/tool/pending", { headers: headers() });
+      const r = await fetch("api/phone/tool/pending?wait=" + PHONE_WAIT_S, { headers: headers() });
       if (r.ok) {
         const data = await r.json();
         if (data && data.pending) {
+          gotCall = true;
           const p = data.pending;
           let toolRes = "";
           try {
@@ -732,7 +742,7 @@ function startPhoneCompanionBridge() {
         }
       }
     } catch (_) {}
-    setTimeout(pollLoop, 1500);
+    setTimeout(pollLoop, gotCall ? 0 : Math.max(0, POLL_MIN_MS - (Date.now() - started)));
   }
   pollLoop();
 }

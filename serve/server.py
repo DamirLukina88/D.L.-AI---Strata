@@ -400,6 +400,34 @@ class BadBody(Exception):
         self.status = status
 
 
+PHONE_LONG_POLL_MAX_S = 20.0     # the longest a phone's pending request is held (under the 30 s heartbeat limit)
+
+
+def phone_clipboard_from_klipper() -> bool:
+    """The desktop clipboard (KDE Klipper) into PHONE_BRIDGE.clipboard when it has newer content, for the phone's next
+    pending answer.  True when it changed."""
+    try:
+        res = subprocess.run(
+            ["qdbus6", "org.kde.klipper", "/klipper", "org.kde.klipper.klipper.getClipboardContents"],
+            capture_output=True, text=True, timeout=0.8
+        )
+        if res.returncode == 0 and res.stdout:
+            ktxt = res.stdout.strip()
+            khash = hashlib.sha256(ktxt.encode("utf-8")).hexdigest()
+            with PHONE_BRIDGE.lock:
+                if ktxt and khash != PHONE_BRIDGE.clipboard.get("hash"):
+                    PHONE_BRIDGE.clipboard = {
+                        "text": ktxt,
+                        "hash": khash,
+                        "source": "desktop",
+                        "updated_ms": int(time.time() * 1000)
+                    }
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 def make_handler(svc: Service):
     class Handler(BaseHTTPRequestHandler):
         timeout = PEER_STALL_S
@@ -972,26 +1000,17 @@ def make_handler(svc: Service):
                 if not self._authorized():                   # the key always (see the POST side)
                     return
                 PHONE_BRIDGE.report_heartbeat()
-                call = PHONE_BRIDGE.pop_pending_call()
-                # Check if desktop clipboard has newer content from KDE Klipper
+                # ?wait=N (at most PHONE_LONG_POLL_MAX_S): a long poll, the answer comes when a call is waiting, the
+                # PC's clipboard changed or N s passed; without it the answer is at once, as before
                 try:
-                    res = subprocess.run(
-                        ["qdbus6", "org.kde.klipper", "/klipper", "org.kde.klipper.klipper.getClipboardContents"],
-                        capture_output=True, text=True, timeout=0.8
-                    )
-                    if res.returncode == 0 and res.stdout:
-                        ktxt = res.stdout.strip()
-                        khash = hashlib.sha256(ktxt.encode("utf-8")).hexdigest()
-                        with PHONE_BRIDGE.lock:
-                            if ktxt and khash != PHONE_BRIDGE.clipboard.get("hash"):
-                                PHONE_BRIDGE.clipboard = {
-                                    "text": ktxt,
-                                    "hash": khash,
-                                    "source": "desktop",
-                                    "updated_ms": int(time.time() * 1000)
-                                }
-                except Exception:
-                    pass
+                    wait = float((parse_qs(urlsplit(self.path).query).get("wait") or ["0"])[0])
+                except ValueError:
+                    wait = 0.0
+                wait = min(max(wait, 0.0), PHONE_LONG_POLL_MAX_S) if wait == wait else 0.0
+                call = PHONE_BRIDGE.pop_pending_call()
+                clip_changed = phone_clipboard_from_klipper()      # the desktop clipboard has newer content (KDE Klipper)
+                if call is None and wait > 0 and not clip_changed:
+                    call = PHONE_BRIDGE.wait_pending_call(wait, tick=phone_clipboard_from_klipper)
                 with PHONE_BRIDGE.lock:
                     clip = dict(PHONE_BRIDGE.clipboard) if PHONE_BRIDGE.clipboard.get("text") else None
                 resp = {"pending": call}

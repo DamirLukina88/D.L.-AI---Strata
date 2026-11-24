@@ -18,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
@@ -65,13 +66,19 @@ class HttpPhoneRelayLink(
 
     companion object {
         const val PENDING_PATH = "/v1/ray/phone/pending"
+        // a long poll: the server holds the pending request until a call is waiting, the PC's clipboard changed or this
+        // many seconds passed (serve/server.py PHONE_LONG_POLL_MAX_S), instead of an answer every 1-2 s
+        const val LONG_POLL_WAIT_S = 20L
         const val RESULT_PATH = "/v1/ray/phone/result"
         private const val REPROBE_INTERVAL_MS = 10_000L
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 
-    // a stalled mobile link mustn't hold the relay: the next poll goes out instead (shares the app's connections)
+    // a stalled mobile link mustn't hold the relay: the next poll goes out instead (shares the app's connections).
+    // The pending request may be held by the server for LONG_POLL_WAIT_S, so it gets that and 10 s more; a result
+    // post keeps the short limit
     private val client = network.okHttpClient.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
+    private val pollClient = network.okHttpClient.newBuilder().callTimeout(LONG_POLL_WAIT_S + 10, TimeUnit.SECONDS).build()
     @Volatile private var lastProbeMs = 0L
 
     override fun pending(): PhoneToolCall? {
@@ -83,8 +90,8 @@ class HttpPhoneRelayLink(
             runBlocking { network.reproveLan() }
         }
         return try {
-            val request = network.newAuthenticatedRequestBuilder(PENDING_PATH).get().build()
-            client.newCall(request).execute().use { r ->
+            val request = network.newAuthenticatedRequestBuilder("$PENDING_PATH?wait=$LONG_POLL_WAIT_S").get().build()
+            pollClient.newCall(request).execute().use { r ->
                 if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
                 parsePendingCall(r.body?.string().orEmpty(), context)
             }
@@ -120,7 +127,8 @@ class PhoneToolRelay(
     private val link: PhoneRelayLink,
     private val execute: (String, JSONObject) -> String,
     private val pollMs: Long = POLL_MS,
-    private val io: CoroutineDispatcher = Dispatchers.IO
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
 
     companion object {
@@ -163,6 +171,7 @@ class PhoneToolRelay(
         VoiceTrace.event("relay_start")
         try {
             while (isActive) {
+                val askedAt = nowMs()
                 val call = try {
                     polls++
                     link.pending()
@@ -173,7 +182,11 @@ class PhoneToolRelay(
                     null
                 }
                 if (call == null) {
-                    delay(pollMs)
+                    // a long poll that was held comes back empty after its wait: ask again at once.  An empty answer
+                    // sooner than pollMs (a server without ?wait, a failed request) waits out the rest, so the rate is
+                    // never higher than one poll per pollMs
+                    val left = pollMs - (nowMs() - askedAt)
+                    if (left > 0) delay(left) else yield()
                 } else {
                     calls++
                     withContext(NonCancellable) { serve(call) }
