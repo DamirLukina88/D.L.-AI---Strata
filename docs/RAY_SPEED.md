@@ -83,7 +83,7 @@ RAM lendable prompt slots with `0` file blob reads), and LACT GPU settings (`280
 RX 7600 XT 16 GB at 2500 MHz / 150 W / -50 mV, Ryzen 5 3600, 31 GiB RAM, ROCm 10.1 with Arch's `libamdhip64`.
 Qwen: Coder IQ1_M, the live config, `tools/strata_bench.py --long --runs 2`; prompt rows from `tools/ab_engine.py`.
 
-| Qwen3.8-Flash-Next Coder IQ1_M | 0.1.44.1 (before) | 0.1.65+ray | 0.1.66+ray (live) |
+| Qwen3.8-Flash-Next Coder IQ1_M | 0.1.44.1 (before) | 0.1.65+ray | 0.1.66+ray |
 | :--- | ---: | ---: | ---: |
 | 4K prompt ingestion | 339.6 tok/s | 672.6 | 672.5 |
 | 16K prompt ingestion | 366.2 tok/s | 857.0 | 863.1 |
@@ -109,3 +109,22 @@ config caps the experts at 9.0 GB VRAM / 6.7 GB RAM. Hy4-Flash keeps its expert 
 which engine 0.1.64 ignored in the 2026-11-21 trial and ran out of memory with 25 GB); it was run inside a systemd
 scope with `MemoryMax=24G`, peak 22.7 GB including page cache.
 
+Inkling 2 Mini was removed from this PC on 2026-11-23 (models, engines and configs). As Ray's model on a Tetris task
+it took 67 requests, median 97 s each (3 h 57 min in all), without finishing: its engine reads the whole conversation
+again on every request (about 160 s at 50K tokens), and past ~40K tokens its KV cache spilled from VRAM to host memory.
+The game it wrote stopped spawning pieces after the first few. Qwen3.8 Coder IQ1_M stays Ray's model.
+
+## Engine 0.1.67 (2026-11-24)
+
+Same PC and config; `tools/ab_engine.py`, one engine start per arm, 4 rounds alternating, greedy, medians.
+
+| Coder IQ1_M | 0.1.66+ray | 0.1.67+ray (live) |
+| :--- | ---: | ---: |
+| Short chats, decode | 28.8-37.0 tok/s | 29.9-38.2 tok/s |
+| 4K prompt: reading / decode | 627 / 30.1 tok/s | 623 / 28.0 tok/s |
+| 16K prompt: reading / decode | 839 / 36.5 tok/s | 844 / 35.0 tok/s |
+| Quality (4,995 positions) | reference | 100.00 % top-1, KL 0 |
+
+The decode differences are inside the spread between rounds of one build. The engine needs about 21 GiB of available
+RAM when it starts (17.1 GiB of experts plus 4 GiB headroom): with less it keeps only part of them in RAM and reads the
+rest from the SSD (a start at 18.8 GiB, with Gradle's daemons still holding 4.3 GB, kept 14.6 GiB in RAM).

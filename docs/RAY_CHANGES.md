@@ -7,8 +7,8 @@ How this fork follows upstream Strata releases, what was ported, and the communi
 The inference engine is Strata, configured and optimized for AMD RDNA3 (ROCm/HIP). This fork last merged upstream as a
 whole at v0.1.44.1 (2026-10-15). Later upstream releases are reviewed against this PC (AMD Ryzen 5 3600, 32 GB RAM,
 Radeon RX 7600 XT 16 GB `gfx1102`, CachyOS, ROCm) and only the fixes that apply are ported by hand, so the engine read
-`0.1.44.1+0.2.12-fixes` until 2026-11-23; since then the engine is upstream's v0.2.20 tree with this fork's few
-changes on top (branch `ray-engine-66`, below). The reviews live in the shared memory store (project `strata`, pages
+`0.1.44.1+0.2.12-fixes` until 2026-11-23; since then the engine is upstream's own tree with this fork's few
+changes on top (v0.2.21 on branch `ray-engine-67` since 2026-11-24, below). The reviews live in the shared memory store (project `strata`, pages
 named `upstream-v0-2-*-review-*`); they are not part of this repository.
 
 ## Releases reviewed and ported
@@ -129,6 +129,28 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   runtime takes 14 MiB against a 4 MiB slack) and, new in 0.1.66, `pool_determinism` for Q4_K gate/up with Q4_0 down
   on the CPU path (Ryzen 5 3600). The old engine and config stay as the way back
   (`engines/ray-0.1.44.1`, `strata-coder-iq1_m.json.bak-20261122-pre0165`).
+- **0.2.21 (2026-11-24), engine, switched 2026-11-24:** branch `ray-engine-67` is upstream v0.2.21 with the same five
+  commits as `ray-engine-66` on top (the bf16 state codec, the GENI / `--cvec` / STOP fixes, the two Qwen3.6 fixes and
+  two test / build fixes); all five applied unchanged. Upstream's #6833 (an agent's older conversation snapshot, a prefix
+  of the newer one, is dropped instead of written to the SSD tier) sits next to the codec in the conversation cache;
+  the codec, file, spill and cache tests pass with both (59, 223, 150 and 14,408 checks). Upstream's fix of our report
+  #6754 makes `pool_determinism` pass on the Ryzen 5 3600 again. Installed as `engines/ray-0.1.67/strata`
+  (`0.1.67+ray`), same build options. Against 0.1.66 on the live config (data disk `ab-0.2.21/run-1636`): the same
+  answers (4,995 positions, 100.00 % top-1, KL 0, perplexity 5.193 for both), prompt reading the same (623 / 844 against
+  627 / 839 tok/s at 4K / 16K), decode within the round-to-round spread (chats +3 to +4 %, 4K -7 %, 16K -4 %, medians of
+  4 rounds; the rounds spread 27-32 and 34-42 tok/s), 10 of 10 starts. On HIP, 0.1.67 goes back to 0.1.65's adaptive
+  expert values for a cache holding 15-65 % of the experts (#6791, `STRATA_ADAPT_MID=1` keeps 0.1.66's); measured on
+  0.1.66 here at 26.9 %, the two sets are level (+0.4 % over five requests, data disk `adapt-20261124/run-1451`).
+  Known upstream failures on this PC: `conversation_copy_streams_test` (the card's first copy stream takes 148 MiB
+  against 16 MiB; the test is unchanged since v0.2.20) and four side programs that do not link (`pinned_shared_test`,
+  `strata-concurrent`, `strata-load`, `strata-overlap`: `expert_layout()` missing; upstream builds only `strata`). The
+  way back: `strata-coder-iq1_m.json.bak-20261124-0166`.
+- **0.2.21, serve part (2026-11-24):** three changes. An engine that dies three times in ten minutes is not started
+  again for a while, and the 503 names its last error line and its log (#6896 #6830 #6849, with upstream's plain
+  "could not be started" for a missing engine program, #735). A request's pictures stay in the encoder's cache from
+  encoding until the combined file is copied, and a picture the reader cannot open is converted and tried once more
+  (PR #4264); this server's `prepare()` is older than upstream's, so the same change was made by hand. Not ported:
+  per-key API limits (#5004), the DSpark slot choice and Inkling's own changes (not used here).
 - **0.2.18-0.2.20, serve part (2026-11-23):** Inkling-2-Mini and Hy4-Flash run through this server and the web app's
   model menu: upstream's `serve/hy4_kind.py`, `hy4_dialect.py`, `inkling_kind.py`, `inkling_dialect.py` and
   `toolformat.py`, the output parser picked by the chat template, pictures handed to the engine as files, each

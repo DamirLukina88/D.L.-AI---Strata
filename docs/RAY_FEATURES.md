@@ -199,6 +199,8 @@ Listen to responses hands-free without third-party audio streaming:
 - **Speed and pitch:** the sliders in About work for the server voice and the browser voice. Piper has no pitch setting, so pitch is made by playing the speech faster, which was asked from the server that much slower, so the pace stays at the Speed setting. The default pitch is 1.5.
 - **Natural Speech Cleaner (`cleanForSpeech`):** strips markdown, emojis, code blocks, box borders, and converts math, units, and symbols to natural spoken words.
 - **Mobile Keep-Alive & Controls:** Android Screen WakeLock and MediaSession notification drawer controls (play, pause, stop).
+- **Music without asking Ray:** long-press the Ray icon and pick *Music*: Ray's lock-screen player opens on the Liked songs (what Ray plays for "play music"); when it is already open it only comes to the front. The app's version (`1.0.<date>-<commit>`) is on the Setup screen.
+- **Phone tools without constant polling:** the app's background relay and the web page ask the server for pending phone tools with a long poll (`?wait=20`): the server holds the request until Ray calls a phone tool or the PC's clipboard changes, so an idle phone asks about three times a minute instead of every 2 s (the relay) or 1.5 s (the page). A server without the change is asked no more often than before.
 
 ### 5. Home Assistant Smart Home MCP Server
 A built-in Model Context Protocol (MCP) server (`tools/homeassistant_mcp.py`) exposes your smart home to the coding agent (the Code tab and the terminal CLI). It runs here with lights on Tuya smart plugs, a Gree air conditioner, a Bambu Lab A1 3D printer and two Xiaomi cameras:
