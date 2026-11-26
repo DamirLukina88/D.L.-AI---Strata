@@ -235,7 +235,8 @@ class VoiceDrawerController(private val context: Context, private val scope: Cor
             probeJob?.join()                                // the route the drawer is probing while you speak
             val relay = launch { phoneRelay.run() }         // a child: closing the drawer stops it too
             var accumulated = ""
-            var spokenFrom = 0          // read aloud: only what follows the last tool call (see below)
+            var spokenFrom = 0          // what is still to be read aloud starts here (see the tool call below)
+            var spokeEarly = false      // a line before a tool was said while the tool ran
             var failed = false
             for (attempt in 0..1) {
                 var received = false
@@ -267,9 +268,16 @@ class VoiceDrawerController(private val context: Context, private val scope: Cor
                                 lastTool = piece.name
                                 toolCalls++
                                 VoiceTrace.event("answer_tool", "name" to piece.name)
-                                // the line before a tool ("Searching YouTube Music for it...") fills the silence in the
-                                // web app, which reads as it streams; the drawer speaks once at the end, so it was only
-                                // extra talk before the confirmation
+                                // the line before a tool ("Let me check tomorrow's forecast.") is said at once and fills
+                                // the wait (the weather took 47 s, 2026-11-26); not before a music tool, whose result
+                                // is the one sentence to say ("Searching YouTube Music for it..." was only extra talk
+                                // before the confirmation, 2026-11-03)
+                                val early = lineBeforeTool(accumulated, spokenFrom, piece.name)
+                                if (early != null && !closed && !silent) {
+                                    AudioPlaybackService.startSpeaking(context, early, append = true)
+                                    spokeEarly = true
+                                    VoiceTrace.event("speak_early", "chars" to early.length, "tool" to piece.name)
+                                }
                                 spokenFrom = accumulated.length
                                 activeToolNote = toolNote(piece.name)
                             }
@@ -301,15 +309,27 @@ class VoiceDrawerController(private val context: Context, private val scope: Cor
             phase = VoicePhase.IDLE
             status = "Tap the mic to ask again"
 
-            val spoken = accumulated.substring(spokenFrom).ifBlank { accumulated }
+            val rest = accumulated.substring(spokenFrom)
+            val spoken = if (spokeEarly) rest else rest.ifBlank { accumulated }
             VoiceTrace.event("answer_done", "chars" to accumulated.length, "spoken_chars" to spoken.length,
                 "ms" to System.currentTimeMillis() - askedAt,
                 "text" to if (com.damirl.ray.BuildConfig.DEBUG) spoken.take(400) else null)
             val speaks = spoken.isNotBlank() && !closed && !silent
             if (speaks) {
-                AudioPlaybackService.startSpeaking(context, spoken)
+                // after the line before the tool, if that is still being said
+                AudioPlaybackService.startSpeaking(context, spoken, append = spokeEarly)
             }
-            com.damirl.ray.tools.RayMusicActivity.releaseTurn(context, spoke = speaks, why = "answered")
+            com.damirl.ray.tools.RayMusicActivity.releaseTurn(context, spoke = speaks || spokeEarly, why = "answered")
         }
     }
+}
+
+/** The tools whose result is the one sentence to say (RayMediaController.SHORT): no line before them. */
+private val QUIET_BEFORE = listOf("phone_play_music", "phone_control_media")
+
+/** What Ray wrote since [spokenFrom] in [accumulated], to say as the tool [toolName] starts; null if nothing is to be
+ *  said (only blanks, or a music tool, also when the server names it "phone__phone_play_music"). */
+internal fun lineBeforeTool(accumulated: String, spokenFrom: Int, toolName: String): String? {
+    if (QUIET_BEFORE.any { toolName == it || toolName.endsWith("__$it") }) return null
+    return accumulated.substring(spokenFrom.coerceIn(0, accumulated.length)).trim().ifBlank { null }
 }
