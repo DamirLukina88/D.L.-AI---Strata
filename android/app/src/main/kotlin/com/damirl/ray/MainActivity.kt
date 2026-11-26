@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         com.damirl.ray.assistant.WakeWord.startIfOn(this)     // "Ok Ray", if it is switched on
         com.damirl.ray.tools.PhoneToolRelay.ensureBackgroundRelay(this)
+        com.damirl.ray.assistant.HeadsetRoute.repairAsync(this)  // another app's "always" default for the headset button
 
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.dark(

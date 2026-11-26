@@ -36,6 +36,13 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- HeadsetRoute: which app the headset's voice button reaches -->
+        <intent>
+            <action android:name="android.intent.action.VOICE_COMMAND" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+        </intent>
     </queries>
 
     <application
@@ -137,15 +144,6 @@
             android:turnScreenOn="true"
             android:exported="true">
             <intent-filter android:priority="1000">
-                <action android:name="android.intent.action.VOICE_COMMAND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.VOICE" />
-            </intent-filter>
-            <intent-filter android:priority="1000">
-                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.VOICE_ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
@@ -154,6 +152,42 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- A Bluetooth headset's voice button (VOICE_COMMAND, sent by the Bluetooth app) and VOICE_SEARCH_HANDS_FREE
+             open the trampoline through one of these two aliases; exactly one is on.  An "always open with" default
+             another app holds for them (the Google app set one on its own, 2026-11-26) makes Android skip Ray, and
+             no adb or settings screen on HyperOS clears it; HeadsetRoute switches to the other alias, which changes
+             the set of apps that can answer, and Android drops a default whose set has changed -->
+        <activity-alias
+            android:name=".assistant.HeadsetVoiceA"
+            android:targetActivity=".assistant.RayAssistTrampolineActivity"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.VOICE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".assistant.HeadsetVoiceB"
+            android:targetActivity=".assistant.RayAssistTrampolineActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.VOICE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name=".audio.AudioPlaybackService"

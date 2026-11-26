@@ -51,6 +51,7 @@ class RayVoiceInteractionService : VoiceInteractionService() {
         com.damirl.ray.audio.BluetoothMic.init(this)               // the headset profile, before the first press
         com.damirl.ray.tools.PhoneToolRelay.ensureBackgroundRelay(this)
         VoiceTrace.event("assist_ready")
+        HeadsetRoute.repairAsync(this)                             // the headset's voice button reaches Ray
         setupMediaSession()
     }
 
