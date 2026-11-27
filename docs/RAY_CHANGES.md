@@ -145,6 +145,14 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   against 16 MiB; the test is unchanged since v0.2.20) and four side programs that do not link (`pinned_shared_test`,
   `strata-concurrent`, `strata-load`, `strata-overlap`: `expert_layout()` missing; upstream builds only `strata`). The
   way back: `strata-coder-iq1_m.json.bak-20261124-0166`.
+- **0.2.22, 0.2.23 (2026-11-25, 2026-11-27), serve part (2026-11-27):** two fixes. `/v1/responses` sends a keep-alive
+  while a custom tool call (Codex `apply_patch`) is written; before, the stream was silent for the whole call (#7132,
+  upstream's test: longest gap under 2 s on a 4.8 s call). The note written when the engine dies no longer blames RAM
+  for a crash the system reports (SIGSEGV, SIGILL, SIGBUS, SIGFPE, a Windows crash code); RAM is named only when the
+  engine's log says so or the kernel killed it (#7245). Nothing else applies to this PC: almost all of both releases is
+  Inkling-2-Mini, other cards and the desktop app. The GGUF stage-pool overrun fix (`34cf13848`) is for a Windows-only
+  start-up path, and the 4-row CPU dot kernels (`5bafbe3bc`) exist only for Q8_0, Q4_K and IQ4_XS experts. The engine
+  stays on `ray-engine-67`.
 - **0.2.21, serve part (2026-11-24):** three changes. An engine that dies three times in ten minutes is not started
   again for a while, and the 503 names its last error line and its log (#6896 #6830 #6849, with upstream's plain
   "could not be started" for a missing engine program, #735). A request's pictures stay in the encoder's cache from
