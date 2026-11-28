@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#0b0d10">
 <link rel="stylesheet" href="web/tokens.css?v=20261103">
 <link rel="stylesheet" href="web/components.css?v=20261103">
-<link rel="stylesheet" href="web/app.css?v=20261102-ws-select">
+<link rel="stylesheet" href="web/app.css?v=20261126-files">
 <script>
   // the theme before the first paint: default dark for D.L. AI
   try {
@@ -458,7 +458,7 @@
       </svg>
       <div class="ws-dropzone__text">
         <strong>Tap here or drop files to upload to workspace</strong>
-        <span class="muted small">Saved directly on server &bull; Auto-overwrites duplicates</span>
+        <span class="muted small">Saved directly on server &bull; Auto-overwrites duplicates &bull; Deleted files go to the trash</span>
       </div>
       <label class="st-btn st-btn--secondary ws-upload-btn">
         <span>Browse files to upload</span>
@@ -469,14 +469,31 @@
     <div class="ws-toolbar">
       <input type="text" class="st-input ws-search" id="ws-search" placeholder="Search workspace files&hellip;">
       <span class="muted small ws-count" id="ws-count">0 files</span>
+      <button type="button" class="st-btn st-btn--secondary st-btn--sm ws-tool-btn" id="ws-new-folder-btn" title="New folder">
+        <svg class="st-icon st-icon--sm"><use href="web/sprite.svg?v=20261126-files#i-folder-plus"/></svg><span>New folder</span></button>
+      <button type="button" class="st-btn st-btn--secondary st-btn--sm ws-tool-btn" id="ws-trash-btn" title="Trash: deleted files, restorable for 30 days">
+        <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-trash"/></svg><span>Trash</span>
+        <span class="ws-trash-count" id="ws-trash-count" hidden>0</span></button>
     </div>
-    <!-- shown while files are ticked: download them all at once (each as its own file) -->
+    <!-- shown while files or folders are ticked: one file downloads as itself, more (or a folder) as one zip -->
     <div class="ws-selbar" id="ws-selbar" hidden>
       <span class="ws-selbar__count" id="ws-sel-count">0 selected</span>
-      <button type="button" class="st-btn st-btn--primary st-btn--sm" id="ws-sel-download">
-        <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-download"/></svg><span>Download</span></button>
-      <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="ws-sel-clear">Clear</button>
+      <div class="ws-selbar__actions">
+        <button type="button" class="st-btn st-btn--primary st-btn--sm" id="ws-sel-download" title="Download (several items as one zip)">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-download"/></svg><span>Download</span></button>
+        <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="ws-sel-move" title="Move to another folder">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg?v=20261126-files#i-move"/></svg><span>Move</span></button>
+        <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="ws-sel-copy" title="Copy to another folder">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-copy"/></svg><span>Copy</span></button>
+        <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="ws-sel-rename" title="Rename">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg?v=20261126-files#i-edit"/></svg><span>Rename</span></button>
+        <button type="button" class="st-btn st-btn--secondary st-btn--sm ws-danger" id="ws-sel-delete" title="Delete (to the trash)">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-trash"/></svg><span>Delete</span></button>
+        <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="ws-sel-clear">Clear</button>
+      </div>
     </div>
+    <!-- shown while a row is dragged (desktop): drop here to move it to the top of the workspace -->
+    <div class="ws-root-drop" id="ws-root-drop">Drop here to move to the workspace root</div>
 
     <div class="table-wrap ws-table-wrap">
       <table class="st-table ws-table">
@@ -783,7 +800,7 @@
 <script src="web/app-06-access.js?v=20261115-split"></script>
 <script src="web/app-07-monitor.js?v=20261115-split"></script>
 <script src="web/app-08-settings.js?v=20261115-split"></script>
-<script src="web/app-09-workspace.js?v=20261115-split"></script>
+<script src="web/app-09-workspace.js?v=20261126-files"></script>
 <script src="web/app-10-phone.js?v=20261124-longpoll"></script>
 <script src="web/app.js?v=20261115-split"></script>
 </body>

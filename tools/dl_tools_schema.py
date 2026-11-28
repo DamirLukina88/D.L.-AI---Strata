@@ -132,6 +132,50 @@ DL_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "manage_files",
+            "description": "Delete (to a restorable trash), restore, move, copy, rename, batch-rename, make folders, zip or unzip files in the workspace or the server workspace. Use it instead of rm, mv or cp: a deleted item can be restored for 30 days. Name clashes keep both unless on_conflict says otherwise.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["trash", "restore", "list_trash", "move", "copy", "rename", "batch_rename", "mkdir", "zip", "unzip"],
+                        "description": "trash = delete restorably; restore takes trash ids from list_trash."
+                    },
+                    "paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Files or folders (relative to the workspace, or absolute). For restore: trash ids. For rename, mkdir and unzip: one path."
+                    },
+                    "destination": {
+                        "type": "string",
+                        "description": "move/copy: the target folder; unzip: the folder to unpack into (default: next to the archive); zip: the .zip file to write."
+                    },
+                    "new_name": {
+                        "type": "string",
+                        "description": "rename: the new name (a name, not a path)."
+                    },
+                    "find": {"type": "string", "description": "batch_rename: text to find in each name."},
+                    "replace": {"type": "string", "description": "batch_rename: what replaces it."},
+                    "regex": {"type": "boolean", "description": "batch_rename: find is a regular expression."},
+                    "pattern": {
+                        "type": "string",
+                        "description": "batch_rename instead of find: e.g. \"photo-{n:03}\"; {name} = old name without extension, {n} = number, {ext} = extension (kept if left out)."
+                    },
+                    "start": {"type": "integer", "description": "batch_rename: first {n} (default 1)."},
+                    "on_conflict": {
+                        "type": "string",
+                        "enum": ["keep_both", "replace", "skip"],
+                        "description": "When the target name exists (default keep_both; replace moves the old one to the trash)."
+                    }
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "exa_web_search",
             "description": "Search the live web using Exa AI semantic search. Returns top webpage titles, URLs, and clean text summaries.",
             "parameters": {

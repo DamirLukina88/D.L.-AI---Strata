@@ -5,7 +5,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const SPRITE = "web/sprite.svg?v=20261017-stt";
+const SPRITE = "web/sprite.svg?v=20261126-files";
 const icon = (name, cls = "st-icon") => {
   if (name === "folder") {
     return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path opacity="0.25" d="M3 6C3 4.895 3.895 4 5 4H9.172C9.702 4 10.211 4.21 10.586 4.586L12.414 6.414C12.789 6.789 13.298 7 13.828 7H19C20.105 7 21 7.895 21 9V18C21 19.105 20.105 20 19 20H5C3.895 20 3 19.105 3 18V6Z" fill="currentColor"/><path d="M3 6C3 4.895 3.895 4 5 4H9.172C9.702 4 10.211 4.21 10.586 4.586L12.414 6.414C12.789 6.789 13.298 7 13.828 7H19C20.105 7 21 7.895 21 9V18C21 19.105 20.105 20 19 20H5C3.895 20 3 19.105 3 18V6Z"/></svg>`;
@@ -78,7 +78,12 @@ function toast(kind, title, text = "", ms = 3500, action = null) {
     if (e.target && e.target.tagName === "BUTTON") return;
     el.remove();
   };
-  $("toasts").appendChild(el);
+  // over an open modal dialog the page outside it is inert and behind its backdrop: a toast (and its Undo button)
+  // goes into the topmost dialog, and back to the page once none is open
+  const box = $("toasts");
+  const top = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  if (box.parentNode !== top) top.appendChild(box);
+  box.appendChild(el);
   setTimeout(() => { if (el.parentNode) el.remove(); }, ms);
 }
 

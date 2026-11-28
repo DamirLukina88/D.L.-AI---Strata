@@ -235,6 +235,7 @@ try:
         tool_context7_docs,
         tool_context7_resolve,
         tool_exa_web_search,
+        tool_manage_files,
         tool_replace_file_content,
         tool_run_command,
         tool_switch_workspace,
@@ -253,6 +254,7 @@ except ImportError:
         tool_context7_docs,
         tool_context7_resolve,
         tool_exa_web_search,
+        tool_manage_files,
         tool_replace_file_content,
         tool_run_command,
         tool_switch_workspace,
@@ -620,7 +622,7 @@ except ImportError:
 
 
 def dispatch_dl_tool(name: str, args: dict, workspace: Path, mode: str = "act", session_context: dict | None = None) -> str:
-    if mode == "plan" and name in ("write_to_file", "replace_file_content"):
+    if mode == "plan" and name in ("write_to_file", "replace_file_content", "manage_files"):
         return "Error: [PLAN MODE] File modifications are disabled. Research the codebase and present your implementation plan for approval before executing."
     refused = agent_boundary(name, args, workspace, session_context)
     if refused:
@@ -659,6 +661,8 @@ def dispatch_dl_tool(name: str, args: dict, workspace: Path, mode: str = "act", 
         return tool_write_to_file(args, workspace)
     elif name == "replace_file_content":
         return tool_replace_file_content(args, workspace)
+    elif name == "manage_files":
+        return tool_manage_files(args, workspace)
     elif name == "run_command":
         # an agent turn's detached command: what it leaves listening on a port is stopped at the end of the request
         bg = (session_context or {}).get("bg_listeners") if "user_text" in (session_context or {}) else None

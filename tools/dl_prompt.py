@@ -389,6 +389,7 @@ Active Workspaces:
 - Use the provided tools directly to inspect files, edit code, execute commands, and search:
   * Project Knowledge: `memory` (search, read, write, remember)
   * Files: `view_file`, `write_to_file`, `replace_file_content` (protected by active AST syntax & leak guardrails)
+  * Deleting, moving, renaming, zipping files: `manage_files` (a delete goes to a trash and can be restored), not rm or mv
   * Terminal & Tests: `run_command`
   * Web & Documentation: {web_docs_tools_hint()}
 - When starting work on a project with a wiki, search relevant decisions and preferences first.

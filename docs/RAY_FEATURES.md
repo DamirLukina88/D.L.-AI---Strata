@@ -217,6 +217,9 @@ A built-in Model Context Protocol (MCP) server (`tools/homeassistant_mcp.py`) ex
 **Always there.** Ray's own tools are in every request:
 - `run_command`, `view_file`, `write_to_file` and `replace_file_content` work on files and the shell in the workspace.
 - `switch_workspace` changes the folder he works in.
+- `manage_files` deletes (to a trash he can restore from), moves, copies, renames one or many files, makes folders,
+  zips and unzips, in his workspace and in the server workspace. A name clash keeps both unless he is told to replace
+  or skip; he cannot empty the trash. Not offered in Plan Mode, and it does not touch the memory store.
 - `memory` searches, reads and saves the shared memory store (`local_wiki` is an alias for it; with the store off it reads the project's `wiki/`).
 - `get_system_health` and `get_engine_status` report the PC and the engine.
 - `save_chat` and `clear_conversation` manage the conversation.
@@ -264,6 +267,13 @@ Separate from Ray, Strata has its own MCP server for installing and running the 
 
 ### 7. Workspace, JIT Model Loading & Remote Access
 - **Server File Workspace:** upload files by drag and drop, browse folder trees, stream and resume large downloads.
+  Tick files and folders to download them (several, or a folder, as one zip), move or copy them (a folder picker, or
+  drag a row onto a folder on a desktop), rename them (several at once by find and replace or a numbered pattern,
+  with a preview), make folders, unzip an archive, or delete them. Every row's ⋯ menu has the same actions. A delete
+  goes to the workspace's `.trash/` with an Undo, the Trash button restores items, and entries go for good after 30
+  days or when you empty the trash. When a name is taken you choose Replace (the old one goes to the trash), Keep both
+  or Skip, for one item or for all the rest. The older `/api/workspace/delete` route trashes too. The routes are in
+  `serve/ray_files.py` and the file work in `tools/dl_files.py`, which Ray's `manage_files` tool shares.
 - **JIT Model Loading & Memory Hygiene:** models load on demand and unload after 8 hours idle. `STRATA_DROP_CACHE_ON_EXIT=1` returns Linux page cache (20+ GB) immediately on exit.
 - **Zero-Port Remote Access:** Cloudflare Tunnel over QUIC publishes the app, authenticated via Cloudflare Access JWT.
 

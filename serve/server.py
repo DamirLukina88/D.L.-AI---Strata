@@ -161,6 +161,7 @@ from serve.ray_phone import (  # noqa: E402,F401
     safe_workspace_path,
     take_download_ticket,
 )
+from serve import ray_files  # noqa: E402
 from serve.engine_args import (  # noqa: E402,F401
     PARALLEL_MAX,
     _dir_writable,
@@ -1049,6 +1050,8 @@ def make_handler(svc: Service):
                     return
                 self._send_file_download(target)
                 return
+            if ray_files.handle_get(self, path):        # D.L. AI: the file manager's trash
+                return
             if path in ("/api/workspace/files", "/api/workspace"):
                 if not self._authorized():
                     return
@@ -1100,7 +1103,11 @@ def make_handler(svc: Service):
                 if not target or not target.is_file():
                     self._json(404, {"error": {"message": "file not found in workspace"}})
                     return
-                self._send_file_download(target)
+                try:
+                    self._send_file_download(target)
+                finally:
+                    if ticket:
+                        ray_files.after_download(target)     # a zip made for this one ticket
                 return
             if path == "/api/workspace/file":
                 if not self._authorized():
@@ -1391,6 +1398,8 @@ def make_handler(svc: Service):
                 except Exception as e:
                     self._json(500, {"error": {"message": f"failed to save file: {e}"}})
                 return
+            if ray_files.handle_post(self, path):       # D.L. AI: move, copy, rename, trash, zip, unzip
+                return
             if path in ("/api/workspace/delete", "/api/workspace/remove"):
                 if not self._own_page("workspace files can be deleted"):
                     return
@@ -1406,12 +1415,12 @@ def make_handler(svc: Service):
                 if not target or not target.exists():
                     self._json(404, {"error": {"message": "file not found"}})
                     return
+                # D.L. AI: to the trash (restorable for dl_files.TRASH_DAYS), not removed for good
                 try:
-                    if target.is_dir():
-                        shutil.rmtree(target)
-                    else:
-                        target.unlink()
-                    self._json(200, {"status": "ok", "deleted": filename})
+                    r = ray_files.dl_files.trash(WORKSPACE_DIR, [str(target.relative_to(WORKSPACE_DIR))])
+                    if r["errors"] or not r["done"]:
+                        raise OSError((r["errors"] or [{"error": "nothing deleted"}])[0]["error"])
+                    self._json(200, {"status": "ok", "deleted": filename, "trash_id": r["done"][0]["id"]})
                 except Exception as e:
                     self._json(500, {"error": {"message": f"failed to delete: {e}"}})
                 return

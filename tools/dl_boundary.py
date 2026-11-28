@@ -296,6 +296,13 @@ def agent_boundary(name: str, args: dict, workspace: Path, session_context: dict
         if _inside(p, store) and (name != "view_file" or _inside(p, store / "private") or _inside(p, store / ".memory")):
             return (f"Refused: {name} does not touch the memory store's files ({p}). " + use_memory
                     + (" Credentials: memory(action=\"env_list\")." if name == "view_file" else ""))
+    if name == "manage_files" and store is not None:
+        raw = args.get("paths") if isinstance(args.get("paths"), list) else [args.get("paths") or ""]
+        for path_str in [*raw, args.get("destination") or ""]:
+            p = Path(str(path_str)).expanduser()
+            p = p if p.is_absolute() else (workspace / p)
+            if _inside(p, store):
+                return f"Refused: manage_files does not touch the memory store's files ({p}). " + use_memory
     if name == "git_diff_audit" and not asked_git:
         return "Refused: git is not yours to use unless the user asks for git in this request."
     if (name in ("memory", "local_wiki") and str(args.get("action") or "").strip().lower() in ("write", "new_page", "remember", "log")

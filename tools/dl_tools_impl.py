@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
+import shutil
 import queue
 import re
 import signal
@@ -14,6 +15,10 @@ import tempfile
 import threading
 import time
 import urllib.request
+try:
+    from . import dl_files
+except ImportError:
+    import dl_files
 try:
     from .dl_boundary import _listeners
 except ImportError:
@@ -274,6 +279,193 @@ def _read_back(f) -> str:
     data = f.read(RUN_OUTPUT_READ_MAX + 1)
     more = len(data) > RUN_OUTPUT_READ_MAX
     return data[:RUN_OUTPUT_READ_MAX].decode("utf-8", errors="replace") + ("\n[... output cut at 4 MB ...]" if more else "")
+
+
+# ------------------------------------------------------------------ manage_files (tools/dl_files.py)
+
+def _file_roots(workspace: Path) -> list[Path]:
+    """The session workspace and the server workspace (the Server Workspace page's folder)."""
+    roots = [Path(workspace).resolve()]
+    env = os.environ.get("STRATA_WORKSPACE_DIR")
+    if env:
+        r = Path(env).expanduser().resolve()
+        if r not in roots:
+            roots.append(r)
+    return roots
+
+
+def _in_roots(path_str, workspace: Path, roots: list[Path]) -> tuple[Path, str]:
+    """(root, path relative to it); the deepest root that holds the path wins (one may be inside the other)."""
+    raw = str(path_str if path_str is not None else "").strip()
+    p = Path(raw).expanduser()
+    p = p if p.is_absolute() else Path(workspace) / p
+    p = p.parent.resolve() / p.name if p.name not in ("", ".", "..") else p.resolve()
+    for root in sorted(roots, key=lambda r: len(r.parts), reverse=True):
+        if p == root or p.is_relative_to(root):
+            return root, "" if p == root else p.relative_to(root).as_posix()
+    raise dl_files.FileOpError(f"{p} is outside the workspace ({roots[0]})"
+                               + (f" and the server workspace ({roots[1]})" if len(roots) > 1 else "")
+                               + ": manage_files works only there (run_command asks the user for anything else)")
+
+
+def _show(root: Path, rel: str, workspace: Path) -> str:
+    full = root / rel if rel else root
+    try:
+        return full.relative_to(Path(workspace).resolve()).as_posix() or "."
+    except ValueError:
+        return str(full)
+
+
+def _by_root(paths, workspace, roots) -> dict:
+    groups: dict[Path, list[str]] = {}
+    for ps in paths:
+        root, rel = _in_roots(ps, workspace, roots)
+        groups.setdefault(root, []).append(rel)
+    return groups
+
+
+def _merge(total: dict, r: dict, root: Path, workspace: Path, ids: bool = False, to_root: Path | None = None):
+    show = lambda rel: _show(root, rel, workspace)  # noqa: E731
+    to = lambda rel: _show(to_root or root, rel, workspace)  # noqa: E731
+    for d in r.get("done", []):
+        if "from" in d:
+            total["done"].append(f"{show(d['from']) if ':' not in d['from'] else d['from']} -> {to(d['to'])}")
+        elif ids and "id" in d:
+            total["done"].append(f"{show(d['path'])} (trash id {d['id']})")
+        else:
+            total["done"].append(show(d.get("path", "")))
+    total["skipped"] += [f"{show(x['path']) if x.get('path') else ''}: {x['reason']}" for x in r.get("skipped", [])]
+    total["errors"] += [x["error"] for x in r.get("errors", [])]
+    total["trashed"] += [f"{t} ({to_root or root})" for t in r.get("trashed", [])]
+
+
+def tool_manage_files(args: dict, workspace: Path) -> str:
+    action = str(args.get("action") or "").strip().lower()
+    paths = args.get("paths")
+    if isinstance(paths, str):
+        paths = [paths]
+    paths = [str(x) for x in (paths or []) if str(x).strip()]
+    on_conflict = str(args.get("on_conflict") or "keep_both").strip().lower()
+    if on_conflict not in dl_files.ACTIONS:
+        return "Error: on_conflict must be keep_both, replace or skip"
+    roots = _file_roots(workspace)
+    total = {"done": [], "skipped": [], "errors": [], "trashed": []}
+    try:
+        if action == "list_trash":
+            lines = []
+            for root in roots:
+                for it in dl_files.list_trash(root):
+                    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(it["deleted"]))
+                    lines.append(f"- {it['id']}: {_show(root, it['path'], workspace)}{'/' if it['is_dir'] else ''} "
+                                 f"({it['size']} bytes, deleted {when})")
+            return ("Trash (restore with action=restore, paths=[ids]; kept for "
+                    f"{dl_files.TRASH_DAYS} days):\n" + "\n".join(lines)) if lines else "The trash is empty."
+        if action not in ("trash", "restore", "move", "copy", "rename", "batch_rename", "mkdir", "zip", "unzip"):
+            return ("Error: action must be one of trash, restore, list_trash, move, copy, rename, batch_rename, "
+                    "mkdir, zip, unzip")
+        if not paths:
+            return f"Error: {action} needs paths"
+        verb = {"trash": "Moved to the trash", "restore": "Restored", "move": "Moved", "copy": "Copied",
+                "rename": "Renamed", "batch_rename": "Renamed", "mkdir": "Made", "zip": "Zipped",
+                "unzip": "Unpacked"}[action]
+        if action == "restore":
+            found = set()
+            for root in roots:
+                mine = [x for x in paths if x in {it["id"] for it in dl_files.list_trash(root)}]
+                found.update(mine)
+                if mine:
+                    _merge(total, dl_files.restore(root, mine, default=on_conflict), root, workspace)
+            missing = [x for x in paths if x not in found]
+            if missing:
+                total["errors"].append(f"not in the trash: {', '.join(missing)} (action=list_trash shows the ids)")
+        elif action == "trash":
+            for root, rels in _by_root(paths, workspace, roots).items():
+                _merge(total, dl_files.trash(root, rels), root, workspace, ids=True)
+        elif action in ("move", "copy"):
+            dest = args.get("destination")
+            if dest is None or not str(dest).strip():
+                return f"Error: {action} needs destination (a folder)"
+            dest_root, dest_rel = _in_roots(dest, workspace, roots)
+            op = dl_files.move if action == "move" else dl_files.copy
+            for root, rels in _by_root(paths, workspace, roots).items():
+                _merge(total, op(root, rels, dest_rel, default=on_conflict, dest_root=dest_root), root, workspace,
+                       to_root=dest_root)
+        elif action == "rename":
+            if len(paths) != 1 or not str(args.get("new_name") or "").strip():
+                return "Error: rename takes one path and new_name (several at once: action=batch_rename)"
+            root, rel = _in_roots(paths[0], workspace, roots)
+            _merge(total, dl_files.rename(root, rel, args.get("new_name"), default=on_conflict), root, workspace)
+        elif action == "batch_rename":
+            start = args.get("start", 1)
+            for root, rels in _by_root(paths, workspace, roots).items():
+                _merge(total, dl_files.batch_rename(
+                    root, rels, find=args.get("find"), replace=str(args.get("replace") or ""),
+                    regex=bool(args.get("regex")), pattern=args.get("pattern"),
+                    start=int(start) if str(start).lstrip("-").isdigit() else 1, preview=False,
+                    default=on_conflict), root, workspace)
+        elif action == "mkdir":
+            for ps in paths:
+                root, rel = _in_roots(ps, workspace, roots)
+                _merge(total, dl_files.mkdir(root, rel), root, workspace)
+        elif action == "unzip":
+            root, rel = _in_roots(paths[0], workspace, roots)
+            dest = args.get("destination")
+            dest_rel = None
+            if dest is not None and str(dest).strip():
+                droot, dest_rel = _in_roots(dest, workspace, roots)
+                if droot != root:
+                    return "Error: unzip into the same workspace as the archive, then move the result"
+            _merge(total, dl_files.unzip(root, rel, dest_rel, default=on_conflict), root, workspace)
+        elif action == "zip":
+            groups = _by_root(paths, workspace, roots)
+            if len(groups) != 1:
+                return "Error: zip items from one workspace at a time"
+            root, rels = next(iter(groups.items()))
+            out_dir = Path(tempfile.mkdtemp(prefix=".ray-zip-", dir=root))
+            try:
+                made, name = dl_files.zip_paths(root, rels, out_dir=out_dir)
+                dest = args.get("destination")
+                if dest is not None and str(dest).strip():
+                    troot, trel = _in_roots(dest, workspace, roots)
+                    target = troot / trel
+                    if target.is_dir():
+                        target = target / name
+                else:
+                    first = dl_files.resolve(root, rels[0])
+                    troot, target = root, first.parent / name
+                if not target.name.lower().endswith(".zip"):
+                    target = target.with_name(target.name + ".zip")
+                dl_files.resolve(troot, dl_files.relpath(troot, target))       # inside, not .trash
+                if target.exists():
+                    if on_conflict == "skip":
+                        total["skipped"].append(f"{_show(troot, dl_files.relpath(troot, target), workspace)}: "
+                                                "already exists")
+                    elif on_conflict == "replace":
+                        total["trashed"] += [f"{t} ({troot})" for t in
+                                             dl_files.trash(troot, [dl_files.relpath(troot, target)])["trashed"]]
+                    else:
+                        target = dl_files.free_name(target, False)
+                if not total["skipped"]:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(made), str(target))
+                    total["done"].append(f"{_show(troot, dl_files.relpath(troot, target), workspace)} "
+                                         f"({target.stat().st_size} bytes)")
+            finally:
+                shutil.rmtree(out_dir, ignore_errors=True)
+    except dl_files.FileOpError as e:
+        return f"Error: {e}"
+    except OSError as e:
+        return f"Error: {e.strerror or e}"
+    out = []
+    if total["done"]:
+        out.append(f"{verb} {len(total['done'])}:\n" + "\n".join(f"- {d}" for d in total["done"]))
+    if total["skipped"]:
+        out.append("Skipped:\n" + "\n".join(f"- {d}" for d in total["skipped"]))
+    if total["errors"]:
+        out.append("Errors:\n" + "\n".join(f"- {d}" for d in total["errors"]))
+    if total["trashed"] and action != "trash":          # what a replace moved aside (a trash lists its own ids)
+        out.append("Replaced items are in the trash (restorable with action=restore): " + ", ".join(total["trashed"]))
+    return "\n".join(out) if out else "Nothing to do."
 
 
 def tool_run_command(args: dict, workspace: Path, interactive: bool = False) -> str:

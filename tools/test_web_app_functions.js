@@ -25,9 +25,10 @@ function cut(name) {
 const escLine = SRC.split("\n").find((l) => l.startsWith("const esc = "));
 const ctx = vm.createContext({});
 vm.runInContext([escLine, ...["cleanForSpeech", "chunkText", "mergeSpeechTranscripts", "inline", "blocks", "markdown", "buildWorkspaceTree",
-  "folderFilePaths"].map(cut), "this.api = {esc, cleanForSpeech, chunkText, mergeSpeechTranscripts, markdown, " +
-  "buildWorkspaceTree, folderFilePaths};"].join("\n"), ctx);
-const {cleanForSpeech, chunkText, mergeSpeechTranscripts, markdown, buildWorkspaceTree, folderFilePaths} = ctx.api;
+  "folderFilePaths", "wsOutermost", "wsApplyAnswer"].map(cut), "this.api = {esc, cleanForSpeech, chunkText, " +
+  "mergeSpeechTranscripts, markdown, buildWorkspaceTree, folderFilePaths, wsOutermost, wsApplyAnswer};"].join("\n"), ctx);
+const {cleanForSpeech, chunkText, mergeSpeechTranscripts, markdown, buildWorkspaceTree, folderFilePaths, wsOutermost,
+  wsApplyAnswer} = ctx.api;
 
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log(`  ok ${name}`); };
@@ -78,6 +79,22 @@ test("workspace tree: a folder tick reaches every file inside, subfolders too", 
   const pics = tree.folders.get("pics");
   assert.ok(pics, [...tree.folders.keys()].join(","));
   assert.deepStrictEqual(Array.from(folderFilePaths(pics)).sort(), ["pics/2026/c.jpg", "pics/b.jpg"]);
+});
+
+test("file manager: a selected folder takes what is inside it", () => {
+  assert.deepStrictEqual(Array.from(wsOutermost(["pics/b.jpg", "pics", "a.txt", "pics/2026/c.jpg", "picsX/d", "a.txt"])),
+                         ["a.txt", "pics", "picsX/d"]);
+  assert.deepStrictEqual(Array.from(wsOutermost([])), []);
+});
+
+test("file manager: an answer for all the rest settles every clash not yet decided", () => {
+  const conflicts = [{target: "d/a"}, {target: "d/b"}, {target: "d/c"}];
+  const decisions = {};
+  let left = wsApplyAnswer(conflicts, decisions, "d/a", "replace", false);
+  assert.deepStrictEqual(Array.from(left, (c) => c.target), ["d/b", "d/c"]);
+  left = wsApplyAnswer(conflicts, decisions, "d/b", "skip", true);
+  assert.strictEqual(left.length, 0);
+  assert.deepStrictEqual({...decisions}, {"d/a": "replace", "d/b": "skip", "d/c": "skip"});
 });
 
 console.log(`All ${n} web app function tests passed.`);

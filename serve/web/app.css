@@ -570,6 +570,136 @@ body.is-resizing .view { pointer-events: none; }      /* the drag keeps going ov
   background: rgba(255, 255, 255, 0.03);
 }
 
+/* ==================== Workspace file manager: selection bar, row menu, drag, small dialogs ==================== */
+.ws-tool-btn { flex: none; gap: 6px; }
+.ws-trash-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--st-accent);
+  color: #fff;
+  font-size: var(--st-fs-xs);
+  line-height: 18px;
+  text-align: center;
+}
+.ws-trash-count[hidden] { display: none; }
+.ws-selbar { flex-wrap: wrap; }
+.ws-selbar__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ws-selbar__actions .st-btn { gap: 4px; }
+.ws-danger { color: #ef4444; }
+.st-btn--primary.ws-danger { background: #dc2626; border-color: #dc2626; color: #fff; }
+.ws-check:disabled { opacity: 0.55; cursor: default; }
+
+.ws-root-drop {
+  display: none;
+  padding: 10px;
+  border: 2px dashed var(--st-line);
+  border-radius: var(--st-r-md);
+  text-align: center;
+  font-size: var(--st-fs-sm);
+  color: var(--st-ink-muted);
+}
+.ws-dragging .ws-root-drop { display: block; }
+.ws-drop-on, .ws-root-drop.ws-drop-on {
+  outline: 2px solid var(--st-accent);
+  outline-offset: -2px;
+  background: rgba(249, 115, 22, 0.12) !important;
+}
+tr[draggable="true"] { cursor: grab; }
+
+.ws-menu {
+  position: absolute;
+  z-index: 60;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-md);
+  background: var(--st-surface);
+  box-shadow: var(--st-sh-pop);
+  display: flex;
+  flex-direction: column;
+}
+.ws-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--st-r-sm);
+  background: none;
+  color: var(--st-ink);
+  font: inherit;
+  font-size: var(--st-fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.ws-menu__item:hover, .ws-menu__item:focus-visible { background: rgba(255, 255, 255, 0.07); outline: none; }
+
+.ws-sub-dialog { width: 440px; }
+.ws-sub-dialog--wide { width: 640px; }
+.ws-sub-dialog .st-dialog__body { gap: 12px; }
+.ws-sub-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.ws-sub-actions .st-btn { gap: 6px; }
+.ws-spacer { flex: 1; }
+.ws-confirm-text { margin: 0; line-height: 1.5; }
+.ws-mono { font-family: monospace; }
+.ws-name-input { width: 100%; height: 38px; }
+.ws-name-err, .ws-br-err { color: #ef4444; }
+.ws-inline-check, .ws-inline-field { display: inline-flex; align-items: center; gap: 8px; font-size: var(--st-fs-sm); }
+.ws-inline-field .st-input { width: 90px; height: 34px; }
+.ws-picker {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-md);
+  padding: 4px;
+}
+.ws-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--st-r-sm);
+  background: none;
+  color: var(--st-ink);
+  font: inherit;
+  font-size: var(--st-fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.ws-picker-row svg { color: var(--st-accent); flex: none; }
+.ws-picker-row:hover { background: rgba(255, 255, 255, 0.06); }
+.ws-picker-row--on { background: rgba(249, 115, 22, 0.16); font-weight: var(--st-fw-medium); }
+.ws-picker-row:disabled { opacity: 0.4; cursor: not-allowed; }
+.ws-tabs { display: flex; gap: 6px; }
+.ws-tab { background: none; border: 1px solid var(--st-line); color: var(--st-ink-muted); }
+.ws-tab--on { border-color: var(--st-accent); color: var(--st-ink); background: rgba(249, 115, 22, 0.12); }
+.ws-br-fields { display: flex; flex-direction: column; gap: 8px; }
+.ws-br-fields[hidden] { display: none; }
+.ws-br-fields .st-input:not([type=number]) { height: 36px; }
+.ws-br-preview-wrap { max-height: 240px; }
+.ws-br-bad td { color: #ef4444; }
+.ws-trash-note { margin: 0; }
+
+@media (max-width: 600px) {
+  /* the search box on its own line, the count and the New folder / Trash buttons under it */
+  .ws-toolbar { flex-wrap: wrap; gap: 8px; }
+  .ws-search { flex-basis: 100%; }
+  .ws-count { flex: 1; }
+  /* room for the names next to the ⋯ button: the date is in the row's own Modified column on a wider screen */
+  .ws-table th:nth-child(3), .ws-table td:nth-child(3) { display: none; }
+  .ws-file-title { max-width: 150px; }
+  /* a row keeps Attach and ⋯ (Download and Delete are in its menu and in the selection bar) */
+  #ws-file-list .ws-dl-btn, #ws-file-list .ws-del-btn, .ws-folder-badge { display: none; }
+  .ws-selbar__actions .st-btn span { display: none; }
+  .ws-selbar__actions .st-btn { padding: 0 9px; height: 34px; }
+  .ws-sub-dialog, .ws-sub-dialog--wide { height: auto; max-height: 92dvh; border-radius: var(--st-r-lg); width: calc(100vw - 20px); }
+  .ws-menu__item { padding: 11px 12px; }
+}
+
 /* ==================== View: Code (Claude Code CLI Web Terminal) ==================== */
 .view--code {
   display: flex;
