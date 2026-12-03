@@ -145,6 +145,16 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   against 16 MiB; the test is unchanged since v0.2.20) and four side programs that do not link (`pinned_shared_test`,
   `strata-concurrent`, `strata-load`, `strata-overlap`: `expert_layout()` missing; upstream builds only `strata`). The
   way back: `strata-coder-iq1_m.json.bak-20261124-0166`.
+- **0.2.24 (2026-12-02), serve part (2026-12-03):** one fix, from `a0fb0aa89`. A JSON `<tool_call>` that the parser
+  cannot read as a call is counted as unread markup and keeps the newline in front of it, the names in JSON openers are
+  read, and the one retry for a call that names an undeclared tool names it and the closest declared one (before, the
+  note said only "not in a form that can be read"); the note shows the call form of the model's own parser. Upstream's
+  tests came with it, and one more for the Qwen template. Not ported: `strata_min_completion_tokens`, which needs the
+  context error of #4838 and the reply floor of #5924 (this server has neither; Ray keeps 16,000 tokens free). The rest
+  of 0.2.24 does not run here (Hy4-Flash GGUF on NVIDIA, Inkling, other cards, two-GPU mode, the desktop app). Engine
+  0.1.72 rewrites the CPU, HIP IQ3/IQ2 and dequant code without the llama.cpp tree, said to give the same bits; the
+  `iq_avx2.cpp` kernels are unchanged and `--deterministic` only sets three settings 0.1.67 has, so the engine stays
+  on `ray-engine-67`.
 - **0.2.22, 0.2.23 (2026-11-25, 2026-11-27), serve part (2026-11-27):** two fixes. `/v1/responses` sends a keep-alive
   while a custom tool call (Codex `apply_patch`) is written; before, the stream was silent for the whole call (#7132,
   upstream's test: longest gap under 2 s on a 4.8 s call). The note written when the engine dies no longer blames RAM

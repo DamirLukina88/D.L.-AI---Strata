@@ -11,6 +11,9 @@ from serve.frontend import ChatTemplate
 from serve.frontend import Event
 from serve.frontend import FUNC_END
 from serve.frontend import FUNC_START
+from serve.frontend import Hy4OutputParser
+from serve.frontend import InklingOutputParser
+from serve.frontend import JsonOutputParser
 from serve.frontend import OutputParser
 from serve.frontend import THINK_END
 from serve.frontend import images_of
@@ -1965,7 +1968,8 @@ class Service:
                                 finish = "length"
                                 continue
                         if (hold.armed and not hold.calls and finish == "stop" and not (wrap or opens)
-                                and not cancel.is_set() and not repeated and not looped and parser.state != "reasoning"
+                                and not cancel.is_set() and not repeated and not looped
+                                and parser.state != "reasoning" and not getattr(parser, "reasoning_now", False)
                                 and (stops is None or (stops.hit is None and not stops.held))):
                             # (a): the model stopped (a request with tools).  Read the rest of its output here, as the
                             # end would: a call that is whole there goes out as one; when the reply ends in tool-call
@@ -1978,10 +1982,21 @@ class Service:
                                 names = [x for x in markup_names(hold.text) if x not in declared]
                                 kind = "rejected" if names else dead[1]
                                 near = closest_declared(names[0], declared) if names else None
-                                note = tool_retry_note(kind, names[:3], declared, near)
-                                extra = self.tok.encode(_server().IM_END + "\n<|im_start|>user\n" + note + _server().IM_END
-                                                        + "\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
-                                                        + (forced_text or ""), parse_special=True)
+                                retry_form = ("inkling" if self.parser_cls is InklingOutputParser
+                                              else "hy4" if self.parser_cls is Hy4OutputParser
+                                              else "json" if issubclass(self.parser_cls, JsonOutputParser)
+                                              else "xml")
+                                note = tool_retry_note(kind, names[:3], declared, near, form=retry_form)
+                                if self.inkling:
+                                    extra = self.tok.encode(
+                                        inkling_dialect.END_MSG + "<|message_user|><|content_text|>" + note
+                                        + inkling_dialect.END_MSG + inkling_dialect.MSG_MODEL + (forced_text or ""),
+                                        parse_special=True,
+                                    )
+                                else:
+                                    extra = self.tok.encode(_server().IM_END + "\n<|im_start|>user\n" + note + _server().IM_END
+                                                            + "\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+                                                            + (forced_text or ""), parse_special=True)
                                 if max_new - n - len(extra) >= TOOL_RETRY_MIN_ROOM:
                                     dropped = hold.drop()
                                     hold.armed = False          # one retry: its own reply goes out as it is written
@@ -2265,20 +2280,33 @@ def dead_markup_tail(text: str) -> tuple[int, str] | None:
 
 
 def markup_names(text: str) -> list[str]:
-    """The names written in the `<function=NAME>` openers of a piece of text."""
-    return [m.group(1).strip() for m in re.finditer(r"<function=([^<>\n]+?)>", text)]
+    """The names written in `<function=NAME>` or JSON `<tool_call>` openers of a piece of text."""
+    out = [m.group(1).strip() for m in re.finditer(r"<function=([^<>\n]+?)>", text)]
+    for m in re.finditer(r"<tool_call>\s*\{[^{}]*?\"name\"\s*:\s*\"([^\"\\\n]+)\"", text, re.S):
+        name = m.group(1).strip()
+        if name and name not in out:
+            out.append(name)
+    return out
 
 
-def tool_retry_note(reason: str, names: list[str], declared: list[str], near: str | None) -> str:
+def tool_retry_note(reason: str, names: list[str], declared: list[str], near: str | None, *, form: str = "xml") -> str:
     """(a): the user-turn note the one retry reads: why the call was not run, the declared tools, the hint."""
     what = {"rejected": "it names " + ", ".join(f"`{x}`" for x in names) + ", which is not one of the tools you can call",
             "cut_off": "it was cut off before its end",
             "unreadable": "it is not in a form that can be read"}[reason]
     listed = ", ".join(declared[:40]) + (f" and {len(declared) - 40} more" if len(declared) > 40 else "")
     hint = f" Did you mean `{near}`?" if near else ""
+    if form == "json":
+        example = f'{CALL_START}\n{{"name": "TOOL_NAME", "arguments": {{"PARAMETER_NAME": "value"}}}}\n{CALL_END}\n'
+    elif form == "inkling":
+        example = 'TOOL_NAME<|content_invoke_tool_json|>{"name": "TOOL_NAME", "args": {"PARAMETER_NAME": "value"}}<|end_message|>\n'
+    elif form == "hy4":
+        example = '<tool_calls:opensource><tool_call:opensource>TOOL_NAME<arg_key:opensource>PARAMETER_NAME</arg_key:opensource><arg_value:opensource>value</arg_value:opensource></tool_call:opensource></tool_calls:opensource>\n'
+    else:
+        example = f"{CALL_START}\n{FUNC_START}TOOL_NAME>\n<parameter=PARAMETER_NAME>\nvalue\n</parameter>\n{FUNC_END}\n{CALL_END}\n"
     return (f"[Strata server] Your last reply ended with a tool call that was not run: {what}.{hint} The tools you can "
             f"call are: {listed}. Write the call again in this form, with a tool from that list:\n"
-            f"{CALL_START}\n{FUNC_START}TOOL_NAME>\n<parameter=PARAMETER_NAME>\nvalue\n</parameter>\n{FUNC_END}\n{CALL_END}\n"
+            f"{example}"
             "or answer in plain text if no tool is needed.")
 
 

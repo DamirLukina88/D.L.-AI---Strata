@@ -306,5 +306,54 @@ class ServerRetry(unittest.TestCase):
         self.assertEqual(r.get("strata_unread_tool_markup"), want)
 
 
+
+class JsonAndInklingHoldAndMinFloor(unittest.TestCase):
+    """P0: JSON markup_names, JsonOutputParser/InklingOutputParser ToolMarkupHold (upstream a0fb0aa89; its
+    strata_min_completion_tokens test is not ported: this server has no fit_floor, #5924)."""
+
+    def test_json_markup_names_extracted(self):
+        raw = 'Checking.\n<tool_call>\n{"name": "psh", "arguments": {"command": "ls"}}\n</tool_call>'
+        self.assertEqual(markup_names(raw), ["psh"])
+        self.assertEqual(closest_declared("psh", DECLARED), "pwsh")
+
+    def test_json_output_parser_hold_retries_undeclared_json_call(self):
+        from serve.frontend import JsonOutputParser
+        tok = ByteTokenizer()
+        bad = 'Let me check.\n<tool_call>\n{"name": "psh", "arguments": {"command": "ls"}}\n</tool_call>'
+        good = '<tool_call>\n{"name": "pwsh", "arguments": {"command": "ls"}}\n</tool_call>'
+        eng = Scripted(tok, ["</think>\n\n" + bad, good])
+        svc = Service(eng, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        svc.parser_cls = JsonOutputParser
+        evs = []
+        done = None
+        for kind, payload in svc.run([1, 2, 3], True, TOOLS, 4000, {}, cancel=mock.MagicMock(is_set=lambda: False), declared_only=True):
+            if kind == "event":
+                evs.append(payload)
+            elif kind == "done":
+                done = payload
+        calls = [e.call.name for e in evs if e.kind == "tool_call"]
+        self.assertEqual(calls, ["pwsh"])
+        self.assertIsNotNone(done.get("tool_markup_retry"))
+        self.assertEqual(done["tool_markup_retry"]["reason"], "rejected")
+
+
+class QwenFormJsonCall(unittest.TestCase):
+    """The fork's own check of the same fix on the Qwen template's parser: text, then a JSON `<tool_call>` that names
+    an undeclared tool.  Before, the retry said only "it is not in a form that can be read": the tool's name and the
+    closest declared one were not in the note."""
+
+    start, post, chat = ServerRetry.start, ServerRetry.post, ServerRetry.chat
+
+    def test_an_undeclared_json_call_after_text_is_written_again(self):
+        bad = 'Checking.\n<tool_call>\n{"name": "psh", "arguments": {"command": "ls"}}\n</tool_call>'
+        self.start(["</think>\n\n" + bad, call("pwsh", command="ls")])
+        b = self.chat()
+        msg = b["choices"][0]["message"]
+        self.assertEqual([c["function"]["name"] for c in msg.get("tool_calls") or []], ["pwsh"])
+        self.assertEqual(len(self.engine.prompts), 2)
+        note = self.tok.decode(self.engine.prompts[1])[len(self.tok.decode(self.engine.prompts[0])):]
+        self.assertIn("`psh`, which is not one of the tools you can call", note)
+        self.assertIn("Did you mean `pwsh`?", note)
+
 if __name__ == "__main__":
     unittest.main()
