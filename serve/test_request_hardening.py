@@ -130,6 +130,21 @@ class Hardening(unittest.TestCase):
                                                        "max_tokens": 8, "temperature": "0.7", "top_k": "40"})
         self.assertEqual(code, 200, out)
 
+    def test_nan_and_infinity_are_a_400(self):
+        """JSON's NaN and Infinity (Python's json reads them) are refused, not passed on to the engine (upstream 0703867d1)."""
+        from serve.server import check_request_sampling
+        for bad in ({"temperature": float("nan")}, {"top_p": float("inf")}, {"min_p": float("-inf")},
+                    {"presence_penalty": float("nan")}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "a finite number"):
+                check_request_sampling(dict(bad))
+        for path, body in (("/v1/chat/completions", '{"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, "temperature": NaN}'),
+                           ("/v1/messages", '{"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, "top_p": Infinity}')):
+            with self.subTest(path=path):
+                with mock.patch("builtins.print"):
+                    code, out = self.post(path, body.encode())
+                self.assertEqual(code, 400, (path, out))
+                self.assertIn("finite", json.dumps(out))
+
     def test_llama_cpp_names_for_the_repetition_penalty(self):
         """#1819: repeat_penalty / repeat_last_n are repetition_penalty / penalty_last_n; the OpenAI-style name wins."""
         from serve.server import SAMPLING_ALIASES, check_request_sampling, sampling_defaults_from_config
