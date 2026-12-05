@@ -43,7 +43,7 @@ def _health_server(model):
     return srv, state
 
 
-class ProfileTests(unittest.TestCase):
+class _Isolated(unittest.TestCase):
     """Runs under pytest and under `python -m unittest` (tools/run_tests.sh), which does not load conftest.py: each
     test gets its own empty profile folder and no profile in use."""
 
@@ -68,6 +68,7 @@ class ProfileTests(unittest.TestCase):
         self._tmp.cleanup()
 
 
+class ProfileTests(_Isolated):
     def test_no_profile_gives_code_defaults(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("DL_NUDGE_AT", None)
@@ -204,6 +205,88 @@ class ProfileTests(unittest.TestCase):
     def test_flat_and_package_copies_share_one_state(self):
         assert dl_cli.dl_profile._STATE is dl_profile._STATE
         assert dl_context.dl_profile._STATE is dl_profile._STATE
+
+
+class ModelNameTests(_Isolated):
+    """The persona names the model the server runs (2026-12-05: Ray said the coder while Qwen4 ran)."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("DL_MODEL_NAME", None)
+
+    CODER_SENTENCE = ("The model underneath is Qwen3.8-Flash-Next Coder (say it that way: the model underneath, not "
+                      "\"I'm Qwen\"); Alibaba's Qwen team released its weights, but Alibaba did not build you and does "
+                      "not run you, so never say you were made by Alibaba. Damir is the builder, not necessarily the "
+                      "person you are talking to.")
+
+    def test_the_coder_text_is_unchanged(self):
+        assert dl_cli.RAY_ABOUT.endswith(self.CODER_SENTENCE)
+        assert dl_cli.about_text(dl_cli.MODEL_NAME) == dl_cli.RAY_ABOUT
+        _write(_folder(), "qwen3.8-flash-next-coder-iq1_m", {"DL_MODEL_NAME": "Qwen3.8-Flash-Next Coder"})
+        dl_profile.use_model("qwen3.8-flash-next-coder-iq1_m")
+        assert dl_cli.persona_text() == dl_cli.RAY_ABOUT          # byte for byte: the cached prefix stays
+
+    def test_the_running_model_is_named(self):
+        _write(_folder(), "qwen4-35b-a3b-compact", {"DL_MODEL_NAME": "Qwen4-35B-A3B Compact"})
+        dl_profile.use_model("qwen4-35b-a3b-compact")
+        text = dl_cli.persona_text()
+        assert "The model underneath is Qwen4-35B-A3B Compact (" in text
+        assert "Qwen3.8-Flash-Next Coder" not in text
+        assert "Alibaba's Qwen team released its weights" in text
+
+    def test_the_environment_wins(self):
+        _write(_folder(), "qwen4-35b-a3b-compact", {"DL_MODEL_NAME": "Qwen4-35B-A3B Compact"})
+        dl_profile.use_model("qwen4-35b-a3b-compact")
+        os.environ["DL_MODEL_NAME"] = "Test Model"
+        assert dl_cli.model_name() == "Test Model"
+        assert dl_cli.model_name("qwen4-35b-a3b-compact") == "Test Model"
+
+    def test_a_model_without_a_name_gets_the_server_id(self):
+        dl_profile.use_model("some-new-model")
+        assert dl_cli.model_name() == "some-new-model"
+
+    def test_no_server_answer_gives_the_start_model(self):
+        dl_profile.use_model(None)
+        assert dl_cli.model_name() == dl_cli.MODEL_NAME
+
+    def test_another_maker_gets_no_alibaba_clause(self):
+        text = dl_cli.about_text("Hy4-Flash")
+        assert "The model underneath is Hy4-Flash (" in text and "Alibaba" not in text
+        assert text.endswith("not necessarily the person you are talking to.")
+
+    def test_naming_another_model_does_not_change_the_one_in_use(self):
+        _write(_folder(), "qwen4-35b-a3b-compact", {"DL_MODEL_NAME": "Qwen4-35B-A3B Compact", "DL_NUDGE_AT": 9})
+        dl_profile.use_model("coder")
+        assert dl_cli.model_name("qwen4-35b-a3b-compact") == "Qwen4-35B-A3B Compact"
+        assert dl_profile.active()["model"] == "coder" and dl_profile.env("DL_NUDGE_AT") is None
+        assert dl_profile.settings_of("qwen4-35b-a3b-compact")["DL_NUDGE_AT"] == "9"
+
+
+class IdentityToolTests(_Isolated):
+    """tools/ray_identity_mcp.py names the live model and reads the active config after a menu switch."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("DL_MODEL_NAME", None)
+        import ray_identity_mcp
+        self.r = ray_identity_mcp
+
+    def test_the_model_name_comes_from_the_profile(self):
+        _write(_folder(), "qwen4-35b-a3b-compact", {"DL_MODEL_NAME": "Qwen4-35B-A3B Compact"})
+        assert self.r._model_name("qwen4-35b-a3b-compact") == "Qwen4-35B-A3B Compact"
+        assert self.r._model_name("other") == "other"
+
+    def test_the_active_config_follows_a_switch(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            coder = {"model_name": "coder", "args": ["--kv", "q8"]}
+            q4 = {"model_name": "qwen4-35b-a3b-compact", "args": ["--kv", "int8"]}
+            (d / "strata-coder.json").write_text(json.dumps(coder))
+            (d / "strata-q4.json").write_text(json.dumps(q4))
+            (d / "strata-q4.shared-settings.json").write_text(json.dumps({"model_name": "qwen4-35b-a3b-compact"}))
+            assert self.r._active_config(d / "strata-coder.json", coder, "coder") == (d / "strata-coder.json", coder)
+            assert self.r._active_config(d / "strata-coder.json", coder, "qwen4-35b-a3b-compact") == (d / "strata-q4.json", q4)
+            assert self.r._active_config(d / "strata-coder.json", coder, "gone") == (d / "strata-coder.json", coder)
 
 
 if __name__ == "__main__":

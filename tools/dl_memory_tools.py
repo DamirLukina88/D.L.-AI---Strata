@@ -27,9 +27,9 @@ except ImportError:
     memory_store,
 )
 try:
-    from .dl_prompt import _read_text, build_dl_system_prompt
+    from .dl_prompt import _read_text, build_dl_system_prompt, model_name
 except ImportError:
-    from dl_prompt import _read_text, build_dl_system_prompt
+    from dl_prompt import _read_text, build_dl_system_prompt, model_name
 try:
     from .dl_status import check_status, format_messages_to_markdown, sync_current_chat_state
 except ImportError:
@@ -155,7 +155,7 @@ def tool_save_chat(args: dict, workspace: Path, session_context: dict | None = N
     else:
         out_p = workspace / f"dl-ai-code-chat-{now_str}.md"
 
-    md_content = format_messages_to_markdown(messages, model_name="Qwen3.8-Flash-Next Coder", workspace=workspace)
+    md_content = format_messages_to_markdown(messages, model_name=model_name(), workspace=workspace)
     try:
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(md_content, encoding="utf-8")

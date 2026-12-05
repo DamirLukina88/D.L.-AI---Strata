@@ -2299,10 +2299,12 @@ def make_handler(svc: Service):
             messages = req.setdefault("messages", [])
             has_system = any(m.get("role") == "system" for m in messages)
             try:
-                from dl_cli import RAY_ABOUT, voice_note
+                from dl_cli import about_text, model_name, voice_note
+                RAY_ABOUT = about_text(model_name(svc.model))      # the model this server runs now, not the coder's name
             except ImportError:
                 try:
-                    from tools.dl_cli import RAY_ABOUT, voice_note
+                    from tools.dl_cli import about_text, model_name, voice_note
+                    RAY_ABOUT = about_text(model_name(svc.model))
                 except ImportError:
                     RAY_ABOUT = ("You and the model run on the home server, and that is what you call it.\n"
                                  "Who you are: Ray (he/him), the household's red panda and AI assistant, as well as its "

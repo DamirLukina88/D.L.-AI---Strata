@@ -171,6 +171,12 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   - Hy4-Flash (about 1.3 tok/s here) and Q2_0 General, both unused, left the menu: their configs and `run-q2_0.sh`
     moved to the data disk's `configs-off/`. The models stay; moving a config back lists it again. The menu's own
     fallback options (`serve/web/index.html`, shown until the list is read) are the two models.
+  - Ray names the model that runs. His persona said "Qwen3.8-Flash-Next Coder" while Qwen4 ran: the name was fixed
+    text. It is now `DL_MODEL_NAME` in the running model's settings profile (`~/.config/dl-ai/models/<id>.json`), else
+    the id from `/health`; the prompt is built again at each request, so a switch shows at the next one. For the coder
+    the persona stays byte for byte the old text. The same name is used by the Android app's Ray chat when the session
+    daemon is down, the identity tool (`tools/ray_identity_mcp.py`, which now also reads the engine settings of the
+    config that runs after a switch), and the chat export header.
   - Tests: upstream's `test_qwen4_dialect.py`, `test_qwen4_render.py` and `test_qwen4_serve_e2e.py` (with
     `tools/q4s_mock_engine.py`, `tools/qwen4_tok_intake.py` and `tests/data/qwen4/`), skipping 18 cases of what is not
     ported; a new `test_qwen4_switch.py`; `test_family_name.py` expects the new arch, as upstream's does. The way

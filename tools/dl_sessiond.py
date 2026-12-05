@@ -1312,7 +1312,7 @@ class Session:
     def transcript_markdown(self) -> str:
         """The chat export with everything the transcript has: every message, thinking block, tool call with its
         result (as the Code tab showed it, up to 4,000 chars) and D.L. CLI notice."""
-        model = "Qwen3.8-Flash-Next Coder"
+        model = cli.model_name()
         events = self.transcript_events()
         results = {e.get("id"): e for e in events if e.get("type") == "tool_result"}
         out = ["# Strata CLI Chat Export (full transcript)",

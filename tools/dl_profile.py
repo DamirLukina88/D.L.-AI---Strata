@@ -158,6 +158,14 @@ def active() -> dict:
             "file": str(own) if own is not None and own.is_file() else None, "error": _STATE["error"]}
 
 
+def settings_of(model: str | None) -> dict:
+    """The settings `model`'s profile gives (_default.json, then the model's own file), read from the files without
+    making it the one in use."""
+    base, _ = _read(file_for(None))
+    own, _ = _read(file_for(model)) if model else ({}, None)
+    return {**base, **own}
+
+
 def describe(model: str | None = None) -> str:
     """One line for the change notice (the profile in use) or for /status (`model`: the profile that model gets, read
     from the files without making it the one in use, so the next request's sync still sees a model swap)."""

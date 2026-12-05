@@ -160,5 +160,42 @@ class RayChatStream(unittest.TestCase):
         self.assertIn("sent nothing", out[0]["error"]["message"])
 
 
+class RayChatPersona(unittest.TestCase):
+    """Without the session daemon /v1/ray/chat answers with Ray's persona, which names the model this server runs
+    (2026-12-05: it named the coder while Qwen4 ran)."""
+
+    def test_the_persona_names_the_running_model(self):
+        tok = ByteTokenizer()
+        svc = Service(MockEngine(tok, "ok", max_context=4096), tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        svc.model = "qwen4-35b-a3b-compact"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "qwen4-35b-a3b-compact.json").write_text(json.dumps(
+                {"settings": {"DL_MODEL_NAME": "Qwen4-35B-A3B Compact"}}))
+            env = {"DL_MODEL_PROFILES": d}
+            seen = []
+            real = svc.render_prompt
+
+            def render(messages, tools, kwargs):
+                seen.append(messages)
+                return real(messages, tools, kwargs)
+            with mock.patch.dict("os.environ", env), mock.patch.object(server, "SESSIOND_SOCKET", Path(d) / "none.sock"), \
+                    mock.patch.object(svc, "render_prompt", render):
+                import os
+                os.environ.pop("DL_MODEL_NAME", None)
+                httpd = serve(svc, port=0)
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{httpd.server_address[1]}/v1/ray/chat",
+                        data=json.dumps({"messages": [{"role": "user", "content": "who are you"}], "stream": False}).encode(),
+                        headers={"Content-Type": "application/json"})
+                    urllib.request.urlopen(req, timeout=30).read()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+        system = next(m["content"] for m in seen[0] if m.get("role") == "system")
+        self.assertIn("The model underneath is Qwen4-35B-A3B Compact (", system)
+        self.assertNotIn("Qwen3.8-Flash-Next Coder", system)
+
+
 if __name__ == "__main__":
     unittest.main()

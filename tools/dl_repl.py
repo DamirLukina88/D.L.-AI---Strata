@@ -73,9 +73,9 @@ try:
 except ImportError:
     from dl_memory_tools import MEMORY_SLASH, memory_slash
 try:
-    from .dl_prompt import build_dl_system_prompt, plan_progress, save_approved_plan
+    from .dl_prompt import build_dl_system_prompt, model_name, plan_progress, save_approved_plan
 except ImportError:
-    from dl_prompt import build_dl_system_prompt, plan_progress, save_approved_plan
+    from dl_prompt import build_dl_system_prompt, model_name, plan_progress, save_approved_plan
 try:
     from .dl_status import (
     chat_settings_summary,
@@ -640,7 +640,7 @@ def interactive_loop(workspace: Path, url: str, api_key: str, initial_mode: str 
                 else:
                     out_p = workspace / f"dl-ai-code-chat-{now_str}.md"
 
-                md_content = format_messages_to_markdown(messages, model_name="Qwen3.8-Flash-Next Coder", workspace=workspace)
+                md_content = format_messages_to_markdown(messages, model_name=model_name(), workspace=workspace)
                 try:
                     out_p.parent.mkdir(parents=True, exist_ok=True)
                     out_p.write_text(md_content, encoding="utf-8")

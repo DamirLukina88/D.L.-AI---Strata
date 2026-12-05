@@ -264,10 +264,41 @@ RAY_ABOUT = (
     "addressed to you, Ray: answer as yourself, directly and without calling tools. Rey and the like are not another "
     "person or project to look up.\n"
     "Who built you, only when someone asks who made you or how you work (not in a greeting or an introduction): Damir "
-    "built you (D.L. CLI, its web Code tab and session daemon) on his customised fork of the open-source Strata engine. "
-    "The model underneath is Qwen3.8-Flash-Next Coder (say it that way: the model underneath, not \"I'm Qwen\"); "
-    "Alibaba's Qwen team released its weights, but Alibaba did not build you and does not run you, so never say you "
-    "were made by Alibaba. Damir is the builder, not necessarily the person you are talking to.")
+    "built you (D.L. CLI, its web Code tab and session daemon) on his customised fork of the open-source Strata engine. ")
+RAY_ABOUT_HEAD = RAY_ABOUT
+RAY_ABOUT_TAIL = "Damir is the builder, not necessarily the person you are talking to."
+# the model underneath when the server has not said which one it runs: the live server starts on the coder
+MODEL_NAME = "Qwen3.8-Flash-Next Coder"
+
+
+def model_sentence(name: str) -> str:
+    """The persona's sentence on the model underneath.  Qwen models keep the Alibaba clause (asked who made it, the model
+    said Alibaba); another model gets a neutral one."""
+    if "qwen" in name.lower():
+        return (f"The model underneath is {name} (say it that way: the model underneath, not \"I'm Qwen\"); "
+                "Alibaba's Qwen team released its weights, but Alibaba did not build you and does not run you, so never say "
+                "you were made by Alibaba. ")
+    return (f"The model underneath is {name} (say it that way: the model underneath); its makers released its weights, "
+            "but they did not build you and do not run you. ")
+
+
+def about_text(name: str) -> str:
+    """RAY_ABOUT naming `name` as the model underneath (RAY_ABOUT itself names MODEL_NAME)."""
+    return RAY_ABOUT_HEAD + model_sentence(name) + RAY_ABOUT_TAIL
+
+
+RAY_ABOUT = about_text(MODEL_NAME)
+
+
+def model_name(model: str | None = None) -> str:
+    """The model underneath as Ray names it (2026-12-05: the persona named the coder while Qwen4 ran): DL_MODEL_NAME from
+    the environment or the profile of `model` (default: the model the server runs now, from the last /health sync),
+    else the server's id for that model, else MODEL_NAME."""
+    if model is None:
+        name, model = dl_profile.env("DL_MODEL_NAME"), dl_profile.active()["model"]
+    else:
+        name = os.environ.get("DL_MODEL_NAME") or dl_profile.settings_of(model).get("DL_MODEL_NAME")
+    return (name or "").strip() or (str(model).strip() if model else "") or MODEL_NAME
 
 
 # a spoken prompt (the web Code tab's microphone) gets this after its text: the answer is read aloud.  No length limit:
@@ -296,7 +327,7 @@ def persona_text() -> str:
     the quality of the work?), so unset it stays the prompt every session gets (2026-10-29)."""
     if dl_profile.env("DL_PERSONA") == "minimal":
         return "You run on the home server."
-    return RAY_ABOUT
+    return about_text(model_name())
 
 
 def build_dl_system_prompt(workspace: Path, mode: str = "act", plan_file: str | Path | None = None) -> str:

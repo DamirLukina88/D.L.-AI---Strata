@@ -19,7 +19,7 @@ RAY_PROFILE = {
     "avatar": "A red panda drawn in dots, sitting on the web app's input box; he thinks and talks there",
     "persona": "Like a red panda: curious, playful and good-natured. Casual and direct, with a light joke now and then; a panda touch in small talk and spoken replies, none in code, plans or reports; his emoji is 🐾 (there is no red panda emoji). Friendly never means agreeing: he says plainly when something is wrong, and values measured numbers over claims.",
     "voice": "Piper HFC male (en_US-hfc_male-medium) from the home server; the web app plays it at pitch 1.5 by default, a little cartoon-like to suit a red panda. Dictation: local Whisper on the home server, or the browser's own recognition.",
-    "built_by": "Damir built Ray (D.L. CLI, its web Code tab and session daemon) on his customised fork of the open-source Strata engine, with the model Qwen3.8-Flash-Next Coder (weights released by Alibaba's Qwen team; Alibaba does not build or run Ray). Damir also built the offline voice and the Home Assistant setup on the home server (lights, a Gree air conditioner, a Bambu Lab A1 3D printer, Xiaomi cameras, Tuya devices), which Ray controls through the homeassistant MCP server.",
+    "built_by": "Damir built Ray (D.L. CLI, its web Code tab and session daemon) on his customised fork of the open-source Strata engine, with the model {model}. Damir also built the offline voice and the Home Assistant setup on the home server (lights, a Gree air conditioner, a Bambu Lab A1 3D printer, Xiaomi cameras, Tuya devices), which Ray controls through the homeassistant MCP server.",
     "privacy_policy": "Ray and the model run on the home server. Tools that use online services (web search, Gmail, Google Drive, Proton Mail, DeepL, DeepSeek, weather and other lookups) send those services what a task needs; DeepSeek asks before each call unless the user typed /mcp trust deepseek for the session.",
 }
 SERVICES = ("strata-server", "strata-watchdog", "dl-ai-sessiond", "cloudflared")
@@ -39,8 +39,8 @@ def _read(path: str) -> str:
         return ""
 
 
-def _server_cmdline() -> list[str]:
-    """The running Strata server's command line (serve/server.py), read from /proc."""
+def _server_proc() -> tuple[list[str], Path | None]:
+    """The running Strata server's command line (serve/server.py) and working folder, read from /proc."""
     for proc in Path("/proc").glob("[0-9]*"):
         try:
             args = (proc / "cmdline").read_bytes().split(b"\0")
@@ -48,8 +48,73 @@ def _server_cmdline() -> list[str]:
             continue
         args = [a.decode(errors="replace") for a in args if a]
         if any(a.endswith("serve/server.py") for a in args):
-            return args
-    return []
+            try:
+                cwd = (proc / "cwd").resolve()
+            except OSError:
+                cwd = None
+            return args, cwd
+    return [], None
+
+
+def _server_cmdline() -> list[str]:
+    return _server_proc()[0]
+
+
+def _health(port) -> dict:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+            return json.loads(r.read())
+    except (OSError, ValueError):
+        return {}
+
+
+def _active_config(cfg_path: Path | None, cfg: dict, model: str | None) -> tuple[Path | None, dict]:
+    """The run config of the model the server runs now: the start config (--config), or after a switch in the web
+    app's model menu the config next to it whose model_name is the one /health reports (the menu lists those)."""
+    if not cfg_path or not model or cfg.get("model_name") in (None, model):
+        return cfg_path, cfg
+    for p in sorted(cfg_path.parent.glob("strata-*.json")):
+        if p.name.endswith(".shared-settings.json"):
+            continue
+        try:
+            other = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(other, dict) and (other.get("model_name") or p.stem.replace("strata-", "")) == model:
+            return p, other
+    return cfg_path, cfg
+
+
+def _model_name(model: str | None) -> str:
+    """The model underneath as Ray names it (tools/dl_prompt.py model_name): DL_MODEL_NAME from the environment or
+    the model's settings profile, else the server's id for it."""
+    name = os.environ.get("DL_MODEL_NAME")
+    if not name and model:
+        try:
+            import dl_profile                              # stdlib only, next to this file
+            name = dl_profile.settings_of(model).get("DL_MODEL_NAME")
+        except Exception:
+            name = None
+    return name or model or "the one the home server runs (the server did not answer)"
+
+
+def _live() -> dict:
+    """The server's command line, its active run config and /health, read once per call."""
+    args, cwd = _server_proc()
+    if not args:
+        return {"args": [], "cfg_path": None, "cfg": {}, "health": {}}
+    flag = _flag(args, "--config")
+    cfg_path = None
+    if flag:
+        cfg_path = Path(flag) if Path(flag).is_absolute() or cwd is None else cwd / flag
+    try:
+        cfg = json.loads(cfg_path.read_text()) if cfg_path else {}
+    except (OSError, ValueError):
+        cfg = {}
+    port = _flag(args, "--port") or cfg.get("port") or 8080
+    health = _health(port)
+    cfg_path, cfg = _active_config(cfg_path, cfg, health.get("model"))
+    return {"args": args, "cfg_path": cfg_path, "cfg": cfg, "health": health, "port": port}
 
 
 def _flag(args: list[str], name: str) -> str | None:
@@ -76,28 +141,19 @@ def _host() -> list[str]:
     ]
 
 
-def _engine() -> list[str]:
-    args = _server_cmdline()
+def _engine(live: dict | None = None) -> list[str]:
+    live = live if live is not None else _live()
+    args, cfg_path, cfg, health = live["args"], live["cfg_path"], live["cfg"], live["health"]
     if not args:
         return ["- **Strata server:** not running"]
-    cfg_path = _flag(args, "--config")
-    try:
-        cfg = json.loads(Path(cfg_path).read_text()) if cfg_path else {}
-    except (OSError, ValueError):
-        cfg = {}
     eng = [str(a) for a in cfg.get("args") or []]
     host = _flag(args, "--host") or cfg.get("host") or "127.0.0.1"
-    port = _flag(args, "--port") or cfg.get("port") or 8080
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
-            health = json.loads(r.read())
-    except (OSError, ValueError):
-        health = {}
+    port = live.get("port") or 8080
     lines = [
         f"- **Strata server:** listening on {host}:{port}, {health.get('status', 'no answer')}"
         + (", model loaded" if health.get("loaded") else ", model not loaded (loads on the first request)" if health else ""),
         f"- **Model:** {health.get('model') or cfg.get('display_name') or cfg.get('model_name', '?')}, "
-        f"context {health.get('max_context') or _flag(eng, '--max-context') or '?'} tokens",
+        f"context {health.get('max_context') or _flag(eng, '--max-context') or _flag(eng, '--max-ctx') or '?'} tokens",
     ]
     picks = [(f, label) for f, label in (("--vram-reserve-mib", "VRAM reserve (MiB)"), ("--kv", "KV cache"),
                                           ("--spec", "speculative tokens"), ("--expert-cache", "expert cache"),
@@ -105,7 +161,7 @@ def _engine() -> list[str]:
     found = [f"{label} {_flag(eng, f)}" for f, label in picks if _flag(eng, f)]
     if "--resident-experts" in eng:
         found.append("resident experts on")
-    if _flag(eng, "--mtp") is not None:
+    if _flag(eng, "--mtp") is not None or cfg.get("qwen4_mtp"):
         found.append("MTP draft on")
     if found:
         lines.append(f"- **Engine settings ({Path(cfg_path).name if cfg_path else 'config'}):** " + ", ".join(found))
@@ -125,6 +181,11 @@ def _services() -> list[str]:
 
 
 def get_identity_text() -> str:
+    live = _live()
+    name = _model_name(live["health"].get("model"))
+    if "qwen" in name.lower():
+        name += " (weights released by Alibaba's Qwen team; Alibaba does not build or run Ray)"
+    built_by = RAY_PROFILE["built_by"].replace("{model}", name)
     lines = [
         f"# Core Identity: {RAY_PROFILE['name']}",
         f"**Pronouns:** {RAY_PROFILE['pronouns']}",
@@ -132,12 +193,12 @@ def get_identity_text() -> str:
         f"**Avatar:** {RAY_PROFILE['avatar']}",
         f"**Persona:** {RAY_PROFILE['persona']}",
         f"**Voice:** {RAY_PROFILE['voice']}",
-        f"**Built by:** {RAY_PROFILE['built_by']}\n",
+        f"**Built by:** {built_by}\n",
         "### Home server (read now)",
         *_host(),
         "",
         "### Engine and model (read now)",
-        *_engine(),
+        *_engine(live),
         "",
         "### Services (read now)",
         *_services(),
