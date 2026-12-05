@@ -145,6 +145,21 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   against 16 MiB; the test is unchanged since v0.2.20) and four side programs that do not link (`pinned_shared_test`,
   `strata-concurrent`, `strata-load`, `strata-overlap`: `expert_layout()` missing; upstream builds only `strata`). The
   way back: `strata-coder-iq1_m.json.bak-20261124-0166`.
+- **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
+  `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
+  after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every
+  worker has finished the prefetch's epoch. `pool_tasks_test` passes 5 of 5 runs and `pool_test` has no failures.
+  Installed as `engines/ray-0.1.67b/strata` (`0.1.67+ray.b`), same build options. Measured with `strata_bench.py
+  --long --clients 4` on the live config, the speed is the same as 0.1.67's on 2026-12-03:
+  - chat decode 31.1 against 30.1 tok/s;
+  - prompt reading at 4K / 16K / 32K: 713 / 867 / 868 against 712 / 868 / 863 tok/s;
+  - agent decode 32.9 against 34.2 tok/s;
+  - 4 clients 23.7 against 23.4 tok/s.
+
+  Serve: a NaN or Infinity sampling value is a 400 that names the field (`0703867d1`, 0.2.26). Python's json reads
+  them, and before this they reached the engine. The rest of the three releases is Qwen4-35B-A3B on a separate engine
+  program (`strata-q4-lite`), other cards and the desktop app. Qwen4 Compact was tried on this PC and not adopted (shared
+  memory store, `decisions/qwen4-compact-trial-2026-12-05.md`). The way back: `strata-coder-iq1_m.json.bak-20261205-pre0167b`.
 - **0.2.24 (2026-12-02), serve part (2026-12-03):** one fix, from `a0fb0aa89`. A JSON `<tool_call>` that the parser
   cannot read as a call is counted as unread markup and keeps the newline in front of it, the names in JSON openers are
   read, and the one retry for a call that names an undeclared tool names it and the closest declared one (before, the
