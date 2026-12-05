@@ -145,6 +145,36 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   against 16 MiB; the test is unchanged since v0.2.20) and four side programs that do not link (`pinned_shared_test`,
   `strata-concurrent`, `strata-load`, `strata-overlap`: `expert_layout()` missing; upstream builds only `strata`). The
   way back: `strata-coder-iq1_m.json.bak-20261124-0166`.
+- **Qwen4-35B-A3B in the model menu (2026-12-05), serve part of 0.2.26-0.2.28:** the web app's model menu lists the
+  coder and Qwen4-35B-A3B Compact, and a switch runs each with its own settings.
+  - Ported from v0.2.28, same names: `serve/qwen4_dialect.py` unchanged; `serve/qwen4_kind.py` and
+    `serve/qwen4_family.py`, the parts of upstream's `serve/qwen4_kind.py` and `strata_control/qwen4_family.py` used
+    here. The hooks: the engine's own start (only the flags `strata-q4-lite --serve` takes, then `--mtp FILE --spec 2`)
+    and request keys (temperature, top_p, top_k, min_p, the penalties, seed: any other key is `ERR unsupported key`),
+    Qwen4's effort words (medium is high, max is xhigh: its template raises on both), the thinking state, its end
+    tokens, logprobs and logit bias refused with a reason, and upstream's model-card sampling (thinking 1.0 / 0.95 /
+    20; thinking off 0.7 / 0.8 / 20 with presence penalty 1.5). The card table holds only Qwen4, so the coder's
+    sampling does not change.
+  - Shortened, because upstream's read the install checks of `strata_control`, which this fork does not have: the
+    engine's start takes the config's flags as written. Not ported: Qwen4's GGUF route, Loop, parallel requests,
+    pictures, and upstream's mapping of a `--kv` word the engine does not take.
+  - The engine is `engines/q4lite-0.2.28-local/strata-q4-lite` on the data disk: upstream v0.2.28 with the local fixes
+    of the Qwen4 trial (branch `qwen4-local-fixes-0228` in the data disk's `wt-qwen4`, dff799e2f). The config
+    `strata-qwen4-35b-a3b-compact.json` (git-ignored) is the trial's measured setup: MTP, `--kv int8`, `--elastic kv`,
+    the int8 and GDN prompt switches, effort high, no loop recovery. That setup scored 34/40 on the 40 problems on
+    upstream's server, against the coder's 38/40 (shared memory store, `decisions/qwen4-compact-trial-2026-12-05.md`).
+  - A switch now applies the new config's sampling, thinking level, effort position (`--tail-role-token`), thinking
+    budget, loop recovery and its own Chat settings file, all checked before the old model is unloaded (a missing
+    model file too; a missing draft layer file starts Qwen4 without it, with one line in the log, as upstream does).
+    Before, a switch kept the start config's, and a switch back to the coder lost its effort-at-the-end argument.
+    `main()` and `switch_model` share `Service.config_settings`.
+  - Hy4-Flash (about 1.3 tok/s here) and Q2_0 General, both unused, left the menu: their configs and `run-q2_0.sh`
+    moved to the data disk's `configs-off/`. The models stay; moving a config back lists it again. The menu's own
+    fallback options (`serve/web/index.html`, shown until the list is read) are the two models.
+  - Tests: upstream's `test_qwen4_dialect.py`, `test_qwen4_render.py` and `test_qwen4_serve_e2e.py` (with
+    `tools/q4s_mock_engine.py`, `tools/qwen4_tok_intake.py` and `tests/data/qwen4/`), skipping 18 cases of what is not
+    ported; a new `test_qwen4_switch.py`; `test_family_name.py` expects the new arch, as upstream's does. The way
+    back: remove `strata-qwen4-35b-a3b-compact.json` from the repo root.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every
@@ -158,8 +188,9 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
 
   Serve: a NaN or Infinity sampling value is a 400 that names the field (`0703867d1`, 0.2.26). Python's json reads
   them, and before this they reached the engine. The rest of the three releases is Qwen4-35B-A3B on a separate engine
-  program (`strata-q4-lite`), other cards and the desktop app. Qwen4 Compact was tried on this PC and not adopted (shared
-  memory store, `decisions/qwen4-compact-trial-2026-12-05.md`). The way back: `strata-coder-iq1_m.json.bak-20261205-pre0167b`.
+  program (`strata-q4-lite`), other cards and the desktop app. Qwen4 Compact was tried on this PC and not made the
+  default (shared memory store, `decisions/qwen4-compact-trial-2026-12-05.md`); it is the model menu's second entry
+  since (above). The way back: `strata-coder-iq1_m.json.bak-20261205-pre0167b`.
 - **0.2.24 (2026-12-02), serve part (2026-12-03):** one fix, from `a0fb0aa89`. A JSON `<tool_call>` that the parser
   cannot read as a call is counted as unread markup and keeps the newline in front of it, the names in JSON openers are
   read, and the one retry for a call that names an undeclared tool names it and the closest declared one (before, the

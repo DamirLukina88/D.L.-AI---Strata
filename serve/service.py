@@ -14,6 +14,7 @@ from serve.frontend import FUNC_START
 from serve.frontend import Hy4OutputParser
 from serve.frontend import InklingOutputParser
 from serve.frontend import JsonOutputParser
+from serve.frontend import thinking_enabled
 from serve.frontend import OutputParser
 from serve.frontend import THINK_END
 from serve.frontend import images_of
@@ -21,6 +22,7 @@ from serve.frontend import parser_for_template
 from serve import hy4_kind
 from serve import hy4_dialect
 from serve import inkling_kind
+from serve import qwen4_dialect
 from serve import inkling_dialect
 from serve.frontend import literal_tags
 from serve.frontend import mark_think_literals
@@ -39,6 +41,10 @@ import time
 import uuid
 from serve.late import server as _server
 from serve.config import clean_shared_defaults
+from serve.config import asks_greedy
+from serve.config import model_card_sampling
+from serve.config import sampling_defaults_from_config
+from serve import qwen4_kind
 from serve.engine import (
     ConvCacheLog,
     DEGRADED_HEADROOM_GIB,
@@ -51,7 +57,9 @@ from serve.engine import (
 from serve.engine_args import (
     child_env,
     combined_embeddings_path,
+    effort_end_args,
     engine_args,
+    engine_silence_s,
     vision_env,
     write_temporary,
 )
@@ -115,6 +123,7 @@ class Service:
         self.codex_compaction_cache = False           # #924 (opt-in): a Codex compaction is rendered with its conversation's tools
         self.codex_thread_titles = False              # #923 (opt-in): answer Codex's thread-title turns without the engine
         self.sampling_defaults = dict(sampling_defaults or {})   # the run config's `sampling` block
+        self.model_arch = None                        # the config's family ("arch"): the model card's sampling (config.MODEL_CARD_SAMPLING) when nothing else is said
         self.shared = {}                              # the web app's Chat settings for every client (POST /settings)
         self.shared_path = None                       # where they are kept between starts (next to the config)
         self.config_effort = None                     # #1641: the config's "reasoning_effort": the level for requests with none
@@ -321,12 +330,14 @@ class Service:
             self.stop_ids |= inkling_kind.end_ids(tokenizer)
             self.literals = literal_tags(list(getattr(tokenizer, "control_tokens", ())) + inkling_kind.literal_tags(tokenizer))
         self.parser_cls = parser_for_template(getattr(template, "source", None))   # reads the model's output by the template's tool-call form
-        self.set_family("hy4" if self.hy4 else "inkling2" if self.inkling else None)
+        self.set_family("hy4" if self.hy4 else "inkling2" if self.inkling else "qwen4" if getattr(template, "_is_qwen4", False) is True else None)
         self._force_text = hy4_dialect.force_text if self.hy4 else inkling_dialect.force_text if self.inkling else None
 
     def set_family(self, family: str | None) -> None:
         """The model family (None: the Qwen form this server was written for)."""
         self.family = family
+        if family == "qwen4":                                 # <|im_end|> 248046 and <|endoftext|> 248044 end a turn (serve/qwen4_dialect.py)
+            self.stop_ids = set(self.stop_ids) | set(qwen4_dialect.EOS_IDS)
         import serve.frontend as _frontend
         _frontend.use_family(family)
 
@@ -838,6 +849,54 @@ class Service:
                 pass
         return configs
 
+    def config_settings(self, cfg: dict, config_path=None) -> dict:
+        """The thinking and Chat settings a run config gives its own model, all checked before anything changes (ValueError names the
+        bad one): the thinking level of requests that name none (#1641; Qwen4-35B-A3B's `effort` word when the config has no
+        reasoning_effort), the thinking budget (#123), loop recovery (#728), and the Chat settings kept next to the config (#564).
+        main() applies them at the start and switch_model again for the model it switches to (before, a switch kept the start
+        config's).  The keys are the attributes they go to (adopt_config_settings)."""
+        cfg = cfg or {}
+        effort = cfg.get("reasoning_effort")
+        if effort is None and qwen4_kind.is_qwen4(cfg):       # Qwen4-35B-A3B: the launcher's thinking effort (off | low | high | xhigh) is the level of requests that name none
+            effort = qwen4_kind.effort_default(cfg)
+        out = {"config_effort": None if effort is None else clean_shared_defaults(
+            {"reasoning_effort": effort}, hy4=hy4_kind.is_hy4(cfg), qwen4=qwen4_kind.is_qwen4(cfg)).get("reasoning_effort")}
+        budget = cfg.get("reasoning_budget_tokens")
+        if budget is not None:
+            self.reasoning_budget({"reasoning_budget_tokens": budget})   # the request's own value is checked: ValueError for a bad one
+        out["reasoning_budget_tokens"] = 0 if budget is None else budget
+        recovery = cfg.get("reasoning_loop_recovery", False)   # false (default) | "stop" | "recover" (true)
+        if recovery is True:
+            recovery = "recover"
+        if recovery is not False and recovery not in ("stop", "recover"):
+            raise ValueError("\"reasoning_loop_recovery\" must be false, \"stop\" or \"recover\", "
+                             f"not {recovery!r}")
+        out["reasoning_loop_recovery"] = recovery
+        if config_path:                                     # the Chat settings shared with other apps, from last time: this config's own
+            out["config_path"] = str(config_path)
+            out["shared_path"] = str(Path(config_path).with_suffix("")) + ".shared-settings.json"
+            try:
+                out["shared"] = clean_shared_defaults(json.loads(Path(out["shared_path"]).read_text(encoding="utf-8")),
+                                                     qwen4=qwen4_kind.is_qwen4(cfg))
+            except (OSError, ValueError):
+                out["shared"] = {}
+        return out
+
+    def adopt_config_settings(self, settings: dict) -> None:
+        """config_settings' result, applied, with the lines the start always printed."""
+        for key, value in settings.items():
+            setattr(self, key, value)
+        if self.config_effort:
+            print(f"[strata] thinking level: {self.config_effort} (reasoning_effort in the config; a request, or the "
+                  "Chat settings shared with other apps, can set its own)", flush=True)
+        budget = self.reasoning_budget({})
+        if budget:
+            print(f"[strata] thinking budget: {budget} tokens (reasoning_budget_tokens; a request can set its own)",
+                  flush=True)
+        if self.shared:
+            print("[strata] other apps use the Chat settings: " +
+                  ", ".join(f"{k}={v}" for k, v in self.shared.items()), flush=True)
+
     def switch_model(self, target: str) -> dict:
         """Switch active model to target id or config filename on the fly."""
         if not self.switch_lock.acquire(blocking=False):
@@ -865,7 +924,7 @@ class Service:
 
             # Pre-validate that model files exist BEFORE unloading anything
             args = cfg.get("args", [])
-            for opt in ("--pack", "--native", "--ple-gguf"):
+            for opt in ("--pack", "--native", "--ple-gguf") + (("--model",) if qwen4_kind.is_strata_build(cfg) else ()):
                 if opt in args:
                     idx = args.index(opt)
                     if idx + 1 < len(args):
@@ -884,6 +943,12 @@ class Service:
             exe = cfg["exe"] if os.path.isabs(cfg["exe"]) else os.path.abspath(os.path.join(cfg.get("cwd") or ".", cfg["exe"]))
             env = child_env(cfg)
             lazy = cfg.get("lazy_load") is True
+            # the new model's own settings, checked before anything is unloaded (a bad one is the error, the old model stays):
+            # its sampling, family, thinking level / budget / loop recovery, Chat settings, effort position (#458) and silence limit (#481)
+            sampling = sampling_defaults_from_config(cfg)
+            settings = self.config_settings(cfg, target_config)
+            effort_end = effort_end_args(cfg, exe, tok)
+            silence = engine_silence_s(cfg)
 
             print(f"[strata] switching model from {self.model} to {target_id}...", flush=True)
             if self.loaded() or (hasattr(self.engine, "alive") and self.engine.alive()):
@@ -894,7 +959,8 @@ class Service:
                 # Give Linux kernel and ROCm driver a moment to unpin/reclaim memory
                 time.sleep(2.0)
 
-            engine = StrataEngine(exe, engine_args(cfg, exe), cwd=cfg.get("cwd"), log=cfg.get("log"), env=env, lazy=lazy, cfg=cfg)
+            engine = StrataEngine(exe, engine_args(cfg, exe) + (effort_end or []), cwd=cfg.get("cwd"), log=cfg.get("log"), env=env, lazy=lazy, cfg=cfg)
+            engine.silence_s = silence                      # an attribute of its own: restart() keeps it
             self.engine = engine
             self.tok = tok
             self.model = target_id
@@ -903,6 +969,10 @@ class Service:
             tpl = tpath / "chat_template.jinja"
             self.template = ChatTemplate(tpl if tpl.exists() else _server().ROOT / "serve/chat_template.jinja")
             self._adopt_model(engine, tok, self.template)   # the new model's end tokens, tags, family and parser
+            self.sampling_defaults = sampling
+            self.model_arch = cfg.get("arch") or "qwen4exp"
+            self.effort_end = bool(effort_end)
+            self.adopt_config_settings(settings)
             if self.prompts is not None and not (hasattr(tok, "encode_marked") and hasattr(tok, "max_special_len")):
                 self.prompts = None
             elif hasattr(tok, "encode_marked") and hasattr(tok, "max_special_len"):
@@ -1000,7 +1070,7 @@ class Service:
 
     def set_shared(self, defaults) -> dict:
         """The Chat settings every client gets for what it leaves out; {} / None = clients use their own again."""
-        self.shared = clean_shared_defaults(defaults)
+        self.shared = clean_shared_defaults(defaults, qwen4=getattr(self, "family", None) == "qwen4")
         if self.shared_path:
             try:
                 if self.shared:
@@ -1276,11 +1346,13 @@ class Service:
         empty thinking block).  The engine (--tail-role-token) checkpoints in front of that turn."""
         if self.hy4:                                   # Hy4's template reads reasoning_effort no_think | high | max (serve/hy4_dialect.py)
             return self.template.render(messages, tools=tools, **hy4_dialect.template_kwargs(kwargs))
+        if getattr(self, "family", None) == "qwen4":   # Qwen4-35B-A3B: its own levels (serve/qwen4_dialect.py); the history is at the request's level, no effort-end rewrite
+            return self.template.render(messages, tools=tools, **qwen4_dialect.template_kwargs(kwargs))
         if self.inkling:                               # Inkling-2-Mini reads reasoning_effort none|minimal|low|medium|high|max (serve/inkling_dialect.py)
             rendered = self.template.render(inkling_dialect.prepare_messages(messages), tools=tools, **inkling_dialect.template_kwargs(kwargs))
             return inkling_dialect.finish_prompt(rendered, has_tools=bool(tools))   # #6612/#6620/#6627: the turn opener
         effort = kwargs.get("reasoning_effort")
-        off = kwargs.get("enable_thinking") is False
+        off = not thinking_enabled(kwargs)
         if not self.effort_end or (not off and effort in (None, "", "xhigh", "high")):
             return self.template.render(messages, tools=tools, **kwargs)
         base = {k: v for k, v in kwargs.items() if k not in ("reasoning_effort", "enable_thinking")}
@@ -1371,7 +1443,7 @@ class Service:
         # between pictures and raise ClientGone
         fetched = self._note_unreadable_tool_images(messages, cancel)
         ids = encoded_ids = self.encode_prompt(messages, tools, kwargs)
-        if force and kwargs.get("enable_thinking", True) is False:
+        if force and not thinking_enabled(kwargs):
             ids = ids + self.tok.encode(force, parse_special=True)
         self.embeddings.path = None
         self.embeddings.keys = None
@@ -1479,7 +1551,7 @@ class Service:
                 _server().write_temporary(combined, [p for p, _ in encoded])
         if req is not None and req.get("strata_prefix") is not None:
             req["strata_prefix"] = self.resolve_prefix(req["strata_prefix"], messages, tools, kwargs, ids, bool(images))
-        return ids, kwargs.get("enable_thinking", True) is not False, max_new
+        return ids, thinking_enabled(kwargs), max_new
 
     PREFIX_END = "\u0001strata-prefix-end\u0001"          # marks where a message's shared part ends in the rendered prompt
 
@@ -1517,10 +1589,12 @@ class Service:
             """The ids the rendered `msgs` start with (a message's trailing marker cut at PREFIX_END when it is there)."""
             marked, marked_tools, changed = mark_think_literals(msgs, tools, self.literals)
             effort = kwargs.get("reasoning_effort")
-            off = kwargs.get("enable_thinking") is False        # render_prompt's rule for #458's effort_end
+            off = not thinking_enabled(kwargs)                # render_prompt's rule for #458's effort_end
             kw = ({k: v for k, v in kwargs.items() if k not in ("reasoning_effort", "enable_thinking")}
                   if self.effort_end and (off or effort not in (None, "", "xhigh", "high")) else dict(kwargs))
             kw["add_generation_prompt"] = False
+            if getattr(self, "family", None) == "qwen4":    # (the template itself raises on medium / max and on a conflicting pair: render_prompt's rule)
+                kw = qwen4_dialect.template_kwargs(kw)
             text = self.template.render(marked, tools=marked_tools, **kw)
             cut = text.find(self.PREFIX_END)
             if cut >= 0:
@@ -1630,7 +1704,9 @@ class Service:
              declared_only=False) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
-        defaults = {**self.sampling_defaults, **self.shared}   # the config's, then the Chat settings shared with apps
+        card = model_card_sampling(self.model_arch, thinking,   # the model card's when nothing else is said (upstream's merge; only Qwen4 has a card here)
+                                   greedy=asks_greedy(sampling, self.shared, self.sampling_defaults))
+        defaults = {**card, **self.sampling_defaults, **self.shared}   # the card's, the config's, then the Chat settings shared with apps
         if defaults:                   # the request's own fields win (explicit 0 stays greedy)
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**defaults, **req_values}

@@ -1,0 +1,33 @@
+"""What serve needs from upstream's strata_control/qwen4_family.py (this fork has no strata_control; serve/shape_families.py is the same kind of cut for Hy4 and
+Inkling): the flags `strata-q4-lite --serve` takes, the draft layer's config keys and depth, and the effort words.  Same names and values as upstream v0.2.28,
+copied unchanged; `--elastic` in STRATA_SERVE_FLAGS is the local fix of branch qwen4-local-fixes-0228 (a7436c5b4, not upstream's).
+
+Not here: the install checks (which flags the installed engine component takes, the build table, the fit rule qwen4_fit.py), Loop and the parallel slots.
+serve/qwen4_kind.py says what that leaves out of a start.
+"""
+from __future__ import annotations
+
+MTP_MODE_KEY = "qwen4_mtp_mode"       # the run config's word next to the path: "auto" (also when absent) or "on"; no path = off
+
+MTP_CONFIG_KEY = "qwen4_mtp"          # the run config's path of the sidecar (serve turns it into the engine's flags; like Ling's `ling32_mtp`)
+
+STRATA_SPEC_ARGS = ["--spec", "2"]            # with --mtp <MTP.strata> on a strata build: K = 2, what the lanes measured (Q4-CORE #53/#56: A6000 Compact 1.35x, R9700 1.59x, 3060 1.08-1.12x); the engine raises the VRAM reserve to 1000 MiB by itself
+STRATA_SERVE_FLAGS = {"--model": 1, "--native": 1, "--ple-gguf": 1, "--max-ctx": 1, "--max-context": 1, "--device": 1, "--gpu": 1, "--chunk": 1, "--max-tokens": 1, "--eos": 1,
+                      "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--mtp": 1, "--spec": 1, "--loop-adapter": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--loop-coda": 1, "--kv": 1, "--parallel": 1, "--batch": 1, "--slots": 1, "--elastic": 1}      # the Loop flags: only with a Loop ready for the build (serve strips them otherwise)
+STRATA_SERVE_IGNORED = frozenset({"--vision", "--loop-direct-t1", "--spec-min-p", "--conversation-cache-mib",
+                                  "--ple-io", "--threads", "--logits-rows", "--kv-init", "--tail-role-token", "--session-save-reclaim", "--no-mmap", "--ple-ram"})
+
+EFFORTS = ("off", "low", "high", "xhigh")
+DEFAULT_EFFORT = "high"                      # the model's own default (the template defaults to high; every one of the owner's BF16 evals ran high; Q4-INTAKE 2026-12-04).  Off and Low stay in the menu.
+EFFORT_CONFIG_KEY = "effort"
+EFFORT_TEMPLATE_VALUE: dict = {"off": "off", "low": "low", "high": "high", "xhigh": "xhigh"}   # the template writes `Reasoning effort is set to <word>.`; off also means enable_thinking=false (serve/qwen4_dialect.py)
+EFFORT_FROM_THINKING = {"off": "off", "on": "high"}
+
+
+def effort_of(word) -> str | None:
+    """A person's word (case, "x-high", "extra high", thinking on / off, true / false) as one of EFFORTS, None for anything else."""
+    w = str(word if word is not None else "").strip().lower().replace("_", "-").replace(" ", "-")
+    w = {"x-high": "xhigh", "extra-high": "xhigh", "extrahigh": "xhigh", "none": "off", "false": "off", "true": "on", "medium": None}.get(w, w)
+    if w in EFFORTS:
+        return w
+    return EFFORT_FROM_THINKING.get(w)

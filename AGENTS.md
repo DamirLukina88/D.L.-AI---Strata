@@ -10,8 +10,12 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
 - The engine Ray runs is built from branch `ray-engine-67`: upstream's v0.2.21 `engine/` tree with this fork's few
   changes on top (docs/RAY_CHANGES.md), installed in the data disk's `engines/ray-0.1.67/`. `src/`, `include/`
   are the older 0.1.44.1-based engine, kept as the way back. `setup.py`, `setup.sh`, `START-HERE.bat`: the installer.
+- The web app's model menu lists the coder and Qwen4-35B-A3B Compact. Qwen4 runs as upstream's `strata-q4-lite`
+  (the data disk's `engines/q4lite-0.2.28-local/`, built from `wt-qwen4` branch `qwen4-local-fixes-0228`) behind the
+  same server (`serve/qwen4_*.py`).
 - Hy4-Flash runs as upstream's own engine program (`strata-hy4`) behind the same server (`serve/hy4_*.py`); run it
-  only under a memory cap (it reads from the SSD). Inkling-2-Mini was removed from this PC on 2026-11-23; its server
+  only under a memory cap (it reads from the SSD). Its config and Q2_0's left the menu on 2026-12-05 (the data disk's
+  `configs-off/`; the models stay). Inkling-2-Mini was removed from this PC on 2026-11-23; its server
   code (`serve/inkling_*.py`) stays as upstream wrote it, unused, so later ports still match.
 - `serve/server.py`: the HTTP handler (`make_handler`) and `main`; it re-exports the modules it was split into
   (`engine`, `service`, `vision`, `engine_args`, `textcore`, `request_stats`, `api_formats`, `http_security`, `config`,
@@ -33,14 +37,15 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
 
 - `tools/run_tests.sh` runs everything without a GPU, model or server; `--android` adds the app's tests.
 - Fast loop for Ray's code: `cd tools && ../.venv/bin/python -m pytest -q test_dl_*.py` (about a minute).
-- The server tests (`.venv/bin/python -m pytest -q serve/`, about 8 minutes) pass, with 27 skipped (2026-11-27). 15 on
+- The server tests (`.venv/bin/python -m pytest -q serve/`, about 8 minutes) pass, with 45 skipped (2026-12-05). 33 on
   purpose: 11 for upstream's stream-ownership fixes for `--batch` and replicas, which are only half ported and not used
   on one card (`NOT_PORTED` in `serve/test_stream_ownership.py` and `serve/test_parallel.py`; one of them, the unforced
   back-to-back replica test, passes alone but failed under load), one Windows-only keep-awake test that races its
-  worker thread, and three for upstream's Inkling installer and multi-GPU roles, which are not ported
-  (`test_inkling_formats.py`, `test_inkling_dialect.py`). The other 12 need what this PC lacks: Windows
-  (`test_winjob.py`, 3), a pack tokenizer in `packs/` (`test_detok.py`, 5) or `jsonschema` (`test_structured.py`,
-  `test_responses.py`, 4). A failure is yours.
+  worker thread, three for upstream's Inkling installer and multi-GPU roles, which are not ported
+  (`test_inkling_formats.py`, `test_inkling_dialect.py`), and 18 of upstream's Qwen4 tests for what its port leaves out
+  (`NOT_PORTED_*` in `serve/test_qwen4_serve_e2e.py`: a `--kv` word the engine does not take, Loop, parallel
+  requests). The other 12 need what this PC lacks: Windows (`test_winjob.py`, 3), a pack tokenizer in `packs/`
+  (`test_detok.py`, 5) or `jsonschema` (`test_structured.py`, `test_responses.py`, 4). A failure is yours.
 - When an old test fails after an upstream port, compare it with upstream's version of the same test first
   (`git show <tag>:serve/test_x.py`): the code is often current and only the test is behind.
 - `tools/ray_toolchoice_bench.py` checks that Ray turns on an MCP server only when the request needs one; run it

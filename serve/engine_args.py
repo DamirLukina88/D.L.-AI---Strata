@@ -110,6 +110,9 @@ def effort_end_args(cfg: dict, exe: str, tok) -> list[str] | None:
         raise ValueError(f'"effort_position" must be "start" (the default) or "end", not {pos!r}')
     if pos == "start":
         return None
+    from serve import qwen4_kind
+    if qwen4_kind.is_qwen4(cfg):                 # Qwen4-35B-A3B: its template writes the level as the first system turn (`Reasoning effort is set to X.`, every level, default high) and the prompt must be exactly the template's, so the level never moves to the end
+        return None
     try:
         with open(engine_binary(exe, cfg), "rb") as f:
             known = b"--tail-role-token" in f.read()
@@ -180,7 +183,9 @@ def engine_args(cfg: dict, exe: str | None = None, *, announce: bool = True) -> 
     config: "auto" by default, or the first layer of each later GPU's share, e.g. "18" or "16,32"; see
     layer_split_value).  The Hy4-Flash and Inkling-2-Mini engines take their own (serve/hy4_kind.py,
     serve/inkling_kind.py): none of the Flash-Next flags below."""
-    from serve import hy4_kind, inkling_kind
+    from serve import hy4_kind, inkling_kind, qwen4_kind
+    if qwen4_kind.is_strata_build(cfg):        # a .strata build runs on the standalone strata-q4-lite: its own, short flag list (an unknown flag is exit 2)
+        return qwen4_kind.strata_engine_args(cfg, exe, announce=announce)
     if hy4_kind.is_hy4(cfg):
         return hy4_kind.engine_args(cfg, exe, announce=announce)
     if inkling_kind.is_inkling(cfg):
