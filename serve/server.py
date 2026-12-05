@@ -965,7 +965,13 @@ def make_handler(svc: Service):
                 return
             if path == "/settings":
                 if self._authorized():
-                    self._json(200, {"shared": bool(svc.shared), "defaults": svc.shared})
+                    # D.L. AI: also what the running model uses for a field nobody sets while no Chat settings are
+                    # saved (its model card, then its config's `sampling`), so the web app shows those for a model
+                    # that has none instead of saving its own copy (another model's values) for it
+                    own = {**model_card_sampling(svc.model_arch, True,
+                                                 greedy=asks_greedy(svc.sampling_defaults)), **svc.sampling_defaults}
+                    self._json(200, {"shared": bool(svc.shared), "defaults": svc.shared, "model": svc.model,
+                                     "model_defaults": own})
                 return
             if path == "/config":                            # #564: the Settings view's keys of the run config
                 if self._authorized():

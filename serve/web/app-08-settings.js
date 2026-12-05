@@ -215,9 +215,10 @@ function loadDrawer(s = settings) {
   $("esp-row").hidden = !projectionLoaded();
   outputs();
 }
-// D.L. AI: the Chat settings live on the server (GET/POST /settings), so every browser and the CLI (Code tab, terminal),
-// which sends no sampling fields of its own, use the same ones.  The server's copy wins; with none yet, this browser's
-// settings are published.
+// D.L. AI: the Chat settings live on the server (GET/POST /settings), one set per model, so every browser and the CLI
+// (Code tab, terminal), which sends no sampling fields of its own, use the same ones.  The server's copy wins; with none
+// saved for the running model, the drawer shows the model's own values (its model card, then its config) and nothing is
+// saved until Apply: this browser's copy may be another model's (a coder's 0.6 saved for Qwen4, whose card says 1.0).
 function fromShared(d) {
   const stored = store.get("sampling", {});
   return {thinking: stored.thinking || (d.reasoning_effort === "high" ? "auto" : d.reasoning_effort) || DEFAULTS.thinking,
@@ -226,17 +227,29 @@ function fromShared(d) {
           seed: d.seed != null ? String(d.seed) : "",
           esp: d.experimental_speed_projection ?? settings.esp};
 }
+// the values the running model uses while no Chat settings are saved for it (GET /settings "model_defaults")
+function fromModel(d) {
+  const stored = store.get("sampling", {});
+  return {thinking: stored.thinking || DEFAULTS.thinking,
+          temperature: d.temperature ?? DEFAULTS.temperature,
+          top_p: d.top_p ?? DEFAULTS.top_p, top_k: d.top_k ?? DEFAULTS.top_k,
+          seed: d.seed != null ? String(d.seed) : "",
+          esp: d.experimental_speed_projection ?? DEFAULTS.esp};
+}
 async function syncShared() {
   try {
     const r = await fetch("settings", {headers: headers()});
     if (!r.ok) return;                                   // no key yet, or an older server
     const j = await r.json();
-    if (j.shared && j.defaults) {
-      settings = {...settings, ...fromShared(j.defaults)};
-      store.set("sampling", settings);
-    } else {
-      await saveShared(settings);
-    }
+    const saved = !!(j.shared && j.defaults);
+    settings = {...settings, ...(saved ? fromShared(j.defaults) : fromModel(j.model_defaults || {}))};
+    store.set("sampling", settings);
+    const note = $("s-shared-note");
+    if (note) note.textContent = saved
+      ? "Saved on the server for this model: the CLI (Code tab and terminal) uses these settings, and other apps get " +
+        "them for anything they don't set themselves."
+      : "Nothing saved for this model: it uses its own values (shown here). Apply saves them for the CLI (Code tab " +
+        "and terminal) and other apps.";
   } catch (e) { /* offline: keep this browser's copy */ }
 }
 function sharedDefaults(s) {
@@ -248,7 +261,7 @@ function sharedDefaults(s) {
 }
 async function saveShared(s) {
   const r = await fetch("settings", {method: "POST", headers: headers(true),
-                                      body: JSON.stringify({defaults: sharedDefaults(s)})});
+                                      body: JSON.stringify({defaults: s ? sharedDefaults(s) : null})});
   if (!r.ok) {
     let msg = `HTTP ${r.status}`;
     try { msg = (await r.json()).error.message || msg; } catch (e) { /* not json */ }
@@ -274,8 +287,24 @@ function outputs() {
 for (const b of $("s-thinking").children) b.onclick = () => { for (const x of $("s-thinking").children) x.setAttribute("aria-checked", String(x === b)); outputs(); };
 for (const id of ["s-temp", "s-topp", "s-topk"]) $(id).oninput = outputs;
 $("s-esp").onclick = () => $("s-esp").setAttribute("aria-checked", String($("s-esp").getAttribute("aria-checked") !== "true"));
-// the recommended coding-agent settings (DEFAULTS), applied and saved for Chat and the CLI at once
-$("s-reset").onclick = () => { loadDrawer(DEFAULTS); $("s-apply").click(); };
+// D.L. AI: back to the running model's own values: the Chat settings saved for it are removed, and thinking goes
+// back to auto
+$("s-reset").onclick = async () => {
+  openDrawer(false);
+  try {
+    await saveShared(null);
+  } catch (e) {
+    toast("error", "The settings were not reset", e.message, 6000);
+    return;
+  }
+  settings = {...settings, thinking: DEFAULTS.thinking};
+  store.set("sampling", settings);
+  await syncShared();
+  try {
+    await codeOp("input", { text: `/effort ${DEFAULTS.thinking}` });
+  } catch (_) {}
+  toast("success", "Back to the model's own settings", "Nothing is saved for this model now; thinking set to auto.");
+};
 $("s-apply").onclick = async () => {
   const sel = [...$("s-thinking").children].find((b) => b.getAttribute("aria-checked") === "true");
   const thinking = sel ? sel.dataset.v : "auto";

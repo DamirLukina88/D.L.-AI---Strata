@@ -177,6 +177,13 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     the persona stays byte for byte the old text. The same name is used by the Android app's Ray chat when the session
     daemon is down, the identity tool (`tools/ray_identity_mcp.py`, which now also reads the engine settings of the
     config that runs after a switch), and the chat export header.
+  - The web app no longer saves its own copy of the Chat settings for a model that has none. On each page load and
+    each time the drawer opened, a server with no Chat settings got the browser's copy; after the switch that copy (the
+    coder's temperature 0.6) was saved for Qwen4, whose model card says 1.0. `GET /settings` now also returns
+    `model_defaults`, what the running model uses while nothing is saved (its model card, then its config's
+    `sampling`); the drawer shows those, and only Apply saves. "Reset to defaults" removes the settings saved for the
+    running model (`{"defaults": null}`) instead of saving the coder's values, and a model switch reads the new
+    model's settings into the page.
   - Tests: upstream's `test_qwen4_dialect.py`, `test_qwen4_render.py` and `test_qwen4_serve_e2e.py` (with
     `tools/q4s_mock_engine.py`, `tools/qwen4_tok_intake.py` and `tests/data/qwen4/`), skipping 18 cases of what is not
     ported; a new `test_qwen4_switch.py`; `test_family_name.py` expects the new arch, as upstream's does. The way

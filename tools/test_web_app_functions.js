@@ -12,9 +12,10 @@ const SRC = require("./web_app_source").appJsText();     // the web app is sever
 
 // a top-level `function name(...) { ... }` from app.js, by matching braces (strings and regexes in these functions
 // keep their braces balanced)
-function cut(name) {
-  const start = SRC.indexOf(`\nfunction ${name}(`);
-  assert.ok(start >= 0, `app.js has no function ${name}`);
+function cut(name, kind) {
+  if (typeof kind !== "string") kind = "function";      // .map(cut) passes the index
+  const start = SRC.indexOf(`\n${kind} ${name}(`);
+  assert.ok(start >= 0, `app.js has no ${kind} ${name}`);
   let i = SRC.indexOf("{", start), depth = 0;
   for (; i < SRC.length; i++) {
     if (SRC[i] === "{") depth++;
@@ -175,4 +176,35 @@ console.log(`All ${n} web app function tests passed.`);
   win.RayAndroid = {executeToolAsync() { throw new Error("gone"); }};
   assert.ok((await tctx.run({id: "c", tool: "x"})).includes("gone"));
   console.log("  ok phone tools run through executeToolAsync without blocking the page");
+})().catch((e) => { console.error(e); process.exitCode = 1; });
+
+// Chat settings: a page load (or the drawer) only reads them; with none saved for the running model it shows that
+// model's own values and saves nothing - it once saved this browser's copy, a coder's 0.6, for Qwen4 (card: 1.0)
+(async () => {
+  const kept = {};
+  const posts = [];
+  let answer;
+  const note = {textContent: ""};
+  const sctx = vm.createContext({
+    store: {get: (k, d) => (k in kept ? kept[k] : d), set: (k, v) => { kept[k] = v; }},
+    headers: () => ({}), $: (id) => (id === "s-shared-note" ? note : null),
+    fetch: async (url, opts) => {
+      if (opts && opts.method === "POST") { posts.push(JSON.parse(opts.body)); return {ok: true, json: async () => ({})}; }
+      return {ok: true, json: async () => answer};
+    }});
+  vm.runInContext([SRC.split("\n").find((l) => l.startsWith("const DEFAULTS = ")),
+    "let settings = {...DEFAULTS, temperature: 0.6};", ...["fromShared", "fromModel"].map(cut),
+    cut("syncShared", "async function"),
+    "this.sync = syncShared; this.now = () => settings;"].join("\n"), sctx);
+  answer = {shared: false, defaults: {}, model: "qwen4", model_defaults: {temperature: 1.0, top_p: 0.95, top_k: 20}};
+  await sctx.sync();
+  assert.deepStrictEqual(posts, [], "nothing is saved on a page load");
+  assert.strictEqual(sctx.now().temperature, 1.0, "the drawer shows the model's own values");
+  assert.ok(note.textContent.startsWith("Nothing saved"), note.textContent);
+  answer = {shared: true, defaults: {temperature: 0.3, top_p: 0.9, top_k: 10}, model: "coder", model_defaults: {}};
+  await sctx.sync();
+  assert.strictEqual(sctx.now().temperature, 0.3, "the settings saved for the model win");
+  assert.ok(note.textContent.startsWith("Saved on the server"), note.textContent);
+  assert.deepStrictEqual(posts, []);
+  console.log("  ok Chat settings: a page load reads them and saves nothing");
 })().catch((e) => { console.error(e); process.exitCode = 1; });

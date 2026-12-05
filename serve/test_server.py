@@ -3280,6 +3280,29 @@ class SharedSettings(unittest.TestCase):
         self.assertEqual(self.svc.with_shared({"reasoning_effort": "high"}, "openai")["reasoning_effort"], "high")
         self.assertEqual(self.svc.with_shared({}, "anthropic")["output_config"], {"effort": "low"})
 
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=30) as resp:
+            return json.loads(resp.read())
+
+    def test_get_names_the_models_own_values(self):
+        """With nothing saved for the running model, GET /settings says what it uses (its model card, then its
+        config's sampling), so the web app shows those instead of saving its own copy - another model's values."""
+        arch, own = self.svc.model_arch, self.svc.sampling_defaults
+        try:
+            self.svc.model_arch, self.svc.sampling_defaults = "qwen4exp_q4_lite", {}
+            b = self.get("/settings")
+            self.assertFalse(b["shared"])
+            self.assertEqual(b["model_defaults"], {"temperature": 1.0, "top_p": 0.95, "top_k": 20})
+            self.svc.sampling_defaults = {"temperature": 0.6}             # the config's sampling wins over the card
+            self.assertEqual(self.get("/settings")["model_defaults"]["temperature"], 0.6)
+            self.svc.model_arch, self.svc.sampling_defaults = None, {}    # neither: the engine's own
+            self.assertEqual(self.get("/settings")["model_defaults"], {})
+            self.req("/settings", {"defaults": {"temperature": 0.3}})
+            b = self.get("/settings")
+            self.assertEqual((b["shared"], b["defaults"]["temperature"]), (True, 0.3))
+        finally:
+            self.svc.model_arch, self.svc.sampling_defaults = arch, own
+
     def test_off_again(self):
         self.req("/settings", {"defaults": {"temperature": 0.3}})
         code, b = self.req("/settings", {"defaults": None})

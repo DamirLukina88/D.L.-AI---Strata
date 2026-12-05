@@ -129,6 +129,7 @@ if ($("model-select")) {
         toast("success", "Model Active", `${res.name || target} (${res.status || "ready"}).`);
       }
       loadHealth();
+      syncShared();                                      // D.L. AI: the new model's own Chat settings, or its values
     } catch (e) {
       toast("error", "Model Switch Failed", e.message || String(e), 6000);
       loadAvailableModels();
