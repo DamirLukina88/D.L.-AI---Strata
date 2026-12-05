@@ -21,6 +21,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+def private_run_dir(test: unittest.TestCase) -> None:
+    """Point dl_sessiond.RUN_DIR at a temp folder for one test.  Each turn a test runs writes a running marker; in the
+    real ~/.local/state/dl-ai/running/ the live daemon would take it for a cut-off turn and resume it at its next
+    start (Registry.resume_cut_turns)."""
+    sys.path.insert(0, str(HERE))
+    import dl_sessiond
+    from unittest import mock
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    patch = mock.patch.object(dl_sessiond, "RUN_DIR", Path(tmp.name) / "running")
+    patch.start()
+    test.addCleanup(patch.stop)
+
+
 class Client:
     def __init__(self, path: Path, attach: bool = True):
         self.s = socket.socket(socket.AF_UNIX)
@@ -212,6 +226,9 @@ class DamagedSessionFile(unittest.TestCase):
 class TurnEffort(unittest.TestCase):
     """A prompt sent with its own effort (the web app's spoken prompts: none) runs that turn at it; the session's
     /effort level is left as it was, and a prompt without one uses that level."""
+
+    def setUp(self):
+        private_run_dir(self)
 
     def test_a_turn_effort_wins_once(self):
         sys.path.insert(0, str(HERE))
@@ -609,6 +626,9 @@ class RewindEditBranch(SavedSessions):
 class QueuedInput(unittest.TestCase):
     """Input sent while Ray is working is queued instead of rejected, shown in state.queued, removable/editable, and
     picked up at the next tool-round boundary, before finish checks, or when the current turn ends."""
+
+    def setUp(self):
+        private_run_dir(self)
 
     def test_mid_loop_pickup_between_tool_rounds_and_rewind(self):
         import threading
