@@ -70,6 +70,61 @@ def plain(text: str) -> str:
     return ANSI.sub("", text or "")
 
 
+def asks_user(reply: str) -> bool:
+    """Ray's reply ends with a question to the user: a "?" with only closing quotes, brackets, markdown, spaces or an
+    emoji such as 🐾 after it.  A reply that ends in a code block does not count (a "?" there is code)."""
+    tail = (reply or "").rstrip()
+    if tail.endswith("```"):
+        return False
+    i = tail.rfind("?")
+    return i >= 0 and not re.search(r"[^\W_]|[.!:;]", tail[i + 1:])
+
+
+# How an answer to Ray's question starts (short_answer), after fillers such as "um" or "okay": one of these words, one
+# of these pairs ("go ahead"), an ordinal ("the second one") or a number.  A few are Croatian.
+ANSWER_WORDS = frozenset("yes yeah yep yup yea ya sure correct exactly agreed absolutely definitely no nope nah both "
+                         "neither either option da ne nemoj može moze važi vazi naravno hajde ajde".split())
+ANSWER_PAIRS = frozenset(tuple(p.split()) for p in (
+    "go ahead", "go for", "go on", "go with", "do it", "do that", "do both", "do so", "please do", "let's do",
+    "let's go", "sounds good", "not now", "not yet", "of course"))
+ANSWER_FILLERS = frozenset("um uh uhm er erm hmm hm oh ah well so then ok okay alright fine dobro pa aha".split())
+ORDINALS = frozenset("first second third fourth fifth last other former latter".split())
+SHORT_ANSWER_WORDS = 12
+
+
+def short_answer(prompt: str) -> bool:
+    """The prompt reads like an answer to a question of Ray's: at most SHORT_ANSWER_WORDS words that start, after
+    fillers such as "um" or "okay", with "yes", "no", "sure", "go ahead", "do it", "the second one", "option 2" or a
+    number; fillers alone ("okay") count too.  "hi there", a new request, or a Croatian question ("da li ...", "može li
+    ...") do not."""
+    words = re.findall(r"[^\W_]+(?:'[^\W_]+)*", (prompt or "").lower().replace("’", "'"))
+    if not words or len(words) > SHORT_ANSWER_WORDS:
+        return False
+    while words and words[0] in ANSWER_FILLERS:
+        words.pop(0)
+    if not words:
+        return True
+    first, second = words[0], (words[1] if len(words) > 1 else "")
+    if second == "li":                              # "da li", "može li", "je li": a question in Croatian
+        return False
+    return (first in ANSWER_WORDS or (first, second) in ANSWER_PAIRS
+            or re.fullmatch(r"\d+(?:st|nd|rd|th)?", first) is not None
+            or (first in ORDINALS and second in ("", "one", "option", "choice", "way"))
+            or (first == "the" and second in ORDINALS)
+            or (first == "number" and second.isdigit()))
+
+
+def idle_words(seconds: float) -> str:
+    """'14 minutes', '3 hours': how long a session was not used, for the new-conversation notice."""
+    if seconds >= 5400:
+        n, unit = round(seconds / 3600), "hour"
+    elif seconds >= 90:
+        n, unit = round(seconds / 60), "minute"
+    else:
+        n, unit = round(seconds), "second"
+    return f"{n} {unit}{'' if n == 1 else 's'}"
+
+
 _save_lock = threading.Lock()
 
 # ---------------------------------------------------------------- saved sessions
@@ -85,6 +140,15 @@ RESUME_TEXT = ("[D.L. CLI] The PC ran out of memory (or the engine stopped) and 
                "redoing anything.")
 RESUME_MAX_AGE_S = float(os.environ.get("DL_RESUME_MAX_AGE_S") or 7200)
 RESUME_DELAY_S = float(os.environ.get("DL_RESUME_DELAY_S") or 20)
+# A prompt that comes this long after the last turn ended starts a new conversation, so old turns are not sent again
+# with a request that has nothing to do with them (the user's choice, 2026-12-05); the old one is saved as /clear saves
+# it.  0 turns it off.  Not while an approved plan has open items, nor, up to NEW_CHAT_ASKED_MAX_S, while "Execute this
+# plan?" is open or the prompt is a short answer ("yes", "go ahead") to the question his last reply ended with.  Any
+# prompt counted as an answer at first, but his replies often end with a question ("What's on your mind today?"), so
+# "hi there" 22 minutes later kept the conversation (the user's report, 2026-12-05).
+NEW_CHAT_IDLE_S = float(os.environ.get("DL_NEW_CHAT_IDLE_S") or 600)
+NEW_CHAT_ASKED_MAX_S = float(os.environ.get("DL_NEW_CHAT_ASKED_MAX_S") or 3600)
+CONTINUE_WORDS = ("/continue", "continue", "keep going", "go on", "proceed")   # carry on the task (cli.CONTINUE_PROMPT)
 ARCHIVE_ID = re.compile(r"^[0-9a-f]{8}$")
 _archive_lock = threading.RLock()
 
@@ -259,6 +323,7 @@ class Session:
         self.archive_id: str | None = None       # the saved conversation this one was resumed from (kept under it)
         self.title: str | None = None            # /rename's title; otherwise the first prompt names it
         self.created: float | None = None
+        self.last_used: float | None = None      # when the last turn ended (new_chat_due); None: none ended yet
         # MCP servers, on while a request needs them; "code": Google (Gmail) is allowed here, not in the REPL
         self.mcp = dl_mcp.McpRegistry(surface="code", notify=lambda t, level="info": self.notice(f"MCP {t}", level))
         self.mcp.on_change = self.emit_state
@@ -374,6 +439,7 @@ class Session:
             data = {"name": self.name, "workspace": str(self.workspace), "mode": self.mode, "effort": self.effort,
                     "yolo": self.yolo, "plan_file": self.plan_file, "git_ok": self.git_ok, "task_text": self.task_text[-4000:],
                     "archive_id": self.archive_id, "title": self.title, "created": self.created,
+                    "last_used": self.last_used,
                     "messages": self.messages, "events": self.events[-REPLAY_MAX:], "seq": self.seq}
             STATE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = self.path().with_suffix(".tmp")
@@ -435,6 +501,9 @@ class Session:
         used = [e["seq"] for e in s.events if type(e.get("seq")) is int]
         # never below a number already shown: the web app keys thinking blocks by it
         s.seq = max([seq if type(seq) is int else 0, len(s.events), *used])
+        lu = data.get("last_used")                # a file from before 2026-12-05: the last turn's end event
+        ends = [e.get("ts") for e in s.events if e.get("type") == "turn_end" and isinstance(e.get("ts"), (int, float))]
+        s.last_used = lu if isinstance(lu, (int, float)) and not isinstance(lu, bool) else (max(ends) if ends else None)
         return s
 
     # ---------------------------------------------------------------- saved sessions
@@ -469,6 +538,45 @@ class Session:
                     "events": events[-REPLAY_MAX:], "seq": self.seq}
         archive_write(self.name, data)
         return aid
+
+    def new_chat_due(self, text: str, now: float | None = None) -> float | None:
+        """The seconds since the last turn ended, when the prompt `text` starts a new conversation (the user's rule,
+        2026-12-05): NEW_CHAT_IDLE_S or more; a prompt, not a /command, a !shell, a "continue", the approved plan's
+        start or the resume after a crash; a conversation with a message of the user's in it; no approved plan with
+        open items; and, up to NEW_CHAT_ASKED_MAX_S, no "Execute this plan?" open and no short answer (short_answer)
+        to the question Ray's last reply ended with.  None: the conversation goes on."""
+        if NEW_CHAT_IDLE_S <= 0 or self.last_used is None:
+            return None
+        text = (text or "").strip()
+        if (not text or text.startswith(("/", "!", RESUME_TEXT)) or text.lower() in CONTINUE_WORDS
+                or text == EXECUTE_PLAN or text.startswith(EXECUTE_PLAN_FILE.split("{plan}")[0])):
+            return None
+        idle = (time.time() if now is None else now) - self.last_used
+        if idle < NEW_CHAT_IDLE_S:
+            return None
+        with self.lock:
+            if not any(m.get("role") == "user" for m in self.messages[1:]):
+                return None
+            plan = self.plan_summary()
+            if plan and plan["open"]:
+                return None
+            if idle < NEW_CHAT_ASKED_MAX_S:
+                if self.plan_offer:
+                    return None
+                last = next((m["content"] for m in reversed(self.messages) if m.get("role") == "assistant"
+                             and isinstance(m.get("content"), str) and m["content"].strip()), "")
+                if short_answer(text) and asks_user(last):
+                    return None
+        return idle
+
+    def new_chat_after_idle(self, idle: float) -> None:
+        """For a prompt that came `idle` seconds after the last turn (new_chat_due): save the conversation and start a
+        new one, as /clear does, keeping the prompts queued behind it."""
+        title = self.title or self.auto_title()
+        kept = self.archive_current()
+        self.reset(keep_queue=True)
+        self.notice(f"New conversation: {idle_words(idle)} since the last turn."
+                    + (f" The last one is saved as \"{title or '(untitled)'}\": /resume 1 brings it back." if kept else ""))
 
     def snapshot_before_handoff(self, part: int) -> str | None:
         """Save a pre-handoff snapshot of this stretch to /sessions while keeping the live conversation continuous."""
@@ -594,13 +702,14 @@ class Session:
         self.emit_state()
         return text or None
 
-    def reset(self) -> None:
+    def reset(self, keep_queue: bool = False) -> None:
         self.plan_file = None
         self.archive_id = self.title = self.created = None
         self.messages = [{"role": "system", "content": cli.build_dl_system_prompt(self.workspace, self.mode)}]
         with self.lock:
             self.events = []
-            self.queue = []
+            if not keep_queue:                   # the new conversation after a pause keeps what was queued behind it
+                self.queue = []
         self.emit({"type": "cleared"})
         self.mcp.close()                         # a new conversation starts with only the default servers
 
@@ -710,10 +819,11 @@ class Session:
                 return {"queued": True, "id": item["id"], "position": pos}
             self.busy = True
             self.cancel.clear()
+            new_chat = self.new_chat_due(text)       # before the offer below is answered: it is Ray's open question
             if self.plan_offer:                       # a new prompt replaces the open "Execute this plan?"
                 self.emit({"type": "approval_resolved", "id": self.plan_offer, "ok": False})
                 self.plan_offer = None
-        threading.Thread(target=self._run, args=(text, origin, effort, voice), daemon=True).start()
+        threading.Thread(target=self._run, args=(text, origin, effort, voice, new_chat), daemon=True).start()
         return {"queued": False}
 
     def queue_remove(self, ref: str) -> dict | None:
@@ -911,9 +1021,15 @@ class Session:
             self.submit(msg, origin="dl-ai-resume")
         threading.Thread(target=go, daemon=True).start()
 
-    def _run(self, text: str, origin: str, effort: str | None = None, voice: bool = False) -> None:
+    def _run(self, text: str, origin: str, effort: str | None = None, voice: bool = False,
+             new_chat_idle: float | None = None) -> None:
         queued_turn = False
         resume = None
+        if new_chat_idle is not None:                 # new_chat_due, decided in submit
+            try:
+                self.new_chat_after_idle(new_chat_idle)
+            except Exception as e:                    # not saved: the prompt runs in the conversation it came to
+                self.emit({"type": "error", "text": f"could not start a new conversation: {e}"})
         while True:
             self._mark_running(text)
             self.emit({"type": "user", "text": text, "origin": origin, "voice": voice,
@@ -934,6 +1050,7 @@ class Session:
             with self.lock:
                 if not self.queue:
                     self.busy = False
+                    self.last_used = time.time()      # the pause before the next prompt counts from here
                     break
                 nxt = self.queue.pop(0)
                 self.cancel.clear()
@@ -1036,7 +1153,7 @@ class Session:
             self.output(f"$ {cmd}", out)
             return None
         low = text.strip().lower()
-        if low in ("/continue", "continue", "keep going", "go on", "proceed"):
+        if low in CONTINUE_WORDS:
             return cli.CONTINUE_PROMPT
         if not text.startswith("/"):
             return text
@@ -1386,6 +1503,7 @@ Session
 /save full [file] The same with the whole run since /clear from the transcript, thinking included
 /handoff [p]      Write a handoff brief and reload a clean session (with p, run it next)
 /clear            Start a new conversation; the current one is saved (also /new, /reset)
+                  A prompt 10 minutes after the last turn starts one by itself (DL_NEW_CHAT_IDLE_S)
 /sessions [words] Saved conversations, newest first; words search their titles and messages
 /resume N         Bring saved conversation N back (the current one is saved first)
 /rename [N] <t>   Name this conversation, or saved conversation N   /delete N  Remove N from the list

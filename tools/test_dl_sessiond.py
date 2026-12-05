@@ -934,5 +934,189 @@ class ResumeAfterKill(unittest.TestCase):
         self.assertEqual(list((self.tmp / "running").glob("*.json")), [])
 
 
+class NewChatAfterIdle(unittest.TestCase):
+    """A prompt that comes NEW_CHAT_IDLE_S after the last turn starts a new conversation, the old one saved as /clear
+    saves it (the user's choice, 2026-12-05): not for commands or a "continue", not while an approved plan has open
+    items, not within NEW_CHAT_ASKED_MAX_S while Ray waits for an answer.  No model: turns are written directly or
+    answered by a stub."""
+
+    def setUp(self):
+        sys.path.insert(0, str(HERE))
+        import dl_sessiond
+        from unittest import mock
+        self.sd, self.mock = dl_sessiond, mock
+        self.tmp = Path(tempfile.mkdtemp())
+        self.ws = self.tmp / "ws"
+        self.ws.mkdir()
+        self.patches = [mock.patch.object(dl_sessiond, "STATE_DIR", self.tmp / "sessions"),
+                        mock.patch.object(dl_sessiond, "ARCHIVE_DIR", self.tmp / "archive"),
+                        mock.patch.object(dl_sessiond, "RUN_DIR", self.tmp / "running"),
+                        mock.patch.object(dl_sessiond, "NEW_CHAT_IDLE_S", 600.0),
+                        mock.patch.object(dl_sessiond, "NEW_CHAT_ASKED_MAX_S", 3600.0)]
+        for p in self.patches:
+            p.start()
+        self.s = dl_sessiond.Session("t", self.ws)
+        self.q = __import__("queue").Queue()
+        self.s.clients.add(self.q)
+        self.now = time.time()
+
+    def tearDown(self):
+        self.s.mcp.close()
+        for p in self.patches:
+            p.stop()
+
+    def turn(self, prompt, answer, ago):
+        self.s.emit({"type": "user", "text": prompt, "origin": "x"})
+        self.s.emit({"type": "text", "text": answer})
+        self.s.messages += [{"role": "user", "content": prompt}, {"role": "assistant", "content": answer}]
+        self.s.last_used = self.now - ago
+
+    def due(self, text="What is the weather in Zagreb?"):
+        return self.s.new_chat_due(text, now=self.now)
+
+    def events(self):
+        out = []
+        while not self.q.empty():
+            out.append(self.q.get())
+        return out
+
+    def test_due_after_the_pause_only(self):
+        self.turn("Fix the parser in tools/x.py", "Done, the parser is fixed.", 660)
+        self.assertAlmostEqual(self.due(), 660, delta=1)
+        self.s.last_used = self.now - 540
+        self.assertIsNone(self.due())
+        self.s.last_used = None                              # no turn has ended yet
+        self.assertIsNone(self.due())
+        self.s.last_used = self.now - 660
+        with self.mock.patch.object(self.sd, "NEW_CHAT_IDLE_S", 0.0):
+            self.assertIsNone(self.due())
+
+    def test_not_for_commands_continue_plan_start_or_resume(self):
+        self.turn("Fix the parser in tools/x.py", "Done, the parser is fixed.", 3 * 3600)
+        for text in ("/sessions", "/resume 1", "!ls", "continue", "Go on", "proceed",
+                     self.sd.RESUME_TEXT + "\n\nCut-off request: fix it", self.sd.EXECUTE_PLAN,
+                     self.sd.EXECUTE_PLAN_FILE.format(plan="PLAN.md"), "   "):
+            self.assertIsNone(self.due(text), text[:40])
+        self.assertIsNotNone(self.due("Fix the CSS of the login page"))
+
+    def test_not_for_an_empty_conversation(self):
+        self.s.last_used = self.now - 3600
+        self.assertIsNone(self.due())
+
+    def test_not_while_an_approved_plan_has_open_items(self):
+        self.turn("Plan the parser rewrite", "Here is the plan.", 2 * 3600)
+        plan = self.ws / "PLAN.md"
+        plan.write_text("# Parser\n\n## Progress\n- [x] read the old parser\n- [ ] write the new one\n")
+        self.s.plan_file = str(plan)
+        self.assertIsNone(self.due())
+        plan.write_text("# Parser\n\n## Progress\n- [x] read the old parser\n- [x] write the new one\n")
+        self.assertIsNotNone(self.due())
+
+    def test_a_short_answer_to_rays_question_keeps_it_for_an_hour(self):
+        self.turn("Fix the parser in tools/x.py", "Fixed. Want me to add a test for it? 🐾", 900)
+        for text in ("yes", "Yeah, go ahead.", "no thanks", "um, do it"):
+            self.assertIsNone(self.due(text), text)
+        self.assertIsNotNone(self.due("What is the weather in Zagreb?"))   # a new request is not an answer
+        self.s.last_used = self.now - 2 * 3600
+        self.assertIsNotNone(self.due("yes"))
+        self.s.messages[-1]["content"] = "Fixed."                  # no question asked: "yes" is not an answer
+        self.s.last_used = self.now - 900
+        self.assertIsNotNone(self.due("yes"))
+
+    def test_hi_there_after_a_greeting_starts_a_new_one(self):
+        # The user's report, 2026-12-05: "hi", then "hi there" 22 minutes later kept the conversation, because the
+        # greeting's reply ended with a question.
+        self.turn("hi", "Hey! Good to hear from you. What's on your mind today?", 22 * 60 + 35)
+        self.assertAlmostEqual(self.due("hi there"), 22 * 60 + 35, delta=1)
+
+    def test_an_open_plan_offer_keeps_it_for_an_hour(self):
+        self.turn("Plan the parser rewrite", "Here is the plan.", 900)
+        self.s.plan_offer = "abc123"                            # "Execute this plan?": any reply is about the plan
+        self.assertIsNone(self.due("Change step 2 to use a dict instead of a list"))
+        self.s.last_used = self.now - 2 * 3600
+        self.assertIsNotNone(self.due("Change step 2 to use a dict instead of a list"))
+
+    def test_the_new_conversation_saves_the_old_one_and_keeps_the_queue(self):
+        self.turn("Fix the parser in tools/x.py", "Done, the parser is fixed.", 840)
+        self.s.queue.append({"id": "q1", "text": "and the docs", "origin": "x", "effort": None, "voice": False})
+        self.events()
+        self.s.new_chat_after_idle(840)
+        evs = self.events()
+        self.assertEqual([m["role"] for m in self.s.messages], ["system"])
+        self.assertEqual([i["text"] for i in self.s.queue], ["and the docs"])
+        items = self.sd.archive_list("t")
+        self.assertEqual([i["title"] for i in items], ["Fix the parser in tools/x.py"])
+        self.assertEqual([e["type"] for e in evs][:2], ["cleared", "notice"])
+        self.assertEqual(evs[1]["text"], "New conversation: 14 minutes since the last turn. The last one is saved as "
+                                         "\"Fix the parser in tools/x.py\": /resume 1 brings it back.")
+        self.s.reset()                                      # /clear still drops what was queued
+        self.assertEqual(self.s.queue, [])
+
+    def test_submit_after_a_pause_runs_the_prompt_in_a_new_conversation(self):
+        self.turn("Fix the parser in tools/x.py", "Done, the parser is fixed.", 700)
+        seen = []
+
+        def fake_turn(messages, *a, **kw):
+            seen.append([m["role"] for m in messages])
+            return {"content": "It is sunny.", "reasoning": "", "tokens": 4, "prompt_tokens": 10,
+                    "finish_reason": "stop", "tool_calls": []}
+
+        self.events()
+        start = time.time()
+        with self.mock.patch.object(self.sd.cli, "chat_turn_in_context", fake_turn), \
+             self.mock.patch.dict(os.environ, {"DL_REVIEW": "0", "DL_BROWSER_CHECK": "0"}):
+            self.s.submit("What is the weather in Zagreb?")
+            for _ in range(500):
+                if not self.s.busy:
+                    break
+                time.sleep(0.01)
+        self.assertFalse(self.s.busy)
+        self.assertEqual(seen, [["system", "user"]])          # the old turns were not sent
+        self.assertEqual([m["role"] for m in self.s.messages], ["system", "user", "assistant"])
+        self.assertEqual(len(self.sd.archive_list("t")), 1)
+        evs = self.events()
+        kinds = [(e["type"], e.get("text", "")) for e in evs]
+        cleared = kinds.index(("cleared", ""))
+        notice = next(i for i, k in enumerate(kinds) if k[0] == "notice" and k[1].startswith("New conversation"))
+        user = kinds.index(("user", "What is the weather in Zagreb?"))
+        self.assertLess(cleared, notice)
+        self.assertLess(notice, user)
+        self.assertGreaterEqual(self.s.last_used, start)
+
+    def test_last_used_survives_a_restart(self):
+        self.turn("Fix the parser in tools/x.py", "Done, the parser is fixed.", 700)
+        self.s.save()
+        again = self.sd.Session.load("t", self.ws)
+        self.assertAlmostEqual(again.last_used, self.now - 700, delta=0.01)
+        again.mcp.close()
+        path = self.tmp / "sessions" / "t.json"                 # a file from before: the last turn's end event
+        data = json.loads(path.read_text())
+        data.pop("last_used")
+        data["events"] += [{"type": "turn_end", "seq": 90, "ts": 1000.0}, {"type": "turn_end", "seq": 91, "ts": 2000.0},
+                           {"type": "state", "seq": 92, "ts": 3000.0}]
+        path.write_text(json.dumps(data))
+        old = self.sd.Session.load("t", self.ws)
+        self.assertEqual(old.last_used, 2000.0)
+        old.mcp.close()
+
+    def test_asks_user(self):
+        for reply, want in (("Want me to fix it? 🐾", True), ("**Which one?**", True), ("_Ready?_", True),
+                            ("Shall I (or not)?)", True), ("Done. 🐾", False), ("Is it `x?`. Yes.", False),
+                            ("Run:\n```\nprint('ok?')\n```", False), ("", False)):
+            self.assertIs(self.sd.asks_user(reply), want, reply)
+
+    def test_short_answer(self):
+        for text in ("yes", "Yes, please.", "yeah go ahead", "Sure, add the test", "no thanks", "Nope.", "ok",
+                     "Okay, do it", "um, yes", "the second one", "second one", "2", "option 3", "number 2", "2nd",
+                     "go ahead", "do it", "both", "Let’s do it", "sounds good", "da", "Može", "ne znam", "hmm",
+                     "Yes, and also update the docs please"):
+            self.assertTrue(self.sd.short_answer(text), text)
+        for text in ("hi there", "Hi", "what is the weather?", "Okay, play some music", "Da li pada kiša?",
+                     "Može li pustiti muziku", "do you know the weather", "the weather in Zagreb", "Thanks!",
+                     "please check the printer", "number of files?", "first check the logs then restart", "",
+                     "yes " + "and more " * 6):
+            self.assertFalse(self.sd.short_answer(text), text)
+
+
 if __name__ == "__main__":
     unittest.main()

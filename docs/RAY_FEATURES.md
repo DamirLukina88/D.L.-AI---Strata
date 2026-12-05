@@ -147,6 +147,18 @@ and seamlessly inspect or continue it from your terminal:
 - **Saved conversations:** `/clear` and the **New** button save the conversation they end, so nothing is lost.
   - `/sessions [words]` lists the saved ones, newest first, and searches their titles and messages. `/resume N` brings one back after saving the current one. `/rename` and `/delete N` change the list; deleted ones go to a `.deleted` folder.
   - In the Code tab, the **Sessions** drawer does the same.
+  - **A new conversation after a pause:** a prompt that comes 10 minutes or more after the last turn ended starts a new
+    conversation, so the old turns are not sent again with a request that has nothing to do with them. The old one
+    is saved the same way, and a notice says how long the pause was and that `/resume 1` brings it back. Commands,
+    `!shell`, "continue" and the start of an approved plan don't count as prompts here.
+    - The conversation goes on while an approved plan has open items.
+    - It also goes on, for up to an hour, while an "Execute this plan?" offer is open, and when Ray's last reply asked
+      something and the prompt is a short answer: at most 12 words starting with "yes", "no", "sure", "go ahead",
+      "do it", "the second one", a number or the like (a few Croatian words too), after a filler such as "um" or
+      "okay". "hi there" or a new request after his question starts a new conversation, since his replies often end
+      with one ("What's on your mind today?").
+    - Settings: `DL_NEW_CHAT_IDLE_S` (600; 0 turns it off) and `DL_NEW_CHAT_ASKED_MAX_S` (3600), in the daemon's
+      environment.
   - They are kept in `~/.local/state/dl-ai/archive/<session>/` and shared by the web app and the terminal (decision: memory page `saved-cli-sessions`).
 - **Edit, rewind and branch:** every past prompt in the Code tab has ✎ Edit, ↶ Rewind and ⑂ Branch buttons; in the terminal, `/prompts` numbers the prompts.
   - `/edit N <text>` replaces prompt N and runs the new text.

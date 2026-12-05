@@ -100,7 +100,7 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
   | `/handoff` | write the handoff brief now and reset the conversation to it |
   | `/schedule` | list, add or remove scheduled jobs |
   | `/save` | save the chat as Markdown |
-  | `/clear`, `/new` | start a new conversation; the current one is saved |
+  | `/clear`, `/new` | start a new conversation; the current one is saved (a prompt 10 minutes after the last turn does this by itself) |
   | `/sessions [words]` | saved conversations, newest first; words search titles and messages |
   | `/resume N`, `/delete N` | bring a saved conversation back, or remove it from the list |
   | `/rename [N] <title>` | name this conversation, or saved conversation N |
