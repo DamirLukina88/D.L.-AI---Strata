@@ -62,6 +62,7 @@ struct Opts {
     int lookup_cons = 0;                // --lookup-cons N: consensus lookup (needs --lookup), a single occurrence needs an N-token match
     float mtp_conf = 0.0f;              // --mtp-conf TAU: windows keep the MTP drafts while the product of the head's top-1 probabilities is >= TAU
     int mtp_tail = 0;                   // --mtp-tail T: drafter refresh of the last T kept rows only
+    int prompt_cache = 0, ckpt_ram_mib = 1024, ckpt_every = 8192;   // ... --prompt-cache-every N (periodic points, 0 = none)   // --prompt-cache N (checkpoints kept, 0 = off), --ckpt-ram-mib M (their host memory): q4_ckpt.hpp
     int lookup = 0, lookup_max_t = 16, num_digit0 = -1;   // --lookup N (suffix lookup min match, 0 = off), --lookup-max-t T, --num-draft DIGIT0 (numeric progression drafter)
     std::string loop_file, loop_coda = "auto";   // the owner's Loop (--loop N --loop-file PATH [--loop-coda auto|universal|compact]); auto: compact on the Compact tier, universal otherwise
     int loop_passes = 0;
@@ -181,6 +182,9 @@ bool parse_args(int argc, char** argv, Opts& o) {
         else if (a == "--mtp-conf") o.mtp_conf = static_cast<float>(std::atof(next()));
         else if (a == "--lookup-cons") o.lookup_cons = std::atoi(next());
         else if (a == "--lookup") o.lookup = std::atoi(next());
+        else if (a == "--prompt-cache") o.prompt_cache = std::max(0, std::atoi(next()));
+        else if (a == "--ckpt-ram-mib") o.ckpt_ram_mib = std::max(0, std::atoi(next()));
+        else if (a == "--prompt-cache-every") o.ckpt_every = std::max(0, std::atoi(next()));
         else if (a == "--lookup-max-t") o.lookup_max_t = std::atoi(next());
         else if (a == "--num-draft") o.num_digit0 = std::atoi(next());
         else if (a == "--mtp-screen") o.mtp_screen = true;
@@ -613,6 +617,9 @@ int main(int argc, char** argv) {
         sc.max_ctx = o.max_ctx;
         sc.loop_passes = eo.loop_passes;
         sc.chunk = o.max_tokens;
+        sc.ckpt.max_n = o.prompt_cache;
+        sc.ckpt.ram_bytes = static_cast<uint64_t>(o.ckpt_ram_mib) << 20;
+        sc.ckpt.every = o.ckpt_every;
         sc.layers = model.cfg.n_layers;
         sc.vocab = V;
         sc.vram_ranks = model.experts_vram / std::max(1, model.cfg.n_layers);   // per layer on average (Mode A: all 256)

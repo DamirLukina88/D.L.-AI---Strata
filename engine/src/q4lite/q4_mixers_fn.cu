@@ -562,7 +562,87 @@ public:
     size_t state_bytes() const override { return arena_bytes_; }
     bool ensure_ctx(int cells, std::string& err) override { KvElastic* k = slot_ < static_cast<int>(kes_.size()) ? kes_[slot_] : nullptr; return !k || k->ensure(cells, err); }   // the current slot's pools
 
+    // ---- prompt checkpoints (q4_mixers.hpp).  The blob, per state layer of the current slot (16 B aligned parts): GDN: S, conv history; attention: the indexer tail
+    // (3 raw keys), the spare (dead), the last block position, the pooled rows (kv: [0, p/4]; else row p/4: the spare's copy), then with kv the K / V pools'
+    // cells [0, 4 * ceil(p / 4)) (whole pages, in the order of attn_kv_pool_specs).
+    size_t ckpt_bytes(int p, bool kv) const override {
+        size_t n = 0;
+        ckpt_walk(p, kv, kv, [&](void*, size_t b, bool) { n += ck_al(b); });
+        return n;
+    }
+    bool ckpt_save(int p, bool kv, void* host, cudaStream_t s, std::string& err) override {
+        if (!ckpt_ok(p, err)) return false;
+        uint8_t* h = static_cast<uint8_t*>(host);
+        size_t off = 0;
+        cudaError_t e = cudaSuccess;
+        ckpt_walk(p, kv, kv, [&](void* dev, size_t b, bool) {
+            if (e == cudaSuccess) e = cudaMemcpyAsync(h + off, dev, b, cudaMemcpyDeviceToHost, s);
+            off += ck_al(b);
+        });
+        if (e == cudaSuccess) e = cudaStreamSynchronize(s);
+        if (e != cudaSuccess) { err = std::string("checkpoint save: ") + cudaGetErrorString(e); return false; }
+        return true;
+    }
+    bool ckpt_load(int p, bool saved_kv, bool load_kv, const void* host, cudaStream_t s, std::string& err) override {
+        if (!ckpt_ok(p, err)) return false;
+        if (load_kv && !saved_kv) { err = "checkpoint load: the K / V cells were not saved"; return false; }
+        if (load_kv && !ensure_ctx(((p + 3) / 4) * 4, err)) return false;   // elastic KV: map the cells the copy writes
+        const uint8_t* h = static_cast<const uint8_t*>(host);
+        size_t off = 0;
+        cudaError_t e = cudaSuccess;
+        ckpt_walk(p, saved_kv, load_kv, [&](void* dev, size_t b, bool use) {
+            if (use && e == cudaSuccess) e = cudaMemcpyAsync(dev, h + off, b, cudaMemcpyHostToDevice, s);
+            off += ck_al(b);
+        });
+        if (e == cudaSuccess) e = cudaStreamSynchronize(s);
+        if (e != cudaSuccess) { err = std::string("checkpoint load: ") + cudaGetErrorString(e); return false; }
+        for (int il = base_; il < base_ + nl_ * T_; ++il) {
+            pos_[il] = p;
+            gdn_[il].pending = false; gdn_[il].vb.n = 0;
+            attn_[il].pending = false; attn_[il].vb.n = 0;
+        }
+        if (slot_ == 0) verify_mode_ = false;
+        return true;
+    }
+
 private:
+    static size_t ck_al(size_t b) { return (b + 15) & ~static_cast<size_t>(15); }
+    bool ckpt_ok(int p, std::string& err) const {
+        if (!m_ || p < 1 || p >= max_ctx_) { err = "checkpoint: position out of range"; return false; }
+        for (int il = base_; il < base_ + nl_ * T_; ++il)
+            if (gdn_[il].pending || attn_[il].pending) { err = "checkpoint: a verify window is pending"; return false; }
+        return true;
+    }
+    // fn(device pointer, bytes, used): the parts in blob order.  saved_kv: the blob's layout; use_kv: the kv-only parts are used (else only skipped over)
+    template <class F>
+    void ckpt_walk(int p, bool saved_kv, bool use_kv, F&& fn) const {
+        const size_t ixr = static_cast<size_t>(as_.ixd) * 4;
+        const int b = p / 4, pages = (p + 3) / 4;
+        KvPoolSpec sp[4];
+        const int np = attn_kv_pool_specs(as_, max_ctx_, sp);
+        for (int il = base_; il < base_ + nl_ * T_; ++il) {
+            const GdnState& g = gdn_[il].st;
+            if (g.S) { fn(g.S, gdn_state_bytes(gs_), true); fn(g.hist, gdn_hist_bytes(gs_), true); continue; }
+            const AttnState& a = attn_[il].st;
+            if (!attn_state_present(a)) continue;
+            fn(a.ix_tail, 3 * ixr, true);
+            fn(a.ix_dead, ixr, true);
+            fn(a.ix_block_pos, 4, true);
+            if (!saved_kv) { fn(a.ix_pooled + static_cast<size_t>(b) * as_.ixd, ixr, true); continue; }
+            fn(a.ix_pooled, static_cast<size_t>(b) * ixr, use_kv);
+            fn(a.ix_pooled + static_cast<size_t>(b) * as_.ixd, ixr, true);
+            uint8_t* pl[4] = {nullptr, nullptr, nullptr, nullptr};
+            kv_pool_ptrs(a, pl);
+            for (int j = 0; j < np; ++j) fn(pl[j], static_cast<size_t>(pages) * 4 * sp[j].per_cell, use_kv);
+        }
+    }
+    static void kv_pool_ptrs(const AttnState& a, uint8_t* pl[4]) {   // the order of attn_kv_pool_specs / attn_state_assign_ext
+        if (a.kv_fmt == kKvFp16) { pl[0] = (uint8_t*) a.k_pool; pl[1] = (uint8_t*) a.v_pool; }
+        else if (a.kv_fmt == kKvInt8 || a.kv_fmt == kKvFp8) { pl[0] = (uint8_t*) a.k_q; pl[1] = (uint8_t*) a.v_q; pl[2] = (uint8_t*) a.k_scale; pl[3] = (uint8_t*) a.v_scale; }
+        else if (a.kv_fmt == kKvQ4) { pl[0] = a.k_q4; pl[1] = a.v_q4; }
+        else { pl[0] = (uint8_t*) a.k_q; pl[1] = (uint8_t*) a.k_scale; pl[2] = a.v_q4; }
+    }
+
     struct G { GdnWeights w; GdnState st; GdnVerifyBuf vb; bool pending = false; };
     struct A { AttnWeights w; AttnState st; AttnVerifyBuf vb; bool pending = false; };
 

@@ -75,6 +75,15 @@ public:
     virtual bool attn_window(int il, const float* x, const float* xr, int n, float* y, cudaStream_t s, std::string& err) { (void)il; (void)x; (void)xr; (void)n; (void)y; (void)s; err = "windows: not supported"; return false; }
     virtual bool commit_window(int n, const int32_t* keep_dev, cudaStream_t s, std::string& err) { (void)n; (void)keep_dev; (void)s; err = "windows: not supported"; return false; }
     virtual void window_committed(int pos0, int n_keep) { (void)pos0; (void)n_keep; }
+
+    // ---- prompt checkpoints (q4_ckpt.hpp): the current slot's state at position p, taken when a forward() ended at p (no window pending).  Without kv: the GDN
+    // recurrent state and conv history, the indexer's tail / spare / last block position (63 MiB fp32); the K / V cells [0, p) and the indexer's pooled rows
+    // [0, p/4) are then those still resident, so a load needs them to hold the same tokens.  With kv: those as well (a load that does not need them skips them).
+    virtual size_t ckpt_bytes(int p, bool kv) const { (void)p; (void)kv; return 0; }
+    virtual bool ckpt_save(int p, bool kv, void* host, cudaStream_t s, std::string& err) { (void)p; (void)kv; (void)host; (void)s; err = "checkpoints: not supported"; return false; }
+    virtual bool ckpt_load(int p, bool saved_kv, bool load_kv, const void* host, cudaStream_t s, std::string& err) {
+        (void)p; (void)saved_kv; (void)load_kv; (void)host; (void)s; err = "checkpoints: not supported"; return false;
+    }
 };
 
 // Defined by the implementation (q4_mixers_fn.cu): a new instance of the production mixers

@@ -409,6 +409,55 @@ void Q4Engine::reset() {
     cudaStreamSynchronize(I.s);
 }
 
+namespace {
+struct CkptHead { uint32_t magic; int32_t p, kv, ctx0, ctx1, pad[3]; };   // 32 B, then the PLE conv history, then the mixers' part (16 B aligned)
+constexpr uint32_t kCkptMagic = 0x4b433451u;   // "Q4CK"
+size_t ck_al16(size_t b) { return (b + 15) & ~static_cast<size_t>(15); }
+}  // namespace
+
+size_t Q4Engine::ckpt_bytes(int p, bool kv) const {
+    if (!p_ || !p_->mix || !m_) return 0;
+    const Q4Cfg& c = m_->cfg;
+    const size_t hist = p_->ple_hist ? sizeof(float) * c.hcD() * (c.ple_conv_k - 1) * c.ngram : 0;
+    return sizeof(CkptHead) + ck_al16(hist) + p_->mix->ckpt_bytes(p, kv);
+}
+
+bool Q4Engine::ckpt_save(bool kv, void* host, size_t bytes, std::string& err) {
+    Impl& I = *p_;
+    if (I.spec_open) { err = "checkpoint save: a speculative window is open"; return false; }
+    if (!host || bytes < ckpt_bytes(pos_, kv)) { err = "checkpoint save: buffer too small"; return false; }
+    const Q4Cfg& c = m_->cfg;
+    const size_t hist = I.ple_hist ? sizeof(float) * c.hcD() * (c.ple_conv_k - 1) * c.ngram : 0;
+    uint8_t* h = static_cast<uint8_t*>(host);
+    CkptHead hd{kCkptMagic, pos_, kv ? 1 : 0, I.ple_ctx[0], I.ple_ctx[1], {0, 0, 0}};
+    std::memcpy(h, &hd, sizeof hd);
+    if (hist && !cu_ok(cudaMemcpyAsync(h + sizeof hd, I.ple_hist, hist, cudaMemcpyDeviceToHost, I.s), "checkpoint ple save", err)) return false;
+    return I.mix->ckpt_save(pos_, kv, h + sizeof hd + ck_al16(hist), I.s, err);   // synchronises the stream
+}
+
+bool Q4Engine::ckpt_load(const void* host, size_t bytes, bool load_kv, std::string& err) {
+    Impl& I = *p_;
+    if (I.spec_open) { err = "checkpoint load: a speculative window is open"; return false; }
+    CkptHead hd{};
+    if (!host || bytes < sizeof hd) { err = "checkpoint load: no blob"; return false; }
+    std::memcpy(&hd, host, sizeof hd);
+    if (hd.magic != kCkptMagic || bytes < ckpt_bytes(hd.p, hd.kv != 0)) { err = "checkpoint load: not a checkpoint of this engine"; return false; }
+    const Q4Cfg& c = m_->cfg;
+    const size_t hist = I.ple_hist ? sizeof(float) * c.hcD() * (c.ple_conv_k - 1) * c.ngram : 0;
+    const uint8_t* h = static_cast<const uint8_t*>(host);
+    cudaStreamSynchronize(I.s);
+    if (hist && !cu_ok(cudaMemcpyAsync(I.ple_hist, h + sizeof hd, hist, cudaMemcpyHostToDevice, I.s), "checkpoint ple load", err)) return false;
+    if (!I.mix->ckpt_load(hd.p, hd.kv != 0, load_kv, h + sizeof hd + ck_al16(hist), I.s, err)) return false;   // synchronises the stream
+    pos_ = hd.p;
+    I.ple_ctx[0] = hd.ctx0;
+    I.ple_ctx[1] = hd.ctx1;
+    I.ids_hist.clear();
+    I.pre_valid = false;
+    I.hint.clear();
+    I.gdn_pos_dirty = true;   // the GDN host trackers are re-synced before the next graph decode
+    return true;
+}
+
 bool Q4Engine::mm_enabled() const { return p_ && p_->d_mrope != nullptr; }
 
 bool Q4Engine::enable_mm(std::string& err) {

@@ -86,6 +86,12 @@ public:
     // the joint read of several prompts: segment j = lens[j] consecutive tokens of slot slots[j] (distinct) from that slot's position (ids = the segments one after the other, at most max_tokens in all);
     // the logits of the last token of each segment with want[j] != 0 come back in `logits` [n][V]
     bool forward_segments(const int* slots, const int* lens, const int* want, int nseg, const int* ids, std::vector<float>* logits, std::string& err);
+    // ---- prompt checkpoints (q4_ckpt.hpp): the current slot's whole sequence state at pos() (after a forward(), no speculative window open) to host memory, and back.
+    // kv: with the K / V cells [0, pos()) (a load may skip them when the resident cells still hold the same tokens).  ckpt_load sets pos() to the saved position;
+    // nothing is reset, so cells the blob does not carry must already be right.
+    size_t ckpt_bytes(int p, bool kv) const;
+    bool ckpt_save(bool kv, void* host, size_t bytes, std::string& err);
+    bool ckpt_load(const void* host, size_t bytes, bool load_kv, std::string& err);
     int vocab() const { return m_ ? m_->cfg.V : 0; }
     // Runs ids[0..N) at positions pos .. pos+N-1.  Logits of the LAST n_logits of them go to `logits` [n_logits][V].
     // argmax_out (optional, n_logits ints): the greedy token of each returned logits row, computed on the device (logits may then be null: no logits D2H)

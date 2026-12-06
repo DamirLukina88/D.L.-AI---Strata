@@ -21,6 +21,7 @@
 #pragma once
 
 #include "q4_engine.hpp"
+#include "q4_ckpt.hpp"
 #include "q4_mtp.hpp"
 #include "q4_vision.hpp"
 
@@ -58,6 +59,7 @@ struct ServeCfg {
     int n_embd = 2048;                                // the model width (the picture rows must match it)
     int slots = 1;                                    // --parallel N: batch slots (q4_serve_batch.hpp); 1 = the single-request loop below
     LookupCfg lookup;                                 // host draft sources (--lookup / --num-draft); off by default
+    CkptCfg ckpt;                                     // --prompt-cache N / --ckpt-ram-mib: prompt checkpoints (q4_ckpt.hpp); off by default
     Q4Vision* vision = nullptr;                       // --vision: the picture reader (header checked, weights on the card at the first picture); null = pictures are off (ERR image)
 };
 
@@ -339,7 +341,7 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
     const int V = cfg.vocab, max_ctx = cfg.max_ctx;
     proto("INFO engine=strata-q4-lite-serve-0 arch=qwen4exp_q4_lite backend=cuda model=%s layers=%d vocab=%d chunk=%d session_reuse=1 tier=%s vram_ranks=%d host_ranks=%d spec=%s images=%d loop=%d%s%s",
           cfg.model_base.c_str(), cfg.layers, V, cfg.chunk, cfg.tier.c_str(), cfg.vram_ranks, cfg.host_ranks, cfg.mtp ? "mtp" : "off", cfg.vision && E.mm_enabled() ? 1 : 0, cfg.loop_passes >= 2 ? 1 : 0,
-          cfg.loop_passes >= 2 ? (" loop_passes=" + std::to_string(cfg.loop_passes)).c_str() : "", cfg.extra_info.c_str());
+          cfg.loop_passes >= 2 ? (" loop_passes=" + std::to_string(cfg.loop_passes)).c_str() : "", (cfg.extra_info + (cfg.ckpt.on() && cfg.loop_passes < 2 ? " ckpt=1" : "")).c_str());
     proto("READY %d stop", max_ctx);
 
     LineInput in;
@@ -360,6 +362,8 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
         std::fprintf(stderr, "q4-lite: host drafts on (lookup min match %d, max window %d, numeric digit0 %d)\n", cfg.lookup.min_match, cfg.lookup.max_t, cfg.lookup.digit0);
     }
     auto is_eos = [&](int t) { return std::find(cfg.eos.begin(), cfg.eos.end(), t) != cfg.eos.end(); };
+    CkptStore ckpts(cfg.ckpt);
+    const bool ck_on = ckpts.on() && cfg.loop_passes < 2;   // the Loop's passes have their own state: no checkpoints with it
     while (in.next(line)) {
         if (line == "QUIT") break;
         if (line.empty()) continue;
@@ -405,10 +409,49 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
         int start = 0;
         if (!mm_req && fed > 0 && E.pos() == fed && common >= fed && fed < T0) start = fed;   // the resident state is a prefix of this prompt (never for a picture request)
         if (start > 0 && bypass != res_bypass) start = 0;
+        // ---- prompt checkpoints: a saved state further along this prompt than the resident one
+        if (ck_on && !mm_req) {
+            CkptStore::Entry* ck = ckpts.best(q.ids, T0);
+            // parking: the request leaves the resident conversation (no live reuse, no restore of a point on its path): keep its end with its cells
+            const bool on_path = start > 0 || (ck && ck->p() > 0 && !ck->kv && fed >= ck->p() && common >= ck->p());
+            if (!on_path && fed > 0 && E.pos() == fed && fed <= static_cast<int>(tok.size()) && bypass == res_bypass &&
+                fed - ckpts.best_kv_within(tok.data(), fed) > cfg.ckpt.park_min && !ckpts.has(tok.data(), fed)) {
+                const double ts = now_s();
+                std::string cerr;
+                if (ckpts.save(E, tok.data(), fed, true, false, cerr)) {
+                    ckpts.link_cells(ckpts.last(), tok.data(), fed);   // the conversation's turn / periodic points keep their cells in the parked state
+                    std::fprintf(stderr, "q4-lite: conversation parked at %d in %.1f ms (%d kept, %.0f MiB%s)\n", fed, (now_s() - ts) * 1000.0, ckpts.count(), ckpts.bytes() / 1048576.0,
+                                 ckpts.last_pinned() ? "" : ", pageable");
+                    ckpts.drop_superseded(tok.data(), fed);   // its older parked state (the links moved to the new one above)
+                } else std::fprintf(stderr, "q4-lite: conversation at %d not parked: %s\n", fed, cerr.c_str());
+                ck = ckpts.best(q.ids, T0);   // the save may have evicted the one found above
+            }
+            if (ck && ck->p() > start) {
+                const int p = ck->p();
+                CkptStore::Entry* dn = ckpts.donor(ck);   // a parked state that holds this checkpoint's cells
+                const bool rows_live = !dn && fed >= p && common >= p && E.pos() == fed;   // the resident K / V cells [0, p) hold these tokens (written by the read that saved it)
+                if (rows_live || ck->kv || dn) {
+                    const double tl = now_s();
+                    bool ok = !dn || E.ckpt_load(dn->mem, dn->bytes, true, err);   // the parked cells first, then the checkpoint's own state over them
+                    ok = ok && E.ckpt_load(ck->mem, ck->bytes, ck->kv, err);      // one with its cells always loads them
+                    if (ok) {
+                        ckpts.touch(ck);
+                        if (dn) ckpts.touch(dn);
+                        start = p;
+                        fed = p;
+                        std::fprintf(stderr, "q4-lite: checkpoint %d restored (%s) in %.1f ms\n", p, ck->kv ? "with its cells" : dn ? "cells of a parked state" : "resident cells", (now_s() - tl) * 1000.0);
+                    } else {
+                        std::fprintf(stderr, "q4-lite: checkpoint %d not restored: %s\n", p, err.c_str());
+                        start = 0;   // the state may be half written: read from 0
+                    }
+                }
+            }
+        }
         if (start == 0) {
             E.reset();
             fed = 0;
         }
+        if (ck_on) ckpts.drop_off_path(q.ids, T0, start);   // the cells from `start` on are rewritten now
         if (cfg.loop_passes >= 2) { E.set_loop_bypass(bypass); res_bypass = bypass; }
         if (spec) spec->resume_at(start);   // keeps the drafter only when it covers exactly the resident positions
         tok.assign(q.ids.begin(), q.ids.end());
@@ -421,8 +464,11 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
         bool cancelled = false;
         int last_off = 0, last_n = 0;   // the last prefill chunk: the drafter's rows need it once the first token is known
         lg.clear();
+        const std::vector<CkptStore::Point> ck_pts = ck_on && !mm_req ? ckpts.points(q.ids, T0, start) : std::vector<CkptStore::Point>();
+        size_t ck_next = 0;
         while (done < T0) {
-            const int n = std::min(cfg.chunk, T0 - done);
+            int n = std::min(cfg.chunk, T0 - done);
+            if (ck_next < ck_pts.size()) n = std::min(n, ck_pts[ck_next].p - done);   // a chunk ends at each checkpoint point
             const bool last = done + n >= T0;
             if (!last) E.hint_next(q.ids.data() + done + n, std::min(cfg.chunk, T0 - done - n));   // the engine gathers the next chunk's PLE rows while the GPU runs this one
             if (mm_req) chunk_rows(E, mp, done, n, crow);   // the picture rows of this chunk replace the token embeddings
@@ -439,6 +485,17 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
             }
             done += n;
             fed = done;
+            if (ck_next < ck_pts.size() && done == ck_pts[ck_next].p) {
+                const bool root = ck_pts[ck_next++].root;
+                if (!ckpts.has(q.ids.data(), done)) {
+                    const double ts = now_s();
+                    std::string cerr;
+                    if (ckpts.save(E, q.ids.data(), done, root, root, cerr))
+                        std::fprintf(stderr, "q4-lite: checkpoint %d saved in %.1f ms (%d kept, %.0f MiB%s)\n", done, (now_s() - ts) * 1000.0, ckpts.count(), ckpts.bytes() / 1048576.0,
+                                     ckpts.last_pinned() ? "" : ", pageable");
+                    else std::fprintf(stderr, "q4-lite: checkpoint %d not saved: %s\n", done, cerr.c_str());
+                }
+            }
             const double ms = (now_s() - t0) * 1000.0;
             proto("PP %d %d %.0f %.1f", done, T0, ms, (done - start) / std::max(1e-9, ms / 1000.0));
             if (!last && in.stop.load()) { cancelled = true; break; }
@@ -508,7 +565,7 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
             fed = E.pos();
         }
         const double decode_ms = (now_s() - t1) * 1000.0;
-        if (std::string(finish) == "nonfinite") { tok.clear(); fed = 0; E.reset(); if (spec) spec->reset(); }   // drop the cached state: the next request reads its prompt from the start
+        if (std::string(finish) == "nonfinite") { tok.clear(); fed = 0; E.reset(); if (spec) spec->reset(); if (ck_on) ckpts.drop_off_path(q.ids, T0, 0); }   // drop the cached state: the next request reads its prompt from the start
         if (have_stats && sstats.rounds > 0)   // spec rounds of this request: tokens kept, window widths, tokens that came from host drafts ("forced"), per source rounds / drafted / accepted
             proto("SPEC rounds=%ld tokens=%ld width=%ld forced=%ld ext_rounds=%ld ext_drafted=%ld mtp_rounds=%ld mtp_drafted=%ld mtp_accepted=%ld lk_rounds=%ld lk_drafted=%ld lk_accepted=%ld num_rounds=%ld num_drafted=%ld num_accepted=%ld verify_ms=%.1f",
                   sstats.rounds, sstats.tokens, sstats.width_sum, sstats.ext_accepted, sstats.ext_rounds, sstats.ext_drafted, sstats.src_rounds[0], sstats.src_drafted[0], sstats.src_accepted[0],
