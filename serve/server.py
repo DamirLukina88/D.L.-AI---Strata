@@ -794,6 +794,19 @@ def make_handler(svc: Service):
             except (ValueError, IndexError, TypeError):
                 return False
 
+        def _own_pc_page(self) -> bool:
+            """D.L. AI: the web app opened in a browser on this PC itself: from loopback with no proxy or tunnel header,
+            addressed as 127.0.0.1 / localhost / [::1] (not a DNS-rebound name), and from the page's own site."""
+            if not self._from_loopback() or any(self.headers.get(h) for h in (
+                    "CF-Connecting-IP", "X-Forwarded-For", "Forwarded", "X-Real-IP")):
+                return False
+            host = (self.headers.get("Host") or "").strip().lower()
+            host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 \
+                else host
+            return (host in ("127.0.0.1", "localhost", "::1")
+                    and (self.headers.get("Sec-Fetch-Site") or "").lower() == "same-origin"
+                    and not self._foreign_origin())
+
         def _session_events(self, name: str):
             """D.L. AI Code tab: the shared CLI session's live events (tools/dl_sessiond.py) as Server-Sent Events.
             The page reads it with fetch (EventSource cannot send the API key on the LAN)."""
@@ -870,7 +883,14 @@ def make_handler(svc: Service):
                 else:
                     auth = self.headers.get("Authorization", "")
                     given = auth[7:].strip() if auth.lower().startswith("bearer ") else self.headers.get("x-api-key", "")
-                    self._json(200, {"auth": "key" if given and key_matches(given, svc.api_key) else "required"})
+                    if given and key_matches(given, svc.api_key):
+                        self._json(200, {"auth": "key"})
+                    elif self._own_pc_page():
+                        # D.L. AI: the page on this PC gets the key, so a browser that lost its saved copy keeps
+                        # working; a page reached over the LAN or the tunnel still has to be given it
+                        self._json(200, {"auth": "local", "key": svc.api_key}, headers={"Cache-Control": "no-store"})
+                    else:
+                        self._json(200, {"auth": "required"})
                 return
             if raw_path.startswith(RAY_GET_GUARDED) and self._cross_site():
                 # a page elsewhere: a no-cors <img> GET of /api/phone/tool/pending still popped a phone call and

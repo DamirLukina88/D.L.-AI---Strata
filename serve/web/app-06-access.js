@@ -20,6 +20,18 @@ $("api-key").value = store.get("apikey", DEFAULT_KEY);
   try {
     const r = await fetch("api/whoami", { headers: headers() });
     const who = r.ok ? await r.json() : null;
+    // D.L. AI: opened on the server's own PC, the server hands its key to the page (a browser that lost its saved
+    // copy keeps working); a new key reloads once, so the requests already sent without it are made again
+    if (who && who.auth === "local" && who.key) {
+      const had = store.get("apikey", DEFAULT_KEY);
+      store.set("apikey", who.key);
+      $("api-key").value = who.key;
+      if (had !== who.key && !sessionStorage.getItem("strata.keyReload")) {
+        sessionStorage.setItem("strata.keyReload", "1");
+        location.reload();
+      }
+      return;
+    }
     if (who && who.auth === "cf-access") {
       store.set("apikey", "");
       const field = $("api-key").closest(".st-field");
