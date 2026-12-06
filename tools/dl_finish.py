@@ -363,11 +363,22 @@ def finish_checks(state: dict, messages: list[dict], final: str, mode: str, ws: 
             snap = workspace_snapshot(ws)
             state["stalls"] = state.get("stalls", 0) + 1 if snap == state.get("snap") else 0
             state["snap"] = snap
+            items = "; ".join(i[:120] for i in open_items[:3]) + (" ..." if len(open_items) > 3 else "")
             if state["stalls"] >= DONE_STALL_LIMIT:
+                # DeepSeek is asked once before the stop (2026-12-06 19:35: the run stopped here and the helper was
+                # never asked); with its advice Ray gets one more send-back, and nothing changed again is the stop
+                advisor = state.get("advisor")
+                if advisor is not None and dl_advisor is not None and dl_advisor.enabled() and not state.get("stall_asked"):
+                    state["stall_asked"] = True
+                    note = advisor.consult(ctx.get("mcp"), f"{plan.name} has {len(open_items)} open step(s) ({items}), "
+                                           f"but the last {DONE_STALL_LIMIT} times Ray was sent back to them nothing "
+                                           "in the folder changed", "donestall", approve=ctx.get("approve"), emit=emit)
+                    if note:
+                        state["stalls"] = DONE_STALL_LIMIT - 1
+                        return note
                 _note(emit, f"Stopped: {plan.name} has {len(open_items)} open step(s), but the last "
                             f"{DONE_STALL_LIMIT} times it was sent back nothing in the folder changed.", "warn")
                 return None
-            items = "; ".join(i[:120] for i in open_items[:3]) + (" ..." if len(open_items) > 3 else "")
             _note(emit, f"Done check: {len(open_items)} plan step(s) still open; sent the agent back to them.")
             return DONE_NOTE.format(plan=plan.name, n=len(open_items), items=items)
     changes: RequestChanges | None = state.get("changes")

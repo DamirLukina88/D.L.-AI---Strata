@@ -645,7 +645,7 @@ def dispatch_dl_tool(name: str, args: dict, workspace: Path, mode: str = "act", 
     registry = (session_context or {}).get("mcp")
     if registry is not None and registry.active:
         if name == "mcp":
-            return registry.handle_meta(args)
+            return registry.handle_meta(args, mode=mode)
         if not registry.owns(name):
             registry.revive(name)                    # its server went idle: start it again rather than "unknown"
         if registry.owns(name):
@@ -892,6 +892,42 @@ def project_change(names, ws: Path | None = None) -> bool:
     return False
 
 
+# Empty-command guard (2026-12-06): on Qwen4 a refused `mcp` enable left Ray running `echo "loop257"` for 17 minutes
+# and 190 rounds; the edit-first watchdog's two notes did not stop it.  A round whose calls are all commands that only
+# print (echo, printf, true, :) counts; DL_NOOP_NOTE_AT rounds in a row get a note, DL_NOOP_STOP_AT end the request.
+NOOP_NOTE_AT = int(os.environ.get("DL_NOOP_NOTE_AT") or 4)
+
+
+NOOP_STOP_AT = int(os.environ.get("DL_NOOP_STOP_AT") or 8)
+
+
+NOOP_COMMAND = re.compile(r"^\s*(echo|printf|true|:)(\s[^<>|;&`$()]*)?\s*$")
+
+
+NOOP_NOTE = ("[D.L. CLI] Your last {n} commands only printed text and did nothing. Make the call the step needs (its "
+             "tool, or mcp with reason=\"why\" when a server is off), or stop and say what blocks you.")
+
+
+def _noop_round(tool_calls) -> bool:
+    """Whether every call of this round is a command that only prints (echo "placeholder")."""
+    if not tool_calls:
+        return False
+    for tc in tool_calls:
+        fn = tc.get("function") or {}
+        if fn.get("name") != "run_command":
+            return False
+        a = fn.get("arguments")
+        if isinstance(a, str):
+            try:
+                a = json.loads(a)
+            except ValueError:
+                return False
+        a = a if isinstance(a, dict) else {}
+        if not NOOP_COMMAND.match(str(a.get("CommandLine") or a.get("command") or "")):
+            return False
+    return True
+
+
 def _written_files(tool_calls) -> list[str]:
     """The files this round's write_to_file / replace_file_content calls name."""
     out = []
@@ -980,6 +1016,10 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
     seen: set[tuple[str, str]] = set()
 
     advisor = dl_advisor.Advisor(session_context) if dl_advisor is not None and dl_advisor.enabled() else None
+    if dl_advisor is not None and emit:      # the daemon's DeepSeek check failed: said once per failure and session
+        warn = dl_advisor.health_notice(str(getattr((session_context or {}).get("session"), "name", "") or "cli"))
+        if warn:
+            _note(emit, warn, "warn")
 
     sc = session_context or {}
     kind = sc.get("effort_reason")
@@ -993,6 +1033,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
             and dl_profile.env("DL_LEAN_THINKING", "1") != "0")
     high_left = 1                           # lean: rounds left on high (the first one plans)
     quiet = 0                               # watchdog: rounds in a row without a changed workspace file
+    noop_rounds = 0                         # empty-command guard: rounds in a row of echo-only commands
     nudged = 0
     recent_fail: list[bool] = []            # the last PATCH_RECENT tool results: did each one fail?
     fail_seen: set[tuple[str, str]] = set()
@@ -1057,6 +1098,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
               "from_plan": (session_context or {}).get("plan_file")}
     # on in the daemon and the CLI (their main() sets DL_CHECKPOINTS=1 unless it is set), not in tests that import this
     cps = Checkpoints(current_ws, emit) if os.environ.get("DL_CHECKPOINTS") == "1" else None
+    finish["advisor"] = advisor             # the done check asks it once before a "nothing changed" stop
     if cps is not None:
         cps.take("request start")
         finish["cps"], finish["cp_start"] = cps, cps.head     # the reviewer's diff: everything since this point
@@ -1065,6 +1107,22 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
     text_call_retries = 0
     loop_retries = 0
     total_rounds = 0                        # model calls in this request, across YOLO's auto-continues
+
+    def help_if_stuck(consulted: bool = False) -> None:
+        # stuck after thinking on high: ask DeepSeek, hand Ray the fix.  The round end and the loop guard's retry both
+        # come here (2026-12-06 19:35: the loop guard's `continue` skipped the round end, so three loops never asked)
+        if advisor is None or small_talk:
+            return
+        advisor.end_round()
+        stuck = None if consulted else advisor.stuck()
+        if stuck:
+            start = finish.get("cp_start")
+            diff = cps.diff_since(start, 9000) if cps is not None and start else ""
+            files = advisor.target_files(cps.changed_since(start) if cps is not None and start else [])
+            note = advisor.patch(registry, stuck[0], stuck[1], stuck[2], files=files, diff=diff,
+                                 approve=(session_context or {}).get("approve") or terminal_approve, emit=emit)
+            if note:
+                messages.append({"role": "user", "content": note})
 
     def yolo_rollover() -> None:
         # YOLO: a stretch that reached the cap starts a new one instead of ending the request.  Every path that goes
@@ -1155,6 +1213,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
             _note(emit, f"Loop guard: the thinking kept repeating itself; stopped it and asked for the next action "
                         f"({loop_retries}/{LOOP_RETRIES}).", "warn")
             _auto_raise("thinking loop")
+            help_if_stuck()
             yolo_rollover()
             continue
 
@@ -1374,16 +1433,19 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
                 if not note:
                     _note(emit, f"Watchdog: {quiet} rounds without changing a project file; told Ray again.", "warn")
 
-        if advisor is not None and not small_talk:    # stuck after thinking on high: ask DeepSeek, hand Ray the fix
-            advisor.end_round()
-            stuck = None if consulted else advisor.stuck()
-            if stuck:
-                diff = cps.diff_since(start, 9000) if cps is not None and start else ""
-                files = advisor.target_files(cps.changed_since(start) if cps is not None and start else [])
-                note = advisor.patch(registry, stuck[0], stuck[1], stuck[2], files=files, diff=diff,
-                                     approve=approve_fn, emit=emit)
-                if note:
-                    messages.append({"role": "user", "content": note})
+        noop_rounds = noop_rounds + 1 if _noop_round(res.get("tool_calls")) else 0    # empty-command guard
+        noop_note_at = dl_profile.tuned("DL_NOOP_NOTE_AT", NOOP_NOTE_AT)
+        noop_stop_at = dl_profile.tuned("DL_NOOP_STOP_AT", NOOP_STOP_AT)
+        if noop_stop_at > 0 and noop_rounds >= noop_stop_at:
+            _note(emit, f"Stopped: {noop_rounds} rounds in a row ran only commands that print text and do nothing "
+                        f"(echo ...). Tell Ray how to go on.", "warn")
+            break
+        if noop_note_at > 0 and noop_rounds == noop_note_at:
+            messages.append({"role": "user", "content": NOOP_NOTE.format(n=noop_rounds)})
+            _note(emit, f"Watchdog: {noop_rounds} commands in a row only printed text; told Ray to make the real call.",
+                  "warn")
+
+        help_if_stuck(consulted)
 
         poll_queued()
         if turn >= max_turns and (session_context or {}).get("yolo") and cancel is not None and cancel.is_set():

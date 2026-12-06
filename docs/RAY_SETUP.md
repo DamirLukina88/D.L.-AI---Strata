@@ -24,6 +24,10 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
    STRATA_CF_ACCESS_AUD=<the Access application's Audience tag>
    ```
 
+   With a DeepSeek key, `python3 tools/deepseek_mcp.py --check` (the key in its environment) says whether DeepSeek
+   answers and what the balance is, and `--models` what the account offers. The session daemon runs the same check
+   at start and every 6 hours; `/status` shows its result on the DeepSeek line.
+
 3. **Run the server and the session daemon as user services.** `tools/systemd/strata-server.service` runs the
    server (it reads the secrets file with `EnvironmentFile=%h/.config/dl-ai/secrets.env`; `strata.sh` start, stop,
    restart and logs go through it once installed). Set the paths in both units to your checkout, then install them

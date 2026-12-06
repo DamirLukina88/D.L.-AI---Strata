@@ -29,6 +29,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -149,6 +151,74 @@ FINAL_NOTE = ("[D.L. CLI] A final review by a stronger model (DeepSeek, {model},
 
 def enabled() -> bool:
     return dl_profile.env("DL_ADVISOR", "0") == "1" and paused() is None
+
+
+# ------------------------------------------------------------------ health (2026-12-06)
+# The daemon runs the deepseek server's `--check` (key set, GET /user/balance answers) at start and every few hours, so
+# a broken helper is known before Ray needs it: each session gets one warn notice per failure, and /status shows it.
+HEALTH: dict = {}                       # ok, line, time, since (when the failure began); empty: never checked
+_HEALTH_WARNED: dict = {}               # session name -> the failure (its `since`) already told there
+
+
+def health_check(cfg: dict | None, timeout: float = 60) -> dict:
+    """Run the server's --check as McpServer.start runs the server: the entry's command and args, the variables its
+    env_inherit names, plus its env (the key from secrets.env).  Records the result in HEALTH and returns it."""
+    if not cfg or not cfg.get("command"):
+        ok, line = False, "no deepseek server in the MCP catalogue"
+    else:
+        inherit = cfg.get("env_inherit")
+        env = dict(os.environ) if inherit is None else {k: os.environ[k] for k in inherit if k in os.environ}
+        env.update({str(k): str(v) for k, v in (cfg.get("env") or {}).items()})
+        command = str(cfg["command"])
+        exe = shutil.which(command, path=env.get("PATH")) or command
+        try:
+            r = subprocess.run([exe, *[str(a) for a in cfg.get("args") or []], "--check"], env=env, timeout=timeout,
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            out = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+            err = [ln.strip() for ln in (r.stderr or "").splitlines() if ln.strip()]
+            ok = r.returncode == 0
+            line = (out[-1] if out else "") if ok else ((out or err or [f"exit code {r.returncode}"])[-1])
+            line = line.removeprefix("DeepSeek: ")
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, line = False, f"the check did not run: {e}"
+    now = time.time()
+    since = HEALTH.get("since") if HEALTH and not HEALTH.get("ok") and not ok else now
+    HEALTH.clear()
+    HEALTH.update(ok=ok, line=line[:300], time=now, since=since)
+    return dict(HEALTH)
+
+
+def recheck_after(ok: bool, fails: int) -> int:
+    """Seconds until the next --check: 6 h while it passes; after `fails` failures in a row 1, 2, 4, 8, 16 min, then
+    every 30 min, so a failure at boot (the network not up yet, 2026-12-06) clears within a minute or two."""
+    return 6 * 3600 if ok else min(1800, 60 * 2 ** max(0, fails - 1))
+
+
+def health_notice(session: str) -> str | None:
+    """The warn notice a session gets for a failed check, once per failure."""
+    if not HEALTH or HEALTH.get("ok") or dl_profile.env("DL_ADVISOR", "0") != "1":
+        return None
+    if _HEALTH_WARNED.get(session) == HEALTH["since"]:
+        return None
+    _HEALTH_WARNED[session] = HEALTH["since"]
+    return (f"DeepSeek helper unavailable since {time.strftime('%H:%M', time.localtime(HEALTH['since']))}: "
+            f"{HEALTH['line']}. Ray goes on without it.")
+
+
+def status_line() -> str:
+    """/status: off, paused, ready or unavailable."""
+    if dl_profile.env("DL_ADVISOR", "0") != "1":
+        return "off (DL_ADVISOR=0)"
+    why = paused()
+    if why:
+        return f"paused until {time.strftime('%H:%M', time.localtime(_PAUSE['until']))}: {why[:160]}"
+    if not HEALTH:
+        return "on (not checked yet)"
+    at = time.strftime("%H:%M", time.localtime(HEALTH["time"]))
+    if HEALTH.get("ok"):
+        return f"{HEALTH['line']} (checked {at})"
+    return (f"unavailable since {time.strftime('%H:%M', time.localtime(HEALTH['since']))}: {HEALTH['line']} "
+            f"(checked {at})")
 
 
 def _int(name: str, default: int) -> int:
@@ -307,7 +377,10 @@ class Advisor:
         loops = [r for r, n in zip(self.raises, self.raise_rounds)
                  if r in ("thinking loop", "repeated tool call") and n >= self.round - window]
         failing_lately = any(r >= self.round - 10 for r in self.fail_rounds)
-        if len(loops) >= 2 and failing_lately and "loops" not in self.asked:
+        # two thinking loops are enough on their own (2026-12-06 19:35: three loop-guard stops on a test that never
+        # ran, so nothing had failed, and the helper was never asked); repeated calls still need a failure
+        thinking = loops.count("thinking loop") >= 2
+        if len(loops) >= 2 and (failing_lately or thinking) and "loops" not in self.asked:
             return f"it went in circles ({', '.join(loops[-2:])})", "loops", FLASH
         return None
 
@@ -346,15 +419,22 @@ class Advisor:
         self.asked.add(key)
         entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "round": self.round, "why": why, "key": key,
                  "model_wanted": model, "workspace": str(self.ctx.get("workspace") or "")}
-        if registry is None or not getattr(registry, "active", False) or "deepseek" not in registry.catalog:
-            entry["result"] = "no deepseek server in the MCP catalogue"
+        # a helper that cannot be reached is said out loud (2026-12-06: the server did not start for a day and only
+        # this log knew)
+        def unavailable(reason: str) -> None:
+            entry["result"] = reason[:200]
             self._log(entry)
+            if emit:
+                emit({"type": "notice", "level": "warn",
+                      "text": f"DeepSeek helper unavailable: {reason[:200]}. Ray goes on without it."})
+
+        if registry is None or not getattr(registry, "active", False) or "deepseek" not in registry.catalog:
+            unavailable("no deepseek server in the MCP catalogue")
             return None
         if not registry.owns(TOOL):
             out = registry.enable("deepseek", "the DeepSeek helper")
             if out.startswith("error") or not registry.owns(TOOL):
-                entry["result"] = out[:200]
-                self._log(entry)
+                unavailable(out)
                 return None
         args = {"prompt": prompt if prompt is not None else self.brief(why, diff), "system": system or SYSTEM,
                 "include_thinking": False, "model": model,

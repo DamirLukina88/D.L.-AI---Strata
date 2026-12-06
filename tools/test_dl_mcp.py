@@ -139,6 +139,32 @@ class Router(unittest.TestCase):
         self.assertNotIn("deepl", self.r.enabled)
         self.assertLessEqual(len(self.r.routes), 5)
 
+    def test_servers_asked_for_in_one_turn_stay_on_together(self):
+        # 2026-12-06: mcp(enable "playwright,proton") went over the limit and turned off playwright, which the model
+        # had been told was on; its next enable was refused by the guard and the turn looped
+        self.r.route("execute the approved plan")               # fetch 1
+        said = self.r.handle_meta({"action": "enable", "server": "deepl,browser", "reason": "the plan's next steps"})
+        self.assertIn("deepl", self.r.enabled)                  # 1 + 2 + 3 = 6 > 5: the default (fetch) goes,
+        self.assertIn("browser", self.r.enabled)                # never one of the two asked for
+        self.assertIn("browser is on (fetch turned off", said)
+        self.assertNotIn("deepl turned off", said)
+
+    def test_the_model_is_told_what_the_limit_turned_off(self):
+        self.r.route("translate this")                          # fetch + deepl
+        self.r.route("open the page")
+        said = self.r.handle_meta({"action": "enable", "server": "browser", "reason": "the user wants the page"})
+        self.assertIn("browser is on (deepl turned off to stay under the tool limit of 5)", said)
+
+    def test_a_server_on_earlier_in_the_turn_comes_back_without_a_reason(self):
+        self.r.route("execute the approved plan")
+        self.assertTrue(self.r.handle_meta({"action": "enable", "server": "browser",
+                                            "reason": "the plan checks the page"}).startswith("browser is on"))
+        self.r.disable("browser", "idle")
+        self.assertTrue(self.r.handle_meta({"action": "enable", "server": "browser"}).startswith("browser is on"))
+        self.r.disable("browser")
+        self.r.route("17 times 23")                             # a new turn: the guard holds it again
+        self.assertIn("browser was not turned on", self.r.handle_meta({"action": "enable", "server": "browser"}))
+
     def test_the_meta_tool_lists_a_few_words_per_server_and_list_the_whole_description(self):
         short = dl_mcp.short_description
         self.assertEqual(short("A real headless browser: open pages, read them, click", "playwright"),
@@ -231,6 +257,35 @@ class PlanMode(unittest.TestCase):
             self.assertIn("Plan Mode", r.call("browser__add", {"a": 1, "b": 1}, mode="plan"))
         finally:
             r.close()
+
+    def test_enable_in_plan_mode_says_what_cannot_be_called(self):
+        # 2026-12-06 20:38: deepseek was "already on" with its tool hidden in Plan Mode; Ray ran echo placeholders
+        cat = {"servers": {**CATALOG["servers"],
+                           "writer": server(description="Writes", allow=["add"], triggers=["writeme"])},
+               "settings": CATALOG["settings"]}
+        r = registry(catalog=cat)
+        try:
+            said = r.handle_meta({"action": "enable", "server": "writer", "reason": "the user asked"}, mode="plan")
+            self.assertIn("In Plan Mode none of writer's tools can be called", said)
+            said = r.handle_meta({"action": "enable", "server": "writer", "reason": "the user asked"}, mode="plan")
+            self.assertTrue(said.startswith("writer is already on"), said)
+            self.assertIn("In Plan Mode none of writer's tools", said)
+            said = r.handle_meta({"action": "enable", "server": "browser", "reason": "the user asked"}, mode="plan")
+            self.assertIn("In Plan Mode only echo can be called", said)
+            said = r.handle_meta({"action": "enable", "server": "deepl", "reason": "the user asked"}, mode="plan")
+            self.assertNotIn("Plan Mode", said)                      # a read-only server: everything callable
+            self.assertNotIn("Plan Mode", r.handle_meta({"action": "enable", "server": "writer", "reason": "x"}))
+        finally:
+            r.close()
+
+    def test_the_live_deepseek_entry_is_callable_in_plan_mode(self):
+        live = Path.home() / ".config" / "dl-ai" / "mcp.json"
+        if not live.is_file():
+            self.skipTest("no live MCP catalogue on this machine")
+        entry = json.loads(live.read_text()).get("servers", {}).get("deepseek")
+        if not entry:
+            self.skipTest("no deepseek entry")
+        self.assertIn("deepseek_reason", entry.get("readonly_tools") or [])
 
 
 class Approvals(unittest.TestCase):
@@ -851,6 +906,7 @@ class NoNoticeUnderTheRegistryLock(unittest.TestCase):
             reg = dl_mcp.McpRegistry(surface="code", notify=notify,
                                      catalog=(cat, {**dl_mcp.SETTINGS, "max_tools": 2}, []))
             reg.enable("a")
+            reg.turn += 1                                    # b in a later turn: the limit turns a off
             turn = _th.Thread(target=lambda: reg.enable("b", "x"), daemon=True)
 
             def client():

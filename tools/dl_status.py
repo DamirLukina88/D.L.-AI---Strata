@@ -20,6 +20,7 @@ try:
     C_YELLOW,
     DEFAULT_API_KEY,
     DEFAULT_URL,
+    dl_advisor,
     dl_profile,
 )
 except ImportError:
@@ -32,6 +33,7 @@ except ImportError:
     C_YELLOW,
     DEFAULT_API_KEY,
     DEFAULT_URL,
+    dl_advisor,
     dl_profile,
 )
 try:
@@ -109,10 +111,14 @@ def check_status(url: str, api_key: str) -> str:
             if data.get("model"):
                 out += (f"  • Ray:        {dl_profile.describe(data['model']).removeprefix('Settings profile: ')}"
                         " (~/.config/dl-ai/models)\n")
+            if dl_advisor is not None:
+                out += f"  • DeepSeek:   {dl_advisor.status_line()}\n"
             print(out)
             return out.strip()
     except Exception as e:
         err = f"{C_RED}Failed to reach Strata at {url}: {e}{C_RESET}\n"
+        if dl_advisor is not None:
+            err += f"  • DeepSeek:   {dl_advisor.status_line()}\n"
         print(err)
         return err.strip()
 

@@ -1905,6 +1905,22 @@ def main() -> int:
     resumed = Handler.registry.resume_cut_turns()
     if resumed:
         print(f"[dl-sessiond] resuming the cut-off turn of: {', '.join(resumed)}", flush=True)
+    def deepseek_health():                 # the DeepSeek helper's --check: at start, then every 6 h (sooner while failing)
+        time.sleep(5)
+        fails = 0
+        while True:
+            ok = True
+            try:
+                if cli.dl_advisor is not None and cli.dl_profile.env("DL_ADVISOR", "0") == "1":
+                    entry = dl_mcp.load_catalog()[0].get("deepseek")
+                    res = cli.dl_advisor.health_check(entry.cfg if entry else None)
+                    ok = res["ok"]
+                    print(f"[dl-sessiond] DeepSeek helper check: {'ok' if ok else 'FAILED'}: {res['line']}", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[dl-sessiond] DeepSeek helper check did not run: {e}", flush=True)
+            fails = 0 if ok else fails + 1
+            time.sleep(cli.dl_advisor.recheck_after(ok, fails) if cli.dl_advisor is not None else 6 * 3600)
+    threading.Thread(target=deepseek_health, daemon=True, name="deepseek-health").start()
     runner = JobRunner(Handler.registry)
     sched = dl_schedule.Scheduler(runner.run_prompt, runner.run_action, runner.health, runner.warm, runner.post,
                                   runner.notify)

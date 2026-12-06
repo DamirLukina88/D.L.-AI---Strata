@@ -289,7 +289,8 @@ class Live(unittest.TestCase):
         self.model = ThreadingHTTPServer(("127.0.0.1", 0), FakeModel)
         threading.Thread(target=self.model.serve_forever, daemon=True).start()
         env = {**os.environ, "HOME": str(root / "home"), "XDG_RUNTIME_DIR": str(root / "run"),
-               "STRATA_URL": f"http://127.0.0.1:{self.model.server_port}", "STRATA_API_KEY": "x", "DL_MAX_TURNS": "5"}
+               "STRATA_URL": f"http://127.0.0.1:{self.model.server_port}", "STRATA_API_KEY": "x", "DL_MAX_TURNS": "5",
+               "DL_NOOP_NOTE_AT": "0", "DL_NOOP_STOP_AT": "0"}   # 'loop' is echo tick: the turn cap is tested here
         self.sock = root / "run" / "dl-ai" / "sessiond.sock"
         self.proc = subprocess.Popen([sys.executable, str(HERE / "dl_sessiond.py"), "--workspace", str(root)],
                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

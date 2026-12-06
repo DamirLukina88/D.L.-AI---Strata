@@ -472,6 +472,7 @@ class McpRegistry:
         self._defaults_done = False
         self._fixed_done: tuple = ()
         self.said: list[str] = []                            # the user's own words, for the recipient check
+        self.was_on: dict[str, int] = {}                     # server -> the last turn it was on (unasked_for)
         self.page: dict[str, str] = {}                       # server -> the URL its browser is on, as last seen
         self.fetched: dict[str, tuple[float, str, int]] = {}   # fetch url#start -> (when, saved copy, characters)
 
@@ -512,6 +513,7 @@ class McpRegistry:
             tools = [t for t in srv.tools if not entry.allow or t["name"] in entry.allow]
             self.enabled[name] = {"turn": self.turn, "used": time.monotonic(), "why": why,
                                   "tools": [t["name"] for t in tools]}
+            self.was_on[name] = self.turn
             evicted = self._evict(keep=name)
             self._rebuild()
             if entry.idle_s:
@@ -520,7 +522,11 @@ class McpRegistry:
             self.notify(f"-{gone} (tool limit {self.settings['max_tools']})", "info")
         self.notify(f"+{name}" + (f" ({why})" if why else ""), "info")
         self._changed()
-        return f"{name} is on. Its tools are available from your next step: " + ", ".join(
+        # the model is told too: it relied on a server the limit had just turned off (2026-12-06: "playwright,proton"
+        # left only proton on, the next enable of playwright was refused, and the turn looped on echo commands)
+        gone_txt = (f" ({', '.join(evicted)} turned off to stay under the tool limit of {self.settings['max_tools']})"
+                    if evicted else "")
+        return f"{name} is on{gone_txt}. Its tools are available from your next step: " + ", ".join(
             n for n, (s, _) in self.routes.items() if s == name)
 
     def disable(self, name: str, why: str = "") -> str:
@@ -539,12 +545,15 @@ class McpRegistry:
 
     def _evict(self, keep: str) -> list[str]:
         """Turn off the oldest servers over max_tools (under self.lock); the names, for the caller to announce
-        after the lock."""
+        after the lock.  Never the fixed set, nor a server turned on or used in this turn (two servers asked for in
+        one call, or one the turn is working with; a default server stays a candidate, the last one): the list goes over
+        the limit instead."""
         evicted = []
         while sum(len(v["tools"]) for v in self.enabled.values()) > int(self.settings["max_tools"]):
             fixed = set(fixed_servers())                     # never: the set goes over the limit instead
             others = [(self.catalog[n].default_on, v["turn"], v["used"], n)   # defaults go last
-                      for n, v in self.enabled.items() if n != keep and n not in fixed]
+                      for n, v in self.enabled.items() if n != keep and n not in fixed
+                      and (v["turn"] != self.turn or self.catalog[n].default_on)]
             if not others:
                 break
             name = min(others)[3]
@@ -749,6 +758,8 @@ class McpRegistry:
         entry = self.catalog.get(name)
         if entry is None or name in self.enabled or not (entry.ask or entry.idle_s):
             return ""
+        if self.was_on.get(name) == self.turn:           # on earlier in this turn (the tool limit or idle turned it off)
+            return ""
         text = self.said[-1] if self.said else ""
         if not text or trigger_hit(entry, text):
             return ""
@@ -782,7 +793,24 @@ class McpRegistry:
                     "parameters": schema or {"type": "object", "properties": {}}}})
         return out
 
-    def handle_meta(self, args: dict) -> str:
+    def plan_mode_note(self, name: str) -> str:
+        """For an enable in Plan Mode: what the model cannot call there (2026-12-06 20:38: deepseek was "already on",
+        its tool was hidden in Plan Mode, and Ray ran echo placeholders until the guard stopped him)."""
+        entry = self.catalog.get(name)
+        srv = self.servers.get(name)
+        if entry is None or srv is None or name not in self.enabled:
+            return ""
+        names = [t["name"] for t in srv.tools if not entry.allow or t["name"] in entry.allow]
+        shown = [t for t in names if self._allowed_in("plan", name, t)]
+        if not names or len(shown) == len(names):
+            return ""
+        if not shown:
+            return (f" In Plan Mode none of {name}'s tools can be called (they can change things): finish the plan "
+                    "and use them after it is approved, or tell the user.")
+        return (f" In Plan Mode only {', '.join(shown)} can be called; the rest of {name}'s tools come after the plan "
+                "is approved.")
+
+    def handle_meta(self, args: dict, mode: str = "act") -> str:
         action = str(args.get("action") or "list")
         raw = args.get("server") or ""
         names = [str(n).strip() for n in (raw if isinstance(raw, list) else str(raw).split(","))
@@ -794,7 +822,10 @@ class McpRegistry:
                 return "\n".join(self.disable(n, "asked by the model") for n in names)
             reason = " ".join(str(args.get("reason") or "").split())[:120]
             why = "asked by the model" + (f": {reason}" if reason else "")
-            return "\n".join(self.unasked_for(n, reason) or self.enable(n, why) for n in names)
+            said = [self.unasked_for(n, reason) or self.enable(n, why) for n in names]
+            if mode == "plan":
+                said = [t + (self.plan_mode_note(n) if not t.startswith("error") else "") for n, t in zip(names, said)]
+            return "\n".join(said)
         return "\n".join(f"{s['name']}: {'ON' if s['on'] else 'off'} - {s['description']}"
                          + (f" [{s['unavailable']}]" if s["unavailable"] else "") for s in self.status())
 

@@ -138,11 +138,20 @@ class WhenItAsks(Env):
         a.note_raise("thinking loop")
         self.assertEqual(a.stuck()[1], "loops")
 
-    def test_circles_need_a_recent_failure(self):
+    def test_repeated_calls_need_a_recent_failure(self):
         a = A.Advisor({"effort": "high"})
         a.note_raise("repeated tool call", "run_command")
+        a.note_raise("repeated tool call", "run_command")
+        self.assertIsNone(a.stuck())
+        a.note_raise("thinking loop")                  # one thinking loop with a repeated call: still no failure
+        self.assertIsNone(a.stuck())
+
+    def test_two_thinking_loops_ask_without_a_failure(self):
+        a = A.Advisor({"effort": "high"})              # 2026-12-06 19:35: loops on a test that never ran
         a.note_raise("thinking loop")
         self.assertIsNone(a.stuck())
+        a.note_raise("thinking loop")
+        self.assertEqual(a.stuck()[1], "loops")
 
     def test_repeats_far_apart_are_not_circles(self):
         a = A.Advisor({"effort": "high"})            # 2026-11-15: repeats 73 rounds apart in a run that edited fine
@@ -810,6 +819,165 @@ class LeanThinking(Env):
             cli.execute_agent_loop(msgs, "http://127.0.0.1:1", "k", ws, max_turns=5, session_context=ctx)
         self.assertEqual(efforts, ["high", "medium", "medium"])
 
+
+
+class Unavailable(Env):
+    """A helper that cannot be reached is said out loud (2026-12-06: the server failed to start all day, silently)."""
+
+    def test_a_server_that_does_not_start_gives_a_warning(self):
+        reg = FakeRegistry()
+        reg.enable = lambda name, why="": "error: deepseek did not start: the server stopped (exit code 1): SystemError"
+        notes = []
+        a = stuck_advisor()
+        self.assertIsNone(a.consult(reg, "why", "k", emit=notes.append))
+        self.assertEqual([n["level"] for n in notes], ["warn"])
+        self.assertIn("DeepSeek helper unavailable: error: deepseek did not start", notes[0]["text"])
+        self.assertIn("Ray goes on without it", notes[0]["text"])
+        self.assertIn("did not start", self.log()[-1]["result"])
+
+    def test_no_catalogue_entry_gives_a_warning(self):
+        reg = FakeRegistry()
+        reg.catalog = {}
+        notes = []
+        self.assertIsNone(stuck_advisor().consult(reg, "why", "k", emit=notes.append))
+        self.assertIn("no deepseek server in the MCP catalogue", notes[0]["text"])
+
+
+class Health(Env):
+    def setUp(self):
+        super().setUp()
+        A.HEALTH.clear()
+        A._HEALTH_WARNED.clear()
+        self.addCleanup(A.HEALTH.clear)
+        self.addCleanup(A._HEALTH_WARNED.clear)
+
+    def cfg(self, out, code):
+        script = Path(self.tmp.name) / "check.py"
+        script.write_text(f"import os, sys\nprint({out!r} + os.environ.get('DEEPSEEK_API_KEY', '-'))\nsys.exit({code})\n")
+        return {"command": sys.executable, "args": [str(script)], "env_inherit": ["PATH"],
+                "env": {"DEEPSEEK_API_KEY": "k1"}}
+
+    def test_check_notice_once_per_failure_and_status(self):
+        self.assertEqual(A.status_line(), "on (not checked yet)")
+        res = A.health_check(self.cfg("DeepSeek: ready, key ", 0))
+        self.assertEqual((res["ok"], res["line"]), (True, "ready, key k1"))      # the entry's env reaches the check
+        self.assertTrue(A.status_line().startswith("ready, key k1 (checked "))
+        self.assertIsNone(A.health_notice("code"))
+        res = A.health_check(self.cfg("DeepSeek: DeepSeek did not answer: Error code: 401 - ", 1))
+        self.assertFalse(res["ok"])
+        first = A.health_notice("code")
+        self.assertIn("DeepSeek helper unavailable since", first)
+        self.assertIn("Error code: 401", first)
+        self.assertIsNone(A.health_notice("code"))                                # once per failure and session
+        self.assertIsNotNone(A.health_notice("phone"))
+        since = A.HEALTH["since"]
+        A.health_check(self.cfg("DeepSeek: still down ", 1))
+        self.assertEqual(A.HEALTH["since"], since)                                # the same failure goes on
+        self.assertIsNone(A.health_notice("code"))
+        self.assertTrue(A.status_line().startswith("unavailable since "))
+        A.health_check(self.cfg("DeepSeek: ready ", 0))
+        A.health_check(self.cfg("DeepSeek: down again ", 1))
+        self.assertIsNotNone(A.health_notice("code"))                             # a new failure is told again
+
+    def test_a_check_that_cannot_run(self):
+        res = A.health_check({"command": "/nonexistent/python3", "args": ["x.py"], "env_inherit": ["PATH"], "env": {}})
+        self.assertFalse(res["ok"])
+        self.assertIn("did not run", res["line"])
+        self.assertFalse(A.health_check(None)["ok"])
+
+    def test_recheck_soon_after_a_failure(self):
+        self.assertEqual(A.recheck_after(True, 0), 6 * 3600)
+        self.assertEqual([A.recheck_after(False, n) for n in range(1, 8)], [60, 120, 240, 480, 960, 1800, 1800])
+
+    def test_status_when_off(self):
+        with patch.dict(os.environ, {"DL_ADVISOR": "0"}):
+            self.assertEqual(A.status_line(), "off (DL_ADVISOR=0)")
+            A.health_check(self.cfg("DeepSeek: down ", 1))
+            self.assertIsNone(A.health_notice("code"))
+
+
+class LoopGuardAsks(Env):
+    """2026-12-06 19:35: the loop guard's retry skipped the round end, so thinking loops never reached the helper."""
+
+    def test_two_thinking_loops_get_advice(self):
+        ws = Path(self.tmp.name) / "ws"
+        ws.mkdir()
+        n = 0
+        seen_advice = []
+
+        def turn(messages, *a, **k):
+            nonlocal n
+            n += 1
+            if any(str(m.get("content", "")).startswith("[D.L. CLI] You were stuck") for m in messages):
+                seen_advice.append(n)
+                return reply("Ran the test as advised.")
+            return {**reply("thinking thinking"), "finish_reason": "loop", "loop_sentence": "Let me check again."}
+
+        reg = FakeRegistry()
+        reg.route = lambda *a, **k: []
+        reg.tick = lambda: None
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "[Now: x]\nrun the key test"}]
+        ctx = {"workspace": ws, "messages": msgs, "mode": "act", "yolo": True, "effort": "high", "effort_auto": False,
+               "user_text": "run the key test", "mcp": reg}
+        with patch.object(cli, "chat_turn_in_context", side_effect=turn), \
+             patch.object(cli, "get_active_tools", return_value=[]), \
+             patch.dict(os.environ, {"DL_REVIEW": "0", "DL_CHECKPOINTS": "0", "DL_BROWSER_CHECK": "0",
+                                     "DL_EVIDENCE": "0"}):
+            cli.execute_agent_loop(msgs, "http://127.0.0.1:1", "k", ws, max_turns=10, session_context=ctx)
+        self.assertEqual(len(reg.calls), 1)
+        self.assertIn("went in circles (thinking loop, thinking loop)", reg.calls[0]["prompt"])
+        self.assertEqual(seen_advice, [3])
+
+
+class StallAsks(Env):
+    """The done check's "nothing changed" stop asks DeepSeek once first; nothing changed after the advice is the stop."""
+
+    def setUp(self):
+        super().setUp()
+        p = patch.dict(A._PAUSE, {"until": 0, "why": ""})      # a 402 pauses the helper for the module's lifetime
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_stall(self, answer):
+        ws = Path(self.tmp.name) / "ws"
+        ws.mkdir()
+        plan = ws / "PLAN.md"
+        plan.write_text("# Plan\n\n## Progress\n\n- [x] write game.js\n- [ ] test the keys\n")
+        reg = FakeRegistry(answer=answer)
+        reg.route = lambda *a, **k: []
+        reg.tick = lambda: None
+        n = 0
+
+        def turn(messages, *a, **k):
+            nonlocal n
+            n += 1
+            return reply("I tested the keys.")
+
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "[Now: x]\nexecute the plan"}]
+        notes = []
+        ctx = {"workspace": ws, "messages": msgs, "mode": "act", "yolo": True, "effort": "high", "effort_auto": False,
+               "user_text": "execute the plan", "mcp": reg, "plan_file": str(plan),
+               "emit": lambda e: notes.append(e.get("text", "")) if e.get("type") == "notice" else None}
+        with patch.object(cli, "chat_turn_in_context", side_effect=turn), \
+             patch.object(cli, "get_active_tools", return_value=[]), \
+             patch.dict(os.environ, {"DL_REVIEW": "0", "DL_CHECKPOINTS": "0", "DL_BROWSER_CHECK": "0",
+                                     "DL_EVIDENCE": "0"}):
+            cli.execute_agent_loop(msgs, "http://127.0.0.1:1", "k", ws, max_turns=30, session_context=ctx)
+        return n, reg, msgs, notes
+
+    def test_one_consult_then_the_stop(self):
+        n, reg, msgs, notes = self.run_stall("Run node keys.test.js; it was never run.\n\n[model: deepseek-flash]")
+        self.assertEqual(len(reg.calls), 1)
+        self.assertIn("test the keys", reg.calls[0]["prompt"])
+        self.assertTrue(any(str(m.get("content", "")).startswith("[D.L. CLI] You were stuck") for m in msgs))
+        self.assertEqual(sum(t.startswith("Stopped: PLAN.md has 1 open step") for t in notes), 1)
+        self.assertEqual(n, 5)                         # 1 + 3 send-backs, the advice, then the stop
+
+    def test_a_failed_consult_stops_as_before(self):
+        n, reg, msgs, notes = self.run_stall("DeepSeek API Error: Error code: 402 - Insufficient Balance")
+        self.assertEqual(len(reg.calls), 1)
+        self.assertTrue(any(t.startswith("Stopped: PLAN.md") for t in notes))
+        self.assertEqual(n, 4)
 
 if __name__ == "__main__":
     unittest.main()

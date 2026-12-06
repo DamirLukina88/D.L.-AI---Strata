@@ -215,6 +215,36 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     (`DL_CONTEXT_TARGET`; 60% of 115,072 would be 69K, a 90-120 s first turn). The way back:
     `strata-qwen4-35b-a3b-compact.json.bak-20261206-pre-ckpt` (engine `q4lite-0.2.28-local`, 65,536). The measurements
     are in the data disk's `qwen4-ckpt-REPORT-20261206.md`.
+- **A turn that looped on `echo` (2026-12-06):** on Qwen4 Ray asked for Playwright and Proton in one `mcp` call;
+  Proton took the tool list over the 45-tool cap, which turned Playwright off again while Ray was told it was on. His
+  next enable was refused for want of a reason, and he ran `echo "loop257"` and the like for 17 minutes (190
+  rounds); the edit-first watchdog's two notes did not stop it.
+  - `tools/dl_mcp.py`: the cap never turns off a server turned on or used in the same turn (a default server is still
+    a candidate, the last one); the `enable` answer names what the cap turned off; a server on earlier in the turn
+    passes the reason check.
+  - `tools/dl_cli.py`: rounds whose commands only print (`echo`, `printf`, `true`, `:`) get a note after 4 in a row
+    (`DL_NOOP_NOTE_AT`) and end the request after 8 (`DL_NOOP_STOP_AT`), yolo included. Tests:
+    `tools/test_dl_noop_guard.py`, `tools/test_dl_mcp.py`; checked on an isolated daemon with a stub engine that
+    answers with echo commands for ever (stopped after 8 requests).
+- **The DeepSeek helper failed silently (2026-12-06):** every DeepSeek call of the day failed, and Ray never said
+  so. `tools/deepseek_mcp.py` ran on the system `python3` through the `openai` package, which loads the system's
+  pydantic; a system update left `python-pydantic` 2.14.4 (Arch `extra`) with `python-pydantic-core` 2.50.2
+  (`cachyos-extra-v3`, which lags), so the server stopped at its first import. The helper logged that and went on.
+  It was also never asked when Ray was stuck: the loop guard's retry skipped the round-end check, two thinking loops
+  needed a failed result as well, and the done check's "nothing changed" stop never asked.
+  - `tools/deepseek_mcp.py`: on the standard library (urllib), with the same tool, ladder, retries (2, on connection
+    errors and 408 / 409 / 429 / 5xx, honouring Retry-After) and error texts. `--check`: the key is set and `GET
+    /user/balance` answers (free), one line, exit 0 or 1. `--models`: what the account lists and the order each call
+    tries. Tests: `tools/test_deepseek_mcp.py`, a fake API on 127.0.0.1 with the server under `python3 -I -S`.
+  - Every failure is told: a server that does not start gives a warn notice ("DeepSeek helper unavailable: ...");
+    the daemon runs `--check` at start and every 6 h (after a failure again in 1, 2, 4, 8, 16 min, then every 30 min), and a failed check gives each session
+    one warn notice; `/status` has a DeepSeek line (off, paused, ready with the balance, or unavailable since when).
+  - The helper steps in: two thinking loops are enough on their own (repeated calls still need a failure), the loop
+    guard's retry runs the same check as the round end, and the done check asks DeepSeek (Flash) once before its
+    stop, with one more send-back for the advice. Tests in `tools/test_dl_advisor.py`; checked on an isolated
+    daemon with a stub engine (the check's warning came once per session, and `/status` showed it).
+  - Checked live with the key: balance answered, the account lists `deepseek-flash` and `deepseek-v4-pro`, and a
+    call through the server answered from `deepseek-flash`.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every
