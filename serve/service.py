@@ -1353,7 +1353,8 @@ class Service:
         if self.hy4:                                   # Hy4's template reads reasoning_effort no_think | high | max (serve/hy4_dialect.py)
             return self.template.render(messages, tools=tools, **hy4_dialect.template_kwargs(kwargs))
         if getattr(self, "family", None) == "qwen4":   # Qwen4-35B-A3B: its own levels (serve/qwen4_dialect.py); the history is at the request's level, no effort-end rewrite
-            return self.template.render(messages, tools=tools, **qwen4_dialect.template_kwargs(kwargs))
+            return qwen4_dialect.end_thinking_off(
+                self.template.render(messages, tools=tools, **qwen4_dialect.template_kwargs(kwargs)), kwargs)
         if self.inkling:                               # Inkling-2-Mini reads reasoning_effort none|minimal|low|medium|high|max (serve/inkling_dialect.py)
             rendered = self.template.render(inkling_dialect.prepare_messages(messages), tools=tools, **inkling_dialect.template_kwargs(kwargs))
             return inkling_dialect.finish_prompt(rendered, has_tools=bool(tools))   # #6612/#6620/#6627: the turn opener
@@ -2112,6 +2113,27 @@ class Service:
                         # A forced call (tool_choice) is opened the same way: after the wrap-up, or where the
                         # thinking ended, after the blank line the template puts before a call.
                         if wrap:
+                            # The engine ran on past the cut (an MTP window, a STOP seen a token late) and holds those
+                            # tokens; a follow-up without them is no extension of its state, and it read the whole
+                            # prompt again in the middle of the reply (2026-12-06: 29K tokens, 40 s).  They are
+                            # thinking like the rest: the client gets them, then the wrap-up follows them.  Only
+                            # plain text: no tag, no stop token, no character left split.
+                            over = list(getattr(self.engine, "overrun", None) or [])
+                            if over and not any(t in self.stop_ids for t in over):
+                                text = self.tok.decode(over)
+                                if "<" not in text and "�" not in text:
+                                    for t in over:
+                                        n += 1
+                                        raw_ids.append(t)
+                                        seg.append(t)
+                                        thinking_n += parser.state in ("reasoning", "rcall")
+                                        evs = cut(parser.feed(detok.push(t)))
+                                        self._note(n, evs, st, rate)
+                                        for ev in evs:
+                                            yield "event", ev
+                                    if stops is not None and stops.hit is not None:
+                                        finish = "stop"
+                                        break
                             budget = st["thinking_budget"] = None
                             text = REASONING_WRAP_UP + (force or "")
                         else:
@@ -2208,8 +2230,12 @@ class Service:
                             if hit_msg and pcie_share:
                                 hit_msg += f" (+{pcie_share*100:.1f}% of the routed experts over PCIe)"
                             rate_txt = f"{rate:.1f} tok/s" if rate is not None else "no speed"
+                            # each pass's prompt and how much of it the engine kept (tools/q4_reuse_report.py)
+                            legs = [f"{s.get('reused', 0)}/{s['prompt_tokens']}" for s in segments
+                                    if "prompt_tokens" in s]
+                            reuse_msg = f", reused {' + '.join(legs)} prompt tokens" if legs else ""
                             print(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "
-                                  f"({finish}, cancel={cancel.is_set()}){hit_msg}", flush=True)
+                                  f"({finish}, cancel={cancel.is_set()}){hit_msg}{reuse_msg}", flush=True)
                             if finish == "length" and parser.state in ("reasoning", "rcall"):   # #530
                                 print("[strata] the reply reached max tokens while still thinking, so it has no "
                                       "answer: a thinking budget (reasoning_budget_tokens, in the request or in "

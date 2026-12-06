@@ -440,6 +440,20 @@ def is_local_url(url: str) -> bool:
     return u.scheme in ("http", "https") and (host in LOCAL_HOSTS or host.endswith(".localhost"))
 
 
+def fixed_servers() -> list[str]:
+    """DL_MCP_FIXED (a model's profile): servers on from a session's start, in this order, never idled or evicted
+    first.  On Qwen4 the tool list is at the top of the prompt and its engine reuses a prompt only while the next one
+    extends it, so a server turned on or off mid-conversation read the whole conversation again (2026-12-06)."""
+    raw = dl_profile.env("DL_MCP_FIXED", "") or ""
+    return [n for n in re.split(r"[,\s]+", raw) if n]
+
+
+def auto_route() -> bool:
+    """DL_MCP_AUTO_ROUTE=0 (a model's profile): a prompt's words never turn a server on; the model's `mcp` tool and a
+    prompt's origin (the phone) still do."""
+    return (dl_profile.env("DL_MCP_AUTO_ROUTE", "1") or "1").strip().lower() not in ("0", "off", "false", "no")
+
+
 class McpRegistry:
     """The MCP servers of one D.L. CLI session: which are on, their tools, routing, approvals, idle shutdown."""
 
@@ -456,6 +470,7 @@ class McpRegistry:
         self.on_change = None                                # the daemon re-sends its state
         self._timer = None
         self._defaults_done = False
+        self._fixed_done: tuple = ()
         self.said: list[str] = []                            # the user's own words, for the recipient check
         self.page: dict[str, str] = {}                       # server -> the URL its browser is on, as last seen
         self.fetched: dict[str, tuple[float, str, int]] = {}   # fetch url#start -> (when, saved copy, characters)
@@ -527,8 +542,9 @@ class McpRegistry:
         after the lock."""
         evicted = []
         while sum(len(v["tools"]) for v in self.enabled.values()) > int(self.settings["max_tools"]):
+            fixed = set(fixed_servers())                     # never: the set goes over the limit instead
             others = [(self.catalog[n].default_on, v["turn"], v["used"], n)   # defaults go last
-                      for n, v in self.enabled.items() if n != keep]
+                      for n, v in self.enabled.items() if n != keep and n not in fixed]
             if not others:
                 break
             name = min(others)[3]
@@ -555,12 +571,16 @@ class McpRegistry:
                 pass
 
     def ensure_defaults(self) -> None:
-        if self._defaults_done:
+        fixed = tuple(n for n in fixed_servers() if n in self.catalog)
+        if self._defaults_done and fixed == self._fixed_done:
             return
-        self._defaults_done = True
+        self._defaults_done, self._fixed_done = True, fixed
         for name, entry in self.catalog.items():
             if entry.default_on and not entry.unavailable(self.surface) and name not in self.enabled:
                 self.enable(name, "default")
+        for name in fixed:
+            if not self.catalog[name].unavailable(self.surface) and name not in self.enabled:
+                self.enable(name, "fixed set")
 
     # ------------------------------------------------------------------ turns
     def route(self, text: str, origin: str = "", mode: str | None = None) -> list[tuple[str, str]]:
@@ -572,6 +592,15 @@ class McpRegistry:
         self.ensure_defaults()
         hits: list[tuple[str, str]] = []
         active_mode = dl_router.router_mode(mode, subsystem="mcp") if dl_router is not None else "rules"
+
+        if not auto_route():
+            for name, entry in self.catalog.items():
+                if name in self.enabled or entry.unavailable(self.surface):
+                    continue
+                if origin and any(origin == o or origin.startswith(o + "-") for o in entry.origins):
+                    if not self.enable(name, f"prompt from {origin}").startswith("error"):
+                        hits.append((name, origin))
+            return hits
 
         if active_mode == "rules":
             for name, entry in self.catalog.items():
@@ -654,9 +683,11 @@ class McpRegistry:
         limit = dl_profile.tuned("DL_MCP_IDLE_TURNS", int(self.settings["idle_turns"]))
         if limit <= 0:
             return
+        fixed = set(fixed_servers())
         with self.lock:                                      # the idle timer may switch one off meanwhile
             idle = [n for n, v in self.enabled.items()
-                    if (e := self.catalog.get(n)) and not e.default_on and self.turn - v["turn"] >= limit]
+                    if (e := self.catalog.get(n)) and not e.default_on and n not in fixed
+                    and self.turn - v["turn"] >= limit]
         for name in idle:
             self.disable(name, f"unused for {limit} turns")
 
@@ -668,10 +699,15 @@ class McpRegistry:
             def loop():
                 while True:
                     time.sleep(15)
+                    # DL_MCP_IDLE_TURNS=0 keeps every server on, the ones with idle_s too (the tool list is the
+                    # prompt's top on Qwen4); the fixed set always stays
+                    keep_all = dl_profile.tuned("DL_MCP_IDLE_TURNS", int(self.settings["idle_turns"])) <= 0
+                    fixed = set(fixed_servers())
                     with self.lock:
-                        idle = [n for n, v in self.enabled.items()
-                                if self.catalog.get(n) and self.catalog[n].idle_s
-                                and time.monotonic() - v["used"] > self.catalog[n].idle_s]
+                        idle = [] if keep_all else [
+                            n for n, v in self.enabled.items()
+                            if self.catalog.get(n) and self.catalog[n].idle_s and n not in fixed
+                            and time.monotonic() - v["used"] > self.catalog[n].idle_s]
                         left = any(self.catalog[n].idle_s for n in self.enabled if n in self.catalog)
                         if not left and not idle:
                             self._timer = None               # a server enabled from now on starts a new timer

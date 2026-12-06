@@ -188,6 +188,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     `tools/q4s_mock_engine.py`, `tools/qwen4_tok_intake.py` and `tests/data/qwen4/`), skipping 18 cases of what is not
     ported; a new `test_qwen4_switch.py`; `test_family_name.py` expects the new arch, as upstream's does. The way
     back: remove `strata-qwen4-35b-a3b-compact.json` from the repo root.
+- **Qwen4 re-reads less (2026-12-06):** on 2026-12-06 before these changes, 13 requests read their whole prompt again
+  (492 s) and 5 replies paused at their thinking budget (253 s).
+  - Server: at the thinking budget the follow-up continues the engine's state. The engine makes a few tokens past the
+    server's cut (an MTP window, a late STOP); the follow-up left them out and read the whole prompt again (29K tokens,
+    40 s). The STOP drain keeps them (`StrataEngine.overrun`) and they go into the reply before the wrap-up
+    (`serve/test_wrap_up_overrun.py`). The `done:` log line names each pass's reused tokens; `tools/q4_reuse_report.py`
+    sums them per request and day.
+  - Ray: Qwen4's profile keeps the top of the prompt the same through a conversation (thinking off at the end of the
+    prompt, a level that only goes up, a fixed MCP set, a frozen system prompt; docs/RAY_SETUP.md). Thinking off at the
+    end was measured on 16 easy prompts against true off: same answers, median 0.55 s.
+  - Engine: `engines/q4lite-main-ckpt4a/strata-q4-lite` on the data disk, built from upstream main (209be8e61) with
+    this fork's KV-room commit and prompt checkpoints (branch `qwen4-ckpt` in the data disk's `wt-qwen4-ckpt`,
+    `src/q4lite/q4_ckpt.hpp`). A checkpoint is the engine's whole sequence state copied to RAM bit for bit, at the end
+    of the tools message and of the system prompt (with their attention cells), at the last `<|im_start|>` and every
+    8,192 tokens, and for a conversation another one interrupts (parked, with its cells). A prompt that starts with a
+    checkpoint's tokens reads from there. Flags: `--prompt-cache N` (0: off, the engine as before), `--ckpt-ram-mib`,
+    `--prompt-cache-every`; the server passes them (`STRATA_SERVE_FLAGS`). Measured greedy against a fresh read with
+    the same chunk splits: identical answers; a new message in the same conversation 5.0 -> 2.9 s, a retry 5.0 -> 2.6 s.
+    Saving takes 14-30 ms, restoring 5.5-15 ms. Chunks now end at the checkpoint points, so a fresh answer's wording
+    can differ from the old engine's, as with any change of chunking.
+  - Context 65,536 -> 131,072 (`--max-ctx`), `--prompt-cache 64 --ckpt-ram-mib 4096`. All 10,240 experts stay on the
+    card up to 262,144; the packed int8 speed copies (1.44 GiB) stay up to 147,456 and are dropped from 163,840 (chat
+    decode 64 -> 52 tok/s). Chat decode at 131,072: 64.6 tok/s, as at 65,536. A 123K prompt reads at 549 tok/s
+    (737 at 10K), decode 52.9 tok/s. Ray's profile caps what a compaction or handoff keeps at 40,000 tokens
+    (`DL_CONTEXT_TARGET`; 60% of 115,072 would be 69K, a 90-120 s first turn). The way back:
+    `strata-qwen4-35b-a3b-compact.json.bak-20261206-pre-ckpt` (engine `q4lite-0.2.28-local`, 65,536). The measurements
+    are in the data disk's `qwen4-ckpt-REPORT-20261206.md`.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every

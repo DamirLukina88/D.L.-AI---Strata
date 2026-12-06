@@ -23,6 +23,13 @@ TOOL_CALL_ID, TOOL_CALL_END_ID = 248058, 248059
 SAMPLING_THINKING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0}
 SAMPLING_NON_THINKING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0}
 
+#: chat_template_kwargs {"thinking_off_at_end": true} (this fork, 2026-12-06): the prompt's first sentence keeps the
+#: requested level and only its end is the template's off form (`<think></think>`).  The engine reuses a prompt only
+#: while the next one extends it, and the first sentence is token 0: a conversation that turns thinking off for one
+#: turn and on again read itself from the start twice.  The history needs nothing: a reply without reasoning is
+#: `<think></think>CONTENT` at any level.  Never passed to the template.
+OFF_AT_END = "thinking_off_at_end"
+
 #: a client's word -> the template's `reasoning_effort` (None: thinking off)
 EFFORT = {"none": None, "off": None, "minimal": None, "disabled": None, "false": None,
           "low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "xhigh", "maximum": "xhigh"}
@@ -50,6 +57,7 @@ def template_kwargs(kwargs: dict) -> dict:
     """Request kwargs (possibly raw `chat_template_kwargs`) made safe for the template: an unknown or conflicting pair would make it raise.
     `reasoning_effort: off` becomes `enable_thinking: False`; `enable_thinking: False` wins over a level; `medium` / `max` are mapped like a client word."""
     out = dict(kwargs or {})
+    out.pop(OFF_AT_END, None)
     eff = out.get("reasoning_effort")
     if eff is not None:
         key = str(eff).strip().lower()
@@ -69,4 +77,14 @@ def template_kwargs(kwargs: dict) -> dict:
 def thinking_enabled(kwargs: dict) -> bool:
     """Does the rendered generation prompt end inside `<think>` (the parser then starts in reasoning)?  Off is `enable_thinking=False` or `reasoning_effort='off'`."""
     kw = kwargs or {}
+    if kw.get(OFF_AT_END):
+        return False
     return kw.get("enable_thinking") is not False and str(kw.get("reasoning_effort")).lower() != "off"
+
+
+def end_thinking_off(rendered: str, kwargs: dict) -> str:
+    """The rendered prompt with thinking off at its end only (OFF_AT_END): `</think>` after the generation prompt's
+    `<think>`, as the template's own off form writes it (a control token once encoded).  Anything else is unchanged."""
+    if (kwargs or {}).get(OFF_AT_END) and thinking_enabled(template_kwargs(kwargs)) and rendered.endswith("<think>"):
+        return rendered + "</think>"
+    return rendered

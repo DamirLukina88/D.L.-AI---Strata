@@ -50,11 +50,31 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
    `<model name>.json` (the name the server's `/health` reports) goes over it. The Qwen profiles carry the values Ray
    was tuned with: `DL_EFFORT_ROUTER_MODE=hybrid` (rules first, then a Model2Vec classifier; `rules` without it),
    `DL_NUDGE_AT` 12, `DL_PATCH_AT` 18, lean thinking with 2 high rounds, 8000-character reads. Qwen4's adds
-   `DL_EFFORT_STICKY=1` (the thinking level a conversation sends never goes down; a lower pick only lowers that
-   answer's thinking budget) and `DL_MCP_IDLE_TURNS=0` (MCP servers stay on for the rest of the conversation): its
-   template writes the level and the tool list at the top of the prompt, and its engine reuses a cached prompt only
-   while the next one extends it, so either change made it read the whole conversation again (6 of 11 requests on
-   2026-12-06, 20-31K tokens, 30-45 s each). A model with no file
+   settings that keep the top of the prompt the same for a whole conversation. Its template writes the thinking level
+   and the tool list at the top of the prompt, and its engine reuses a cached prompt only while the next one extends
+   it, so a change there made it read the whole conversation again (6 of 11 requests on 2026-12-06, 20-31K tokens,
+   30-45 s each):
+   - `DL_EFFORT_STICKY=1` with `DL_EFFORT_OFF_AT_END=1`: thinking off keeps the conversation's level as the first
+     sentence and ends only the prompt with the template's off form (`chat_template_kwargs`
+     `{"thinking_off_at_end": true}`, which the server takes for Qwen4 only), so small talk answers at once. A
+     conversation starts at `DL_EFFORT_START` (low). A higher pick raises the level (one re-read); a lower one goes
+     back down while the conversation is under `DL_EFFORT_DOWN_MAX_TOKENS` (8192, a few seconds to read again) and
+     past that keeps the higher level with the lower pick's thinking budget. `DL_EFFORT_STICKY=1` alone keeps the
+     level from going down and sends thinking off as a 256-token budget.
+   - `DL_MCP_FIXED` (weather, homeassistant, phone, exa, fetch: the servers Ray called most), on from a
+     conversation's start in that order and never turned off or pushed out by the tool cap; `DL_MCP_AUTO_ROUTE=0`
+     (a message's words turn no server on; Ray's `mcp` tool and a prompt from the phone still do);
+     `DL_MCP_IDLE_TURNS=0` (no server is turned off within a conversation, the browser's idle timer included).
+   - `DL_SYSTEM_PROMPT_FROZEN=1`: the system prompt is built once per conversation and kept with the saved session; a
+     new memory page, an AGENTS.md edit or a ticked plan line reaches Ray as a short `<memory_update>` note at the
+     end of his next message. A mode, workspace or persona change, a compaction and a handoff build it again.
+
+   - `DL_CONTEXT_TARGET=40000`: Qwen4 runs with a 131,072-token context, and a compaction or handoff keeps at most
+     this many tokens (without it, 60% of the limit: 69K tokens, 90-120 s to read again). The limit is the context
+     less `DL_CONTEXT_RESERVE` (16,000, kept for the reply and the handoff brief).
+
+   `tools/q4_reuse_report.py` reads the server's log and shows, per request, how much of each prompt was reused and
+   read again, with totals per day. A model with no file
    of its own gets the code's defaults plus `_default.json`. Ray checks the served model at the start of every
    request, so a model swap or an edited file takes effect on the next one; `/status` names the profile in use. An
    environment variable (a `DL_*` line in the unit, or one set for a test or benchmark) still goes over both files.

@@ -576,7 +576,9 @@ try:
         persona_text,
         plan_progress,
         profile_prompt_section,
+        FROZEN_MARK,
         project_memory,
+        refresh_system,
         save_approved_plan,
         user_profile,
         voice_note,
@@ -609,7 +611,9 @@ except ImportError:
         persona_text,
         plan_progress,
         profile_prompt_section,
+        FROZEN_MARK,
         project_memory,
+        refresh_system,
         save_approved_plan,
         user_profile,
         voice_note,
@@ -748,6 +752,27 @@ ENGINE_RETRIES = 2
 ENGINE_RETRY_WAIT_S = float(os.environ.get("DL_ENGINE_RETRY_WAIT_S") or 2.0)
 
 
+def _profile_on(key: str) -> bool:
+    return (dl_profile.env(key, "0") or "0").strip().lower() in ("1", "on", "true", "yes")
+
+
+def request_effort(messages: list[dict], effort: str | None, budget: int, tools: list[dict] | None = None,
+                   measured: tuple[int, int] | None = None) -> tuple[str | None, int, bool, bool]:
+    """The level a request sends under the model's profile: (level, budget, thinking off at the end only, kept higher
+    than asked).  DL_EFFORT_STICKY keeps the level from going down; DL_EFFORT_OFF_AT_END also sends thinking off as the
+    prompt's end only and lets a short conversation go back down (dl_effort.conversation_effort)."""
+    if dl_effort is None or not _profile_on("DL_EFFORT_STICKY"):
+        return effort, budget, False, False
+    if _profile_on("DL_EFFORT_OFF_AT_END"):
+        tokens = estimate_prompt_tokens(messages, tools, measured)
+        return dl_effort.conversation_effort(
+            messages, effort, budget, tokens=tokens,
+            start=(dl_profile.env("DL_EFFORT_START", dl_effort.EFFORT_START) or dl_effort.EFFORT_START).strip().lower(),
+            down_max=dl_profile.tuned("DL_EFFORT_DOWN_MAX_TOKENS", dl_effort.EFFORT_DOWN_MAX_TOKENS, int))
+    effort, budget, kept = dl_effort.sticky_effort(messages, effort, budget)
+    return effort, budget, False, kept
+
+
 def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: list[dict], emit=None, cancel=None,
                          measured: tuple[int, int] | None = None, effort: str | None = None,
                          budget: int = 0, on_compact=None, workspace: Path | None = None,
@@ -758,19 +783,18 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     if fit_context(messages, tools, url, api_key, emit=emit, measured=measured,
                    workspace=workspace, plan_file=plan_file, cancel=cancel, on_handoff=on_handoff) and on_compact:
         on_compact(messages)
-    if dl_effort is not None and (dl_profile.env("DL_EFFORT_STICKY", "0") or "0").strip().lower() in ("1", "on", "true", "yes"):
-        asked = effort
-        effort, budget, kept = dl_effort.sticky_effort(messages, effort, budget)
-        if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
-            emit({"type": "notice", "level": "info",
-                  "text": f"Thinking level kept at {dl_effort.LEVEL_WORDS.get(effort, effort)} so the cached prompt is "
-                          f"used again; this answer thinks up to {budget:,} tokens"
-                          f"{' (asked: off)' if asked == 'none' else ''}."})
+    asked = effort
+    effort, budget, off_at_end, kept = request_effort(messages, effort, budget, tools, measured)
+    if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
+        emit({"type": "notice", "level": "info",
+              "text": f"Thinking level kept at {dl_effort.LEVEL_WORDS.get(effort, effort)} so the cached prompt is "
+                      f"used again; this answer thinks up to {budget:,} tokens"
+                      f"{' (asked: off)' if asked == 'none' else ''}."})
     tries = 0
     while True:
         try:
             return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit, cancel=cancel,
-                                    effort=effort, budget=budget)
+                                    effort=effort, budget=budget, off_at_end=off_at_end)
         except RuntimeError as e:
             m = re.search(r"exceeds the context window: prompt \((\d+) tokens\)", str(e))
             if m:
@@ -779,7 +803,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
                                on_handoff=on_handoff) and on_compact:
                     on_compact(messages)
                 return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit,
-                                        cancel=cancel, effort=effort, budget=budget)
+                                        cancel=cancel, effort=effort, budget=budget, off_at_end=off_at_end)
             if (tries < ENGINE_RETRIES and (cancel is None or not cancel.is_set())
                     and TRANSIENT_ENGINE_ERR.search(str(e))):
                 tries += 1
@@ -1020,11 +1044,13 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
                                                                if m.get("role") == "assistant"
                                                                and isinstance(m.get("content"), str)), "")))
 
-    def refresh_memory(msgs: list[dict]) -> None:
+    def refresh_memory(msgs: list[dict], force: bool = False) -> None:
         # the start of a request and right after a trim: the only moments the prompt prefix may change
         if msgs and msgs[0].get("role") == "system":
-            msgs[0] = {"role": "system", "content": build_dl_system_prompt(
-                current_ws, mode=mode, plan_file=(session_context or {}).get("plan_file"))}
+            plan = (session_context or {}).get("plan_file")
+            refresh_system(msgs, build_dl_system_prompt(current_ws, mode=mode, plan_file=plan),
+                           project_memory(current_ws, plan), frozen=_profile_on("DL_SYSTEM_PROMPT_FROZEN"),
+                           force=force)
 
     refresh_memory(messages)
     finish = {"changes": RequestChanges(current_ws), "pages": web_pages(current_ws),   # one request's check state
@@ -1104,7 +1130,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
             if session_context is not None:
                 session_context["effort"], session_context["reasoning_budget_tokens"] = effort, budget
         res = chat_turn_in_context(messages, url, api_key, active_tools, emit=emit, cancel=cancel,
-                                   measured=measured, effort=effort, budget=budget, on_compact=refresh_memory,
+                                   measured=measured, effort=effort, budget=budget, on_compact=lambda m: refresh_memory(m, force=True),
                                    workspace=current_ws, plan_file=(session_context or {}).get("plan_file"),
                                    on_handoff=(session_context or {}).get("on_handoff"))
         if res.get("prompt_tokens"):           # messages is now exactly what was sent (after any compaction)

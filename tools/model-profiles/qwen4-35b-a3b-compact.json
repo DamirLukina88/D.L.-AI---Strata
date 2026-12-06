@@ -1,5 +1,5 @@
 {
-  "note": "Qwen4-35B-A3B Compact: the coder profile's values as a starting point (2026-12-05). They were tuned on the coder, not on Qwen4; tune here to change only Qwen4. DL_EFFORT_STICKY and DL_MCP_IDLE_TURNS=0 (2026-12-06): the thinking level never goes down and MCP servers stay on within a conversation, so Qwen4's engine can reuse the cached prompt.",
+  "note": "Qwen4-35B-A3B Compact: the coder profile's values as a starting point (2026-12-05). They were tuned on the coder, not on Qwen4; tune here to change only Qwen4. DL_EFFORT_STICKY and DL_MCP_IDLE_TURNS=0 (2026-12-06): the thinking level never goes down and MCP servers stay on within a conversation, so Qwen4's engine can reuse the cached prompt. DL_EFFORT_OFF_AT_END (2026-12-06): thinking off keeps the conversation's level as the first sentence and turns thinking off at the prompt's end only; a conversation starts at DL_EFFORT_START and goes back down only while it is under DL_EFFORT_DOWN_MAX_TOKENS. DL_MCP_FIXED (the user's pick from Ray's history, 2026-12-06) is on from a conversation's start and never turned off or pushed out; DL_MCP_AUTO_ROUTE=0: a prompt's words turn no server on (Ray's mcp tool and the phone's origin still do). DL_SYSTEM_PROMPT_FROZEN: the system prompt is built once per conversation; memory and plan changes reach Ray as a note on the next message. DL_CONTEXT_TARGET 40000 (2026-12-06): with the 131,072-token context (engine with prompt checkpoints) a compaction or handoff keeps at most 40K tokens instead of 60% of the 115K limit, so the first turn after it reads about 55 s instead of about 95 s.",
   "settings": {
     "DL_EFFORT_ROUTER_MODE": "hybrid",
     "DL_NUDGE_AT": 12,
@@ -9,6 +9,13 @@
     "DL_READ_RESULT_MAX": 8000,
     "DL_MODEL_NAME": "Qwen4-35B-A3B Compact",
     "DL_EFFORT_STICKY": 1,
-    "DL_MCP_IDLE_TURNS": 0
+    "DL_MCP_IDLE_TURNS": 0,
+    "DL_EFFORT_OFF_AT_END": 1,
+    "DL_EFFORT_START": "low",
+    "DL_EFFORT_DOWN_MAX_TOKENS": 8192,
+    "DL_MCP_FIXED": "weather, homeassistant, phone, exa, fetch",
+    "DL_MCP_AUTO_ROUTE": 0,
+    "DL_SYSTEM_PROMPT_FROZEN": 1,
+    "DL_CONTEXT_TARGET": 40000
   }
 }

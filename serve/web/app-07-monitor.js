@@ -253,7 +253,7 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
   }
   spark("sp-disk", h.disk_read_mb);
 
-  // context fill: the running request, else the last one (against the 50k effective prompt limit when ctx > 20k)
+  // context fill: the running request, else the last one (against the effective prompt limit: max_context less 16k when ctx > 20k)
   const ctx = eng.max_context || 0;
   const effCtx = ctx > 20000 ? ctx - 16000 : ctx;
   let used = 0;
@@ -265,7 +265,7 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
   $("ctx-pct").textContent = isLoaded ? `${Math.round(frac * 100)}%` : "0%";
   $("ctx-sub").textContent = isLoaded && effCtx ? `${kfmt(used)} / ${kfmt(effCtx)}` : "–";
   $("ctx-sub").title = isLoaded && ctx && effCtx !== ctx
-    ? `Effective prompt limit ${fmt(effCtx)} tokens (${ctxfmt(ctx)} KV window minus 16k output reserve)` : "";
+    ? `Effective prompt limit ${fmt(effCtx)} tokens (${ctxfmt(ctx)} KV window minus the 16k kept for the reply and a handoff)` : "";
   const cacheBytes = (eng.expert_cache_mib || 0) * 1048576;
   $("slots-text").textContent = isLoaded && eng.expert_slots ? `${fmt(eng.expert_slots)} · ${gb(cacheBytes)} GB` : "–";
   $("slots-bar").style.width = isLoaded && hw.gpu_mem_total ? `${Math.min(100, (100 * cacheBytes) / hw.gpu_mem_total)}%` : "0%";

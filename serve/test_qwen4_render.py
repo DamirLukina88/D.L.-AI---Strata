@@ -150,5 +150,45 @@ class ServiceHooks(Qwen4Family):
         self.assertEqual(svc.stop_ids, {248046})
 
 
+class ThinkingOffAtTheEnd(Qwen4Family):
+    """chat_template_kwargs {"thinking_off_at_end": true} (this fork, 2026-12-06): the first sentence keeps the level,
+    the prompt ends with the template's off form, and the parser and the card's sampling treat it as thinking off."""
+
+    def kwargs(self, effort, flag=True):
+        req = {"model": "m", "messages": USER, "reasoning_effort": effort}
+        if flag:
+            req["chat_template_kwargs"] = {"thinking_off_at_end": True}
+        return FE.openai_to_messages(req)[2]
+
+    def test_the_top_keeps_the_level_and_the_end_is_off(self):
+        for level in ("low", "high", "xhigh"):
+            kw = self.kwargs(level)
+            out = self.render(**kw)
+            on = self.render(**self.kwargs(level, flag=False))
+            self.assertEqual(out, on + "</think>", level)                          # the same prompt, closed at the end
+            self.assertIn(f"Reasoning effort is set to {level}.", out)
+            self.assertFalse(FE.thinking_enabled(kw), level)                      # the parser starts in the answer
+            self.assertTrue(FE.thinking_enabled(self.kwargs(level, flag=False)), level)
+
+    def test_the_template_never_sees_the_flag(self):
+        self.assertNotIn(D.OFF_AT_END, D.template_kwargs(self.kwargs("low")))
+
+    def test_thinking_off_with_the_flag_is_plain_off(self):
+        self.assertEqual(self.render(**self.kwargs("off")), GOLDEN["effort_off"]["string"])
+
+    def test_the_answer_is_the_history_the_next_turn_renders(self):
+        # the reply generated after "<think></think>" is that turn's history at any level: the next prompt extends it
+        kw = self.kwargs("high")
+        answered = self.render(**kw) + "Sunny.<|im_end|>\n"
+        turn = USER + [{"role": "assistant", "content": "Sunny."}, {"role": "user", "content": "Thanks!"}]
+        svc = object.__new__(server.Service)
+        svc.hy4, svc.template, svc.stop_ids, svc.family = False, self.ct, set(), "qwen4"
+        self.assertTrue(svc.render_prompt(turn, None, self.kwargs("high", flag=False)).startswith(answered))
+
+    def test_other_families_ignore_it(self):
+        FE.use_family(None)
+        self.assertNotIn("thinking_off_at_end", self.kwargs("low"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -222,9 +222,12 @@ def in_session_handoff_diary(messages: list[dict], tools: list[dict] | None, ws:
         return fallback
     messages.append({"role": "user", "content": IN_SESSION_HANDOFF_PROMPT})
     try:
+        # the model's profile may keep the conversation's level (Qwen4: a lower one would read it all again)
+        effort, budget, off_at_end, _ = _cli().request_effort(messages, dl_profile.env("DL_HANDOFF_EFFORT") or "low",
+                                                              0, tools or [])
         res = _cli().stream_chat_turn(
             messages, url, api_key, tools=tools or [], emit=lambda e: None, cancel=cancel,
-            effort=dl_profile.env("DL_HANDOFF_EFFORT") or "low",
+            effort=effort, budget=budget, off_at_end=off_at_end,
         )
         text = (res.get("content") or "").strip()
     except RuntimeError:

@@ -247,7 +247,8 @@ def thinking_enabled(kwargs: dict) -> bool:
     """The parser's initial state must match the model's rendered generation prefix."""
     if _FAMILY == "qwen4":                                   # the generation prompt ends inside <think> unless thinking is off (serve/qwen4_dialect.py)
         from serve import qwen4_dialect
-        return qwen4_dialect.thinking_enabled(qwen4_dialect.template_kwargs(kwargs))
+        return not kwargs.get(qwen4_dialect.OFF_AT_END) and \
+            qwen4_dialect.thinking_enabled(qwen4_dialect.template_kwargs(kwargs))
     return kwargs.get("enable_thinking") is not False and not (_FAMILY == "hy4-flash" and kwargs.get("reasoning_effort") == "no_think")
 
 
@@ -701,6 +702,8 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
             kwargs = {"enable_thinking": False}
         elif k in ("reasoning_effort", "thinking_mode") and "enable_thinking" not in kwargs:
             kwargs.update(effort_kwargs(v))
+    if _FAMILY == "qwen4" and ctk.get("thinking_off_at_end") is True:    # serve/qwen4_dialect.py OFF_AT_END
+        kwargs["thinking_off_at_end"] = True
     return _env_to_user(messages), tools, kwargs
 
 

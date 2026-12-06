@@ -248,7 +248,7 @@ the details are in [DETAILS](DETAILS.md).
 **On demand.** Every tool description is sent again with every turn, and the local model pays for it in prompt time.
 So the 40 MCP servers in `~/.config/dl-ai/mcp.json` stay off until a request needs them (`tools/dl_mcp.py`):
 - **They turn on by themselves:** a server starts when your message matches its trigger words (English, Croatian and
-  German), or when Ray turns it on with his `mcp` tool. One whose tools go unused for 3 turns is turned off again (a model's profile can change that with `DL_MCP_IDLE_TURNS`; Qwen4's sets 0, never, so its cached prompt stays usable).
+  German), or when Ray turns it on with his `mcp` tool. One whose tools go unused for 3 turns is turned off again (a model's profile can change that with `DL_MCP_IDLE_TURNS`; Qwen4's sets 0, never, so its cached prompt stays usable). Qwen4's profile also keeps a fixed set on from the start (`DL_MCP_FIXED`) and turns word matching off (`DL_MCP_AUTO_ROUTE=0`): on Qwen4 a server turned on mid-conversation reads the whole conversation again (docs/RAY_SETUP.md).
 - **A cap on tools at once:** 25 by default (`max_tools`; 45 on this PC); past it, the server used longest ago goes
   first.
 - **By hand:** `/mcp` lists them all, with `/mcp on NAME` and `/mcp off NAME` to switch one. The Code tab shows the

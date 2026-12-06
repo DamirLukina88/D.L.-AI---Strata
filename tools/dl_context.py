@@ -30,6 +30,7 @@ except ImportError:
 
 # ---------------------------------------------------------------------------------------------------- context budget
 CONTEXT_RESERVE = int(os.environ.get("DL_CONTEXT_RESERVE") or 16000)   # tokens kept free for the model's reply
+CONTEXT_TARGET = int(os.environ.get("DL_CONTEXT_TARGET") or 0)          # the most a compaction / handoff keeps (0: 60% of the limit)
 
 
 CHARS_PER_TOKEN = 2.8          # measured 2026-10-14: a 212 kB D.L. session was 65,575 prompt tokens (~2.9), rounded down
@@ -332,6 +333,9 @@ def fit_context(messages: list[dict], tools: list[dict] | None, url: str, api_ke
     ctx = _cli().context_window(url, api_key)
     limit = max(4096, ctx - tuned("DL_CONTEXT_RESERVE", _cli().CONTEXT_RESERVE))
     target = int(limit * 0.6)
+    cap = tuned("DL_CONTEXT_TARGET", CONTEXT_TARGET)
+    if cap and cap > 0:                     # a large context: the conversation after a handoff stays quick to read
+        target = min(target, max(4096, cap))
     if over:                                # the estimate was low: aim lower by the same ratio
         measured = None
         est = estimate_prompt_tokens(messages, tools)

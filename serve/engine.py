@@ -1837,6 +1837,7 @@ class StrataEngine:
             yield from self.generate_batched(ids, max_new, sampling, cancel, embeddings)
             return
         self.progress, self.progress_ms, self.reused = None, 0, 0
+        self.overrun = []                                # tokens the engine made after the consumer stopped (below)
         self.prefill_tok_s_mean = None
         self.cur_image = bool(embeddings)                # log_stall: did the request carry an image
         # an image request takes the same sampling keys as text (#75: it used to decode greedily whatever was asked)
@@ -1958,6 +1959,11 @@ class StrataEngine:
                     if line.startswith("DONE"):
                         self._parse_done(line)
                         break
+                    if line.startswith("T "):            # made before the STOP arrived (MTP windows): the engine
+                        try:                              # holds them, so a follow-up that wants its state reused
+                            self.overrun.append(int(line[2:]))      # must carry them (Service, thinking budget)
+                        except ValueError:
+                            pass
                     if not self.can_stop:
                         heard = time.monotonic()
 

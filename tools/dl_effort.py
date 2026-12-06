@@ -126,6 +126,39 @@ def sticky_effort(messages: list[dict], effort: str | None, budget: int) -> tupl
     return effort, budget, kept
 
 
+# DL_EFFORT_OFF_AT_END (a model's profile, with DL_EFFORT_STICKY; Qwen4, 2026-12-06): thinking off no longer changes the
+# first sentence.  An "off" pick sends the conversation's level with chat_template_kwargs thinking_off_at_end, which
+# ends only the prompt with the template's off form (<think></think>), so small talk answers at once and the cached
+# prompt stays.  The level goes up when a turn asks for more (one re-read); a lower pick goes back down while the
+# conversation is short (DL_EFFORT_DOWN_MAX_TOKENS: a few seconds to read again) and is kept higher, with its own
+# budget, past that.  A conversation's first "off" starts at DL_EFFORT_START.
+EFFORT_START = "low"
+EFFORT_DOWN_MAX_TOKENS = 8192
+
+
+def conversation_effort(messages: list[dict], effort: str | None, budget: int, *, tokens: int = 0,
+                        start: str = EFFORT_START, down_max: int = EFFORT_DOWN_MAX_TOKENS
+                        ) -> tuple[str | None, int, bool, bool]:
+    """(the level to send, its budget, thinking off at the end, whether a lower pick was kept higher) for a profile
+    with DL_EFFORT_OFF_AT_END; marks the last message with the level sent.  `tokens`: the conversation's prompt size."""
+    if not effort or effort not in STICKY_RANK:
+        return effort, budget, False, False
+    level = None                                     # the conversation's level: the last one sent
+    for m in messages:
+        sent = m.get(STICKY_MARK) if isinstance(m, dict) else None
+        if sent in STICKY_RANK and sent != "none":
+            level = sent
+    off_at_end = kept = False
+    if effort == "none":
+        effort, budget, off_at_end = level or (start if start in STICKY_RANK and start != "none" else "low"), 0, True
+    elif level is not None and STICKY_RANK[effort] < STICKY_RANK[level] and tokens >= down_max:
+        budget = budget if budget and budget > 0 else budget_for(effort)
+        effort, kept = level, True
+    if messages and isinstance(messages[-1], dict):
+        messages[-1][STICKY_MARK] = effort
+    return effort, budget, off_at_end, kept
+
+
 # what may be left of a small-talk prompt besides the greetings, phrases and Ray's names ("to my friend Nikolayna please")
 SMALL_TALK_FILLER = frozenset("please to my friend friends and you your me us there again today all everyone nice meet "
                               "so oh ok okay the a what do doing up is it going".split())

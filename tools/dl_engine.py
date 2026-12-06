@@ -70,7 +70,7 @@ READING_SLOW_S = float(os.environ.get("DL_READING_SLOW_S") or 120.0)  # ... and 
 
 
 def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[dict] | None = None,
-                     emit=None, cancel=None, effort: str | None = None, budget: int = 0):
+                     emit=None, cancel=None, effort: str | None = None, budget: int = 0, off_at_end: bool = False):
     """One streamed model reply.  `emit(event)` replaces terminal printing (the session daemon); `cancel` is a
     threading.Event that stops the stream early.  No sampling fields are sent: the server fills in the web app's
     Chat settings (reasoning effort, temperature, top_p, top_k, seed, max tokens, speed projection), so the CLI
@@ -90,6 +90,8 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
         payload["reasoning_effort"] = effort
     if budget and budget > 0:
         payload["reasoning_budget_tokens"] = budget
+    if off_at_end:                 # the level stays the prompt's first sentence; only its end turns thinking off
+        payload["chat_template_kwargs"] = {"thinking_off_at_end": True}       # (Qwen4: serve/qwen4_dialect.py)
     req = urllib.request.Request(
         endpoint,
         data=json.dumps(payload).encode("utf-8"),

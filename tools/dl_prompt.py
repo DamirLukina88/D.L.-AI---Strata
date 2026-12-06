@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import datetime
+import difflib
 import json
 import os
 import re
@@ -209,6 +210,68 @@ def project_memory(workspace: Path, plan_file: str | Path | None = None) -> str:
             "match); progress goes in the plan's Progress checklist (tick each line (\"- [x]\") as soon as its own check passes - one line at a time, not when the whole section is done, and add a "
             "\"Blocked:\" line if you cannot go on); decisions go in the wiki. When you see \"earlier messages were "
             "removed\", re-read the parts you need instead of guessing.\n" + "\n".join(parts) + "\n</project_memory>")
+
+
+# DL_SYSTEM_PROMPT_FROZEN (a model's profile; Qwen4, 2026-12-06): the system prompt is built once per conversation and
+# kept byte for byte.  Its <project_memory> part changes whenever a memory page is written or a plan line is ticked,
+# and on Qwen4 any change near the top of the prompt makes the engine read the whole conversation again (its state
+# cannot be rewound).  Such a change goes to the end of the next user message instead, as the lines that changed.  Any
+# other change (mode, workspace, persona), a compaction and a handoff build the prompt again.
+FROZEN_MARK = "dl_frozen"               # dl_ keys are kept in the saved session and never sent to the model
+MEMORY_SEEN = "dl_memory_seen"          # the <project_memory> text the model has been told about
+MEMORY_FROZEN = "dl_memory_frozen"      # the <project_memory> text inside the frozen prompt
+MEMORY_NOTE_MAX = 3000
+
+
+def memory_note(seen: str, now: str, cap: int = MEMORY_NOTE_MAX) -> str:
+    """The lines of <project_memory> that changed, as a short note for the end of a user message."""
+    old, new = seen.splitlines(), now.splitlines()
+    out = []
+    for line in difflib.unified_diff(old, new, lineterm="", n=0):
+        if line.startswith(("---", "+++", "@@")):
+            continue
+        if line[:1] in "+-" and line[1:].strip():
+            out.append(("now: " if line[0] == "+" else "gone: ") + line[1:])
+    body = "\n".join(out)
+    if len(body) > cap:
+        body = body[:cap].rsplit("\n", 1)[0] + "\n[... more changed: read the pages or the plan for the rest]"
+    return ("\n\n<memory_update>\nYour project memory changed since the system prompt was written (it holds the "
+            f"older copy):\n{body}\n</memory_update>") if body else ""
+
+
+def refresh_system(messages: list[dict], fresh: str, memory: str, *, frozen: bool, force: bool = False) -> None:
+    """Put the system prompt `fresh` (whose <project_memory> part is `memory`) at messages[0].  `frozen`: keep a
+    frozen one when only its memory part changed, and tell the model in the latest user message instead.  `force`
+    (after a compaction or a handoff) builds it again."""
+    if not messages or messages[0].get("role") != "system":
+        return
+    head = messages[0]
+    if not frozen:
+        messages[0] = {"role": "system", "content": fresh}
+        return
+    seen, inside, content = head.get(MEMORY_SEEN), head.get(MEMORY_FROZEN), head.get("content")
+    if (not force and head.get(FROZEN_MARK) and isinstance(seen, str) and isinstance(inside, str)
+            and isinstance(content, str)):
+        if fresh == content:
+            only_memory = True
+        elif inside:
+            only_memory = content.replace(inside, memory, 1) == fresh
+        else:
+            only_memory = bool(memory) and fresh.replace(memory, "", 1) == content
+        if only_memory and memory == seen:
+            return
+        if only_memory:
+            last = messages[-1]
+            if last.get("role") == "user":           # the start of a turn; otherwise the next one says it
+                note = memory_note(seen, memory)
+                if note:
+                    if isinstance(last.get("content"), str):
+                        last["content"] += note
+                    elif isinstance(last.get("content"), list):
+                        last["content"] = [*last["content"], {"type": "text", "text": note.lstrip()}]
+                head[MEMORY_SEEN] = memory
+            return
+    messages[0] = {"role": "system", "content": fresh, FROZEN_MARK: True, MEMORY_SEEN: memory, MEMORY_FROZEN: memory}
 
 
 def save_approved_plan(messages: list[dict], workspace: Path) -> Path | None:

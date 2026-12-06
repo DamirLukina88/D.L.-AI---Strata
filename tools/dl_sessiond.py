@@ -493,7 +493,8 @@ class Session:
         s.messages = msgs or s.messages
         system = {"role": "system", "content": cli.build_dl_system_prompt(s.workspace, s.mode, s.plan_file)}
         if s.messages[0].get("role") == "system":
-            s.messages[0] = system
+            if not s.messages[0].get(cli.FROZEN_MARK):   # a frozen one is kept as sent (DL_SYSTEM_PROMPT_FROZEN)
+                s.messages[0] = system
         else:
             s.messages.insert(0, system)
         s.events = [e for e in data.get("events") or [] if isinstance(e, dict)]
