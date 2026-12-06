@@ -97,6 +97,35 @@ BUDGET_TIERS: dict[str, int] = {
 }
 
 
+# DL_EFFORT_STICKY (a model's profile): the level a conversation sends never goes down.  Qwen4's template writes the
+# level as the prompt's first sentence ("Reasoning effort is set to low."), and its engine keeps a prompt only while the
+# next one extends it (the recurrent state cannot be rewound), so a level that went from medium to low made the engine
+# read the whole conversation again (6 of 11 requests on 2026-12-06, 20-31K tokens, 30-45 s each).  A turn that picks a
+# lower level keeps the higher sentence and gets its own budget instead.  Medium and high are one sentence on Qwen4.
+STICKY_RANK = {"none": 0, "low": 1, "medium": 2, "high": 2}
+STICKY_NONE_BUDGET = 256        # a small-talk turn under a thinking sentence: thinks briefly instead of re-reading
+STICKY_MARK = "dl_effort_sent"  # on the message each request ended with (dl_ keys are not sent to the model)
+
+
+def sticky_effort(messages: list[dict], effort: str | None, budget: int) -> tuple[str | None, int, bool]:
+    """(the level to send, its budget, whether it was kept higher than asked) for a profile with DL_EFFORT_STICKY, and
+    marks the last message with the level sent.  No level (the server's own) is left alone: it does not change."""
+    if not effort or effort not in STICKY_RANK:
+        return effort, budget, False
+    floor = None
+    for m in messages:
+        sent = m.get(STICKY_MARK) if isinstance(m, dict) else None
+        if sent in STICKY_RANK and (floor is None or STICKY_RANK[sent] > STICKY_RANK[floor]):
+            floor = sent
+    kept = floor is not None and STICKY_RANK[effort] < STICKY_RANK[floor]
+    if kept:
+        budget = STICKY_NONE_BUDGET if effort == "none" else (budget if budget and budget > 0 else budget_for(effort))
+        effort = floor
+    if messages and isinstance(messages[-1], dict):
+        messages[-1][STICKY_MARK] = effort
+    return effort, budget, kept
+
+
 # what may be left of a small-talk prompt besides the greetings, phrases and Ray's names ("to my friend Nikolayna please")
 SMALL_TALK_FILLER = frozenset("please to my friend friends and you your me us there again today all everyone nice meet "
                               "so oh ok okay the a what do doing up is it going".split())

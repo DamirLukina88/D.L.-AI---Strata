@@ -49,7 +49,12 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
    `_default.json` holds settings for every model (`DL_MCP_ROUTER_MODE=rules`, `DL_ADVISOR=1`);
    `<model name>.json` (the name the server's `/health` reports) goes over it. The Qwen profiles carry the values Ray
    was tuned with: `DL_EFFORT_ROUTER_MODE=hybrid` (rules first, then a Model2Vec classifier; `rules` without it),
-   `DL_NUDGE_AT` 12, `DL_PATCH_AT` 18, lean thinking with 2 high rounds, 8000-character reads. A model with no file
+   `DL_NUDGE_AT` 12, `DL_PATCH_AT` 18, lean thinking with 2 high rounds, 8000-character reads. Qwen4's adds
+   `DL_EFFORT_STICKY=1` (the thinking level a conversation sends never goes down; a lower pick only lowers that
+   answer's thinking budget) and `DL_MCP_IDLE_TURNS=0` (MCP servers stay on for the rest of the conversation): its
+   template writes the level and the tool list at the top of the prompt, and its engine reuses a cached prompt only
+   while the next one extends it, so either change made it read the whole conversation again (6 of 11 requests on
+   2026-12-06, 20-31K tokens, 30-45 s each). A model with no file
    of its own gets the code's defaults plus `_default.json`. Ray checks the served model at the start of every
    request, so a model swap or an edited file takes effect on the next one; `/status` names the profile in use. An
    environment variable (a `DL_*` line in the unit, or one set for a test or benchmark) still goes over both files.

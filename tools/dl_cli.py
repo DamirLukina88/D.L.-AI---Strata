@@ -758,6 +758,14 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     if fit_context(messages, tools, url, api_key, emit=emit, measured=measured,
                    workspace=workspace, plan_file=plan_file, cancel=cancel, on_handoff=on_handoff) and on_compact:
         on_compact(messages)
+    if dl_effort is not None and (dl_profile.env("DL_EFFORT_STICKY", "0") or "0").strip().lower() in ("1", "on", "true", "yes"):
+        asked = effort
+        effort, budget, kept = dl_effort.sticky_effort(messages, effort, budget)
+        if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
+            emit({"type": "notice", "level": "info",
+                  "text": f"Thinking level kept at {dl_effort.LEVEL_WORDS.get(effort, effort)} so the cached prompt is "
+                          f"used again; this answer thinks up to {budget:,} tokens"
+                          f"{' (asked: off)' if asked == 'none' else ''}."})
     tries = 0
     while True:
         try:

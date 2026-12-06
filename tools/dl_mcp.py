@@ -36,6 +36,10 @@ try:
     from tools.dl_auditing import find_known_secrets, scan_secrets_in_text  # noqa: E402
 except ImportError:
     from dl_auditing import find_known_secrets, scan_secrets_in_text  # noqa: E402
+try:
+    from tools import dl_profile  # noqa: E402
+except ImportError:
+    import dl_profile  # noqa: E402
 if __package__ == "tools":
     from tools import dl_router, dl_mcp_router  # noqa: E402
 else:
@@ -644,8 +648,12 @@ class McpRegistry:
         return hits
 
     def tick(self) -> None:
-        """End of a user turn: turn off what went unused for idle_turns turns."""
-        limit = int(self.settings["idle_turns"])
+        """End of a user turn: turn off what went unused for idle_turns turns.  A model's profile can set
+        DL_MCP_IDLE_TURNS (0: never): on Qwen4 a server turned off changes the tool list at the top of the prompt, and
+        its engine then reads the whole conversation again (2026-12-06)."""
+        limit = dl_profile.tuned("DL_MCP_IDLE_TURNS", int(self.settings["idle_turns"]))
+        if limit <= 0:
+            return
         with self.lock:                                      # the idle timer may switch one off meanwhile
             idle = [n for n, v in self.enabled.items()
                     if (e := self.catalog.get(n)) and not e.default_on and self.turn - v["turn"] >= limit]

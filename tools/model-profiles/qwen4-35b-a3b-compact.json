@@ -1,0 +1,14 @@
+{
+  "note": "Qwen4-35B-A3B Compact: the coder profile's values as a starting point (2026-12-05). They were tuned on the coder, not on Qwen4; tune here to change only Qwen4. DL_EFFORT_STICKY and DL_MCP_IDLE_TURNS=0 (2026-12-06): the thinking level never goes down and MCP servers stay on within a conversation, so Qwen4's engine can reuse the cached prompt.",
+  "settings": {
+    "DL_EFFORT_ROUTER_MODE": "hybrid",
+    "DL_NUDGE_AT": 12,
+    "DL_PATCH_AT": 18,
+    "DL_LEAN_THINKING": 1,
+    "DL_LEAN_HIGH_ROUNDS": 2,
+    "DL_READ_RESULT_MAX": 8000,
+    "DL_MODEL_NAME": "Qwen4-35B-A3B Compact",
+    "DL_EFFORT_STICKY": 1,
+    "DL_MCP_IDLE_TURNS": 0
+  }
+}
