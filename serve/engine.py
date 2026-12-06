@@ -73,6 +73,10 @@ class MockEngine:
             yield t
 
 
+# switch_model put another model in this engine's place while a request was still starting it
+RETIRED_WORDS = "the model was switched while it was being loaded: this engine is not started"
+
+
 def unload_wait(value, default: float) -> float:
     """#1997: the `wait` of POST /unload?wait=...: absent / 0 / false: 0 (answer "busy" at once, as before); 1 / true /
     yes: `default` seconds; a number of seconds above 1: that long (at most an hour)."""
@@ -645,6 +649,8 @@ class StrataEngine:
                           stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8", errors="replace", bufsize=1, env=env, **pin)
         _server().contain(self.proc)                               # ends with the server, however it ends (Windows)
         proc = self.proc                                 # THIS start's process: a close() from another thread may set self.proc to None meanwhile (#4792)
+        if getattr(self, "retired", False):              # switch_model replaced this engine while it was being started: it
+            proc.kill()                                  # read self.proc before this one existed, so this start ends itself
         # the READY read has a timeout (#1317): the lines come from a thread, up to READY, so the rest of the stream
         # stays for _pump (one reader at a time)
         ready_q: queue.Queue = queue.Queue()
@@ -688,7 +694,8 @@ class StrataEngine:
             except (OSError, subprocess.TimeoutExpired):
                 pass
             if not timed_out and _attempt < _server().START_RETRIES and \
-                    _server().transient_start_failure(log, log_start, time.monotonic() - spawned_at, proc.returncode):
+                    _server().transient_start_failure(log, log_start, time.monotonic() - spawned_at, proc.returncode) and \
+                    not getattr(self, "retired", False):
                 wait_s = 2.0 * (2 ** _attempt)              # 2, 4, 8 s: the previous process's GPU queues go away
                 exit_words = engine_exit_words(proc.returncode)
                 if start_log_marks(log, log_start):         # the runtime said so itself (hsa_exception ...)
@@ -927,14 +934,20 @@ class StrataEngine:
                 # READY, and a request that saw alive() in that window skipped load() and failed with "context
                 # (0)".  __init__ clears `ended` itself once READY (before its pump thread can set it again).
                 self.ended = True
+                if getattr(self, "retired", False):      # switch_model replaced this engine: a load still on its way
+                    raise EngineDied(RETIRED_WORDS)      # must not start it (its process outlived the switch)
                 try:
                     self.__init__(*self.spawn)
                     break
                 except RuntimeError:
+                    proc = self.proc                     # close() from the switch's thread may have set it to None
                     try:
-                        self.proc.wait(timeout=60)
+                        if proc is not None:
+                            proc.wait(timeout=60)
                     except (subprocess.TimeoutExpired, OSError):
                         pass
+                    if getattr(self, "retired", False):
+                        raise EngineDied(RETIRED_WORDS) from None
                     if i == tries - 1:
                         raise
                     print(f"[strata] the engine did not start (try {i + 1} of {tries}); again in "

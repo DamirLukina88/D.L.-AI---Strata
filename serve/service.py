@@ -951,7 +951,13 @@ class Service:
             silence = engine_silence_s(cfg)
 
             print(f"[strata] switching model from {self.model} to {target_id}...", flush=True)
-            if self.loaded() or (hasattr(self.engine, "alive") and self.engine.alive()):
+            # a request may be starting the old engine right now (it is not alive() until READY): it is marked
+            # first, so its start ends itself and is not tried again, and its process is stopped below - left
+            # alone, it finished loading after the switch and held the card, and the new model ran out of memory
+            self.engine.retired = True
+            proc = getattr(self.engine, "proc", None)
+            starting = proc is not None and proc.poll() is None
+            if self.loaded() or (hasattr(self.engine, "alive") and self.engine.alive()) or starting:
                 print(f"[strata] unloading previous model {self.model}...", flush=True)
                 # not a restart: with a config that is not lazy it loaded the old model again, and the new engine
                 # below replaced it without closing it (two engines on the card, the old process orphaned)
