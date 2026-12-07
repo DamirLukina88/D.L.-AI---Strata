@@ -21,6 +21,10 @@
 // The conversation's turn and periodic checkpoints then take their cells from the parked state (cells_from) instead of the resident ones, so a client
 // that sends the reply back differently (a tool call dropped, thinking stripped) still resumes at the turn: the parked cells, then the turn's state.
 //
+// Pictures: an entry keeps the pictures that start below its position (PicSpan: start, length, hash of the rows and M-RoPE positions).  It matches a prompt only
+// when those are the prompt's pictures as well as its tokens (every picture is the same <|image_pad|> id), so a text request never matches a picture entry,
+// and picture conversations are checkpointed and parked like text ones.
+//
 // Eviction: over the count (--prompt-cache), the bytes (--ckpt-ram-mib) or below the free memory floor (MemAvailable 2.5 GiB after the copy), the least
 // recently used turn / periodic / parked checkpoint goes, then the least recently used root.
 #pragma once
@@ -49,6 +53,31 @@ struct CkptCfg {
     bool on() const { return max_n > 0 && ram_bytes > 0; }
 };
 
+// Prefix reuse for conversations with pictures.  Every picture is the same <|image_pad|> id, so equal token ids do not say the pictures are equal.  What the resident state holds is
+// remembered per picture: where it starts, how long it is, and a hash of its rows and M-RoPE positions.  A request continues the state only when its pictures below the resident position are exactly
+// those; the positions of every resident cell are then the same as a full read would give (the table past a picture continues with its delta, q4_vision.hpp).
+struct PicSpan {
+    int start = 0, len = 0;
+    uint64_t hash = 0;
+    bool operator==(const PicSpan& o) const { return start == o.start && len == o.len && hash == o.hash; }
+};
+inline uint64_t fnv1a(uint64_t h, const void* p, size_t n) {
+    const unsigned char* b = static_cast<const unsigned char*>(p);
+    for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
+    return h;
+}
+inline bool pics_match(const std::vector<PicSpan>& held, const std::vector<PicSpan>& now, int fed) {   // the pictures that start below position `fed` are the same
+    size_t a = 0, b = 0;
+    while (a < held.size() && held[a].start < fed) ++a;
+    while (b < now.size() && now[b].start < fed) ++b;
+    return a == b && std::equal(held.begin(), held.begin() + static_cast<std::ptrdiff_t>(a), now.begin());
+}
+inline std::vector<PicSpan> pics_below(const std::vector<PicSpan>& v, int p) {   // the pictures that start below p
+    std::vector<PicSpan> o;
+    for (const PicSpan& s : v) if (s.start < p) o.push_back(s);
+    return o;
+}
+
 class CkptStore {
 public:
     struct Entry {
@@ -61,6 +90,7 @@ public:
         size_t bytes = 0;
         bool pinned = false;
         uint64_t used = 0;
+        std::vector<PicSpan> pics;      // the pictures that start below p
         int p() const { return static_cast<int>(ids.size()); }
     };
 
@@ -70,6 +100,11 @@ public:
     CkptStore& operator=(const CkptStore&) = delete;
 
     bool on() const { return cfg_.on(); }
+    const CkptCfg& cfg() const { return cfg_; }
+    // the entry's tokens are ids[0, p) and its pictures are those of `pics` below p
+    static bool on_path(const Entry& e, const int* ids, const std::vector<PicSpan>& pics) {
+        return std::equal(e.ids.begin(), e.ids.end(), ids) && pics_match(e.pics, pics, e.p());
+    }
     int count() const { return static_cast<int>(v_.size()); }
     uint64_t bytes() const { uint64_t n = 0; for (const Entry& e : v_) n += e.bytes; return n; }
 
@@ -98,11 +133,11 @@ public:
 
     // a request reads from `start` with the tokens ids[0, T0): the cells from `start` on are rewritten, so a checkpoint that relies on the resident cells
     // stays only when it lies at or below `start` on this prompt's path (start 0: every one of them goes)
-    void drop_off_path(const std::vector<int>& ids, int T0, int start) {
+    void drop_off_path(const std::vector<int>& ids, int T0, int start, const std::vector<PicSpan>& pics) {
         for (size_t i = v_.size(); i-- > 0;) {
             Entry& e = v_[i];
             if (e.kv || e.cells_from) continue;
-            const bool keep = e.p() <= start && e.p() <= T0 && std::equal(e.ids.begin(), e.ids.end(), ids.begin());
+            const bool keep = e.p() <= start && e.p() <= T0 && on_path(e, ids.data(), pics);
             if (!keep) erase_at(i);
         }
     }
@@ -115,47 +150,47 @@ public:
     }
 
     // after parking `parked` (the tokens ids[0, n)): the checkpoints without cells on that path take their cells from it
-    void link_cells(const Entry* parked, const int* ids, int n) {
+    void link_cells(const Entry* parked, const int* ids, int n, const std::vector<PicSpan>& pics) {
         if (!parked) return;
-        for (Entry& e : v_) if (!e.kv && e.p() <= n && std::equal(e.ids.begin(), e.ids.end(), ids)) e.cells_from = parked->id;
+        for (Entry& e : v_) if (!e.kv && e.p() <= n && on_path(e, ids, pics)) e.cells_from = parked->id;
     }
     Entry* last() { return v_.empty() ? nullptr : &v_.back(); }
 
     // the checkpoint with the longest p < T0 whose tokens are the prompt's first p (null: none)
-    Entry* best(const std::vector<int>& ids, int T0) {
+    Entry* best(const std::vector<int>& ids, int T0, const std::vector<PicSpan>& pics) {
         Entry* b = nullptr;
         for (Entry& e : v_) {
             const int p = e.p();
             if (p >= T0 || (b && p <= b->p())) continue;
-            if (std::equal(e.ids.begin(), e.ids.end(), ids.begin())) b = &e;
+            if (on_path(e, ids.data(), pics)) b = &e;
         }
         return b;
     }
 
     // the longest p of a checkpoint with its cells whose tokens are ids[0, p), p <= n (0: none)
-    int best_kv_within(const int* ids, int n) const {
+    int best_kv_within(const int* ids, int n, const std::vector<PicSpan>& pics) const {
         int b = 0;
-        for (const Entry& e : v_) if (e.kv && e.p() <= n && e.p() > b && std::equal(e.ids.begin(), e.ids.end(), ids)) b = e.p();
+        for (const Entry& e : v_) if (e.kv && e.p() <= n && e.p() > b && on_path(e, ids, pics)) b = e.p();
         return b;
     }
 
     // parking again further along: the conversation's older parked states (cells, not roots, tokens a prefix of ids[0, n)) are superseded
-    void drop_superseded(const int* ids, int n) {
+    void drop_superseded(const int* ids, int n, const std::vector<PicSpan>& pics) {
         for (size_t i = v_.size(); i-- > 0;) {
             Entry& e = v_[i];
-            if (e.kv && !e.root && e.p() < n && std::equal(e.ids.begin(), e.ids.end(), ids)) erase_at(i);
+            if (e.kv && !e.root && e.p() < n && on_path(e, ids, pics)) erase_at(i);
         }
     }
 
-    bool has(const int* ids, int p) const {
-        for (const Entry& e : v_) if (e.p() == p && std::equal(e.ids.begin(), e.ids.end(), ids)) return true;
+    bool has(const int* ids, int p, const std::vector<PicSpan>& pics) const {
+        for (const Entry& e : v_) if (e.p() == p && on_path(e, ids, pics)) return true;
         return false;
     }
 
     void touch(Entry* e) { if (e) e->used = ++clock_; }
 
     // saves the engine's state at E.pos() (== p) for the tokens ids[0, p); makes room first.  false + err: nothing was kept (the serve loop goes on without it)
-    bool save(Q4Engine& E, const int* ids, int p, bool kv, bool root, std::string& err) {
+    bool save(Q4Engine& E, const int* ids, int p, bool kv, bool root, const std::vector<PicSpan>& pics, std::string& err) {
         const size_t n = E.ckpt_bytes(p, kv);
         if (n == 0 || n > cfg_.ram_bytes) { err = "checkpoint larger than --ckpt-ram-mib"; return false; }
         while (!v_.empty() && (count() >= cfg_.max_n || bytes() + n > cfg_.ram_bytes || mem_available() < n + cfg_.mem_floor)) evict_one();
@@ -170,6 +205,7 @@ public:
         }
         if (!E.ckpt_save(kv, e.mem, n, err)) { release(e); return false; }
         e.ids.assign(ids, ids + p);
+        e.pics = pics_below(pics, p);
         e.kv = kv;
         e.root = root;
         e.used = ++clock_;
@@ -191,6 +227,7 @@ public:
     }
 
     void clear() { for (Entry& e : v_) release(e); v_.clear(); }
+    std::vector<Entry>& entries() { return v_; }
 
 private:
     void evict_one() {

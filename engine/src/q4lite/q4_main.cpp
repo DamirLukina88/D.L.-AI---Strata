@@ -63,6 +63,8 @@ struct Opts {
     float mtp_conf = 0.0f;              // --mtp-conf TAU: windows keep the MTP drafts while the product of the head's top-1 probabilities is >= TAU
     int mtp_tail = 0;                   // --mtp-tail T: drafter refresh of the last T kept rows only
     int prompt_cache = 0, ckpt_ram_mib = 1024, ckpt_every = 8192;   // ... --prompt-cache-every N (periodic points, 0 = none)   // --prompt-cache N (checkpoints kept, 0 = off), --ckpt-ram-mib M (their host memory): q4_ckpt.hpp
+    std::string ckpt_dir;               // --ckpt-dir DIR: checkpoints on disk (q4_ckpt_disk.hpp; needs --prompt-cache)
+    int ckpt_disk_mib = 8192, ckpt_disk_idle_ms = 2000, ckpt_disk_min = 1024;   // --ckpt-disk-mib N (oldest out first), --ckpt-disk-idle-ms MS, --ckpt-disk-min TOKENS
     int lookup = 0, lookup_max_t = 16, num_digit0 = -1;   // --lookup N (suffix lookup min match, 0 = off), --lookup-max-t T, --num-draft DIGIT0 (numeric progression drafter)
     std::string loop_file, loop_coda = "auto";   // the owner's Loop (--loop N --loop-file PATH [--loop-coda auto|universal|compact]); auto: compact on the Compact tier, universal otherwise
     int loop_passes = 0;
@@ -185,6 +187,10 @@ bool parse_args(int argc, char** argv, Opts& o) {
         else if (a == "--prompt-cache") o.prompt_cache = std::max(0, std::atoi(next()));
         else if (a == "--ckpt-ram-mib") o.ckpt_ram_mib = std::max(0, std::atoi(next()));
         else if (a == "--prompt-cache-every") o.ckpt_every = std::max(0, std::atoi(next()));
+        else if (a == "--ckpt-dir") o.ckpt_dir = next();
+        else if (a == "--ckpt-disk-mib") o.ckpt_disk_mib = std::max(0, std::atoi(next()));
+        else if (a == "--ckpt-disk-idle-ms") o.ckpt_disk_idle_ms = std::max(0, std::atoi(next()));
+        else if (a == "--ckpt-disk-min") o.ckpt_disk_min = std::max(1, std::atoi(next()));
         else if (a == "--lookup-max-t") o.lookup_max_t = std::atoi(next());
         else if (a == "--num-draft") o.num_digit0 = std::atoi(next());
         else if (a == "--mtp-screen") o.mtp_screen = true;
@@ -645,6 +651,14 @@ int main(int argc, char** argv) {
         sc.ckpt.max_n = o.prompt_cache;
         sc.ckpt.ram_bytes = static_cast<uint64_t>(o.ckpt_ram_mib) << 20;
         sc.ckpt.every = o.ckpt_every;
+        if (!o.ckpt_dir.empty()) {   // checkpoints on disk: valid only for this engine program, these model files and this KV format
+            sc.disk.dir = o.ckpt_dir;
+            sc.disk.max_bytes = static_cast<uint64_t>(o.ckpt_disk_mib) << 20;
+            sc.disk.idle_ms = o.ckpt_disk_idle_ms;
+            sc.disk.min_tokens = o.ckpt_disk_min;
+            sc.disk.build_id = file_hash_all("/proc/self/exe");
+            sc.disk.model_id = mix64(mix64(mix64(0x51a7a0c4f11e0005ull, file_identity(o.model)), file_identity(o.ple)), static_cast<uint64_t>(o.kv_format));
+        }
         sc.layers = model.cfg.n_layers;
         sc.vocab = V;
         sc.vram_ranks = model.experts_vram / std::max(1, model.cfg.n_layers);   // per layer on average (Mode A: all 256)

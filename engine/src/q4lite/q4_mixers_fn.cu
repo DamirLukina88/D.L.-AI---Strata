@@ -605,6 +605,54 @@ public:
         return true;
     }
 
+    bool ckpt_merge(int p, const void* state, const void* cells, int cells_p, void* out, cudaStream_t s, std::string& err) override {
+        if (!ckpt_ok(p, err)) return false;
+        if (cells && cells_p < p) { err = "checkpoint cells: the cells blob ends below the position"; return false; }
+        const uint8_t* st = static_cast<const uint8_t*>(state);
+        const uint8_t* cb = static_cast<const uint8_t*>(cells);
+        uint8_t* o = static_cast<uint8_t*>(out);
+        size_t so = 0, co = 0, oo = 0;   // offsets in the state blob (layout without cells at p), the cells blob (with cells at cells_p) and the output (with cells at p)
+        cudaError_t e = cudaSuccess;
+        auto from_state = [&](size_t b) { std::memcpy(o + oo, st + so, b); so += ck_al(b); oo += ck_al(b); };
+        auto from_cells = [&](const void* dev, size_t b) {   // the first b bytes of a cells part: the cells blob's copy or the resident one
+            if (cb) std::memcpy(o + oo, cb + co, b);
+            else if (b && e == cudaSuccess) e = cudaMemcpyAsync(o + oo, dev, b, cudaMemcpyDeviceToHost, s);
+            oo += ck_al(b);
+        };
+        const size_t ixr = static_cast<size_t>(as_.ixd) * 4;
+        const int b = p / 4, pages = (p + 3) / 4, cblk = cells_p / 4, cpages = (cells_p + 3) / 4;
+        KvPoolSpec sp[4];
+        const int np = attn_kv_pool_specs(as_, max_ctx_, sp);
+        for (int il = base_; il < base_ + nl_ * T_; ++il) {
+            const GdnState& g = gdn_[il].st;
+            if (g.S) {
+                from_state(gdn_state_bytes(gs_));
+                from_state(gdn_hist_bytes(gs_));
+                co += ck_al(gdn_state_bytes(gs_)) + ck_al(gdn_hist_bytes(gs_));
+                continue;
+            }
+            const AttnState& a = attn_[il].st;
+            if (!attn_state_present(a)) continue;
+            from_state(3 * ixr);
+            from_state(ixr);
+            from_state(4);
+            co += ck_al(3 * ixr) + ck_al(ixr) + ck_al(4);
+            from_cells(a.ix_pooled, static_cast<size_t>(b) * ixr);   // pooled rows [0, p/4)
+            co += ck_al(static_cast<size_t>(cblk) * ixr);
+            from_state(ixr);                                          // row p/4 (the spare's copy): the state's own
+            co += ck_al(ixr);
+            uint8_t* pl[4] = {nullptr, nullptr, nullptr, nullptr};
+            kv_pool_ptrs(a, pl);
+            for (int j = 0; j < np; ++j) {
+                from_cells(pl[j], static_cast<size_t>(pages) * 4 * sp[j].per_cell);
+                co += ck_al(static_cast<size_t>(cpages) * 4 * sp[j].per_cell);
+            }
+        }
+        if (e == cudaSuccess) e = cudaStreamSynchronize(s);
+        if (e != cudaSuccess) { err = std::string("checkpoint cells: ") + cudaGetErrorString(e); return false; }
+        return true;
+    }
+
 private:
     static size_t ck_al(size_t b) { return (b + 15) & ~static_cast<size_t>(15); }
     bool ckpt_ok(int p, std::string& err) const {

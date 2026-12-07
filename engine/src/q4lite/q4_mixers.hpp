@@ -84,6 +84,11 @@ public:
     virtual bool ckpt_load(int p, bool saved_kv, bool load_kv, const void* host, cudaStream_t s, std::string& err) {
         (void)p; (void)saved_kv; (void)load_kv; (void)host; (void)s; err = "checkpoints: not supported"; return false;
     }
+    // a blob with the K / V cells at position p built without touching the state: the parts a blob without cells carries come from `state` (that blob's mixer part at p),
+    // the cells [0, p) and pooled rows [0, p/4) from `cells` (the mixer part of a blob with cells at cells_p >= p, host memory) or, when null, from the resident ones
+    virtual bool ckpt_merge(int p, const void* state, const void* cells, int cells_p, void* out, cudaStream_t s, std::string& err) {
+        (void)p; (void)state; (void)cells; (void)cells_p; (void)out; (void)s; err = "checkpoints: not supported"; return false;
+    }
 };
 
 // Defined by the implementation (q4_mixers_fn.cu): a new instance of the production mixers

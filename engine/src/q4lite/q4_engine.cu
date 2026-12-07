@@ -455,6 +455,44 @@ bool Q4Engine::ckpt_save(bool kv, void* host, size_t bytes, std::string& err) {
     return I.mix->ckpt_save(pos_, kv, h + sizeof hd + ck_al16(hist), I.s, err);   // synchronises the stream
 }
 
+int Q4Engine::ckpt_pos(const void* blob, size_t bytes) {
+    CkptHead hd{};
+    if (!blob || bytes < sizeof hd) return -1;
+    std::memcpy(&hd, blob, sizeof hd);
+    return hd.magic == kCkptMagic ? hd.p : -1;
+}
+
+bool Q4Engine::ckpt_with_cells(const void* state, size_t sbytes, const void* cells, size_t cbytes, void* out, size_t obytes, std::string& err) {
+    Impl& I = *p_;
+    if (I.spec_open) { err = "checkpoint cells: a speculative window is open"; return false; }
+    CkptHead hd{};
+    if (!state || sbytes < sizeof hd) { err = "checkpoint cells: no blob"; return false; }
+    std::memcpy(&hd, state, sizeof hd);
+    if (hd.magic != kCkptMagic || sbytes < ckpt_bytes(hd.p, hd.kv != 0)) { err = "checkpoint cells: not a checkpoint of this engine"; return false; }
+    const size_t need = ckpt_bytes(hd.p, true);
+    if (!out || obytes < need) { err = "checkpoint cells: buffer too small"; return false; }
+    if (hd.kv) { std::memcpy(out, state, need); return true; }
+    const Q4Cfg& c = m_->cfg;
+    const size_t hist = I.ple_hist ? sizeof(float) * c.hcD() * (c.ple_conv_k - 1) * c.ngram : 0;
+    const uint8_t* cm = nullptr;
+    int cp = 0;
+    if (cells) {
+        CkptHead ch{};
+        if (cbytes < sizeof ch) { err = "checkpoint cells: no cells blob"; return false; }
+        std::memcpy(&ch, cells, sizeof ch);
+        if (ch.magic != kCkptMagic || !ch.kv || ch.p < hd.p || cbytes < ckpt_bytes(ch.p, true)) { err = "checkpoint cells: the cells blob does not cover the position"; return false; }
+        cm = static_cast<const uint8_t*>(cells) + sizeof ch + ck_al16(hist);
+        cp = ch.p;
+    }
+    const uint8_t* s8 = static_cast<const uint8_t*>(state);
+    uint8_t* o8 = static_cast<uint8_t*>(out);
+    CkptHead oh = hd;
+    oh.kv = 1;
+    std::memcpy(o8, &oh, sizeof oh);
+    if (hist) std::memcpy(o8 + sizeof oh, s8 + sizeof hd, hist);
+    return I.mix->ckpt_merge(hd.p, s8 + sizeof hd + ck_al16(hist), cm, cp, o8 + sizeof oh + ck_al16(hist), I.s, err);   // synchronises the stream
+}
+
 bool Q4Engine::ckpt_load(const void* host, size_t bytes, bool load_kv, std::string& err) {
     Impl& I = *p_;
     if (I.spec_open) { err = "checkpoint load: a speculative window is open"; return false; }

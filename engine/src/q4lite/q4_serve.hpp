@@ -22,11 +22,13 @@
 
 #include "q4_engine.hpp"
 #include "q4_ckpt.hpp"
+#include "q4_ckpt_disk.hpp"
 #include "q4_mtp.hpp"
 #include "q4_vision.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <csignal>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -60,6 +62,7 @@ struct ServeCfg {
     int slots = 1;                                    // --parallel N: batch slots (q4_serve_batch.hpp); 1 = the single-request loop below
     LookupCfg lookup;                                 // host draft sources (--lookup / --num-draft); off by default
     CkptCfg ckpt;                                     // --prompt-cache N / --ckpt-ram-mib: prompt checkpoints (q4_ckpt.hpp); off by default
+    DiskCkptCfg disk;                                 // --ckpt-dir DIR / --ckpt-disk-*: the checkpoints on disk (q4_ckpt_disk.hpp; needs --prompt-cache); off by default
     Q4Vision* vision = nullptr;                       // --vision: the picture reader (header checked, weights on the card at the first picture); null = pictures are off (ERR image)
 };
 
@@ -79,6 +82,14 @@ inline void proto(const char* fmt, ...) {
     fputs(buf, o);
     fputc('\n', o);
     fflush(o);
+}
+
+// SIGTERM with disk checkpoints on: the serve loop saves to disk and exits (the handler only sets flags)
+inline std::atomic<bool> g_term{false};
+inline std::atomic<bool>* g_term_stop = nullptr;   // the running request's STOP flag
+inline void on_term(int) {
+    g_term.store(true);
+    if (g_term_stop) g_term_stop->store(true);
 }
 
 inline double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -126,6 +137,29 @@ public:
     bool at_eof() {   // stdin is closed and every line was taken
         std::lock_guard<std::mutex> lk(state_->mutex);
         return state_->eof && state_->lines.empty();
+    }
+    bool has_line() {   // a line is waiting (STOP is not a line)
+        std::lock_guard<std::mutex> lk(state_->mutex);
+        return !state_->lines.empty();
+    }
+    // 1: a line; 0: none within ms (ms < 0: no limit); -1: EOF with nothing left, or SIGTERM (g_term)
+    int wait_line(std::string& out, int ms) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms < 0 ? 0 : ms);
+        std::unique_lock<std::mutex> lk(state_->mutex);
+        for (;;) {
+            if (!state_->lines.empty()) {
+                out = std::move(state_->lines.front());
+                state_->lines.pop_front();
+                return 1;
+            }
+            if (state_->eof || g_term.load()) return -1;
+            auto slice = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            if (ms >= 0) {
+                if (std::chrono::steady_clock::now() >= until) return 0;
+                slice = std::min(slice, until);
+            }
+            state_->ready.wait_until(lk, slice);
+        }
     }
     bool next(std::string& out) {   // false at EOF with nothing left
         std::unique_lock<std::mutex> lk(state_->mutex);
@@ -325,19 +359,7 @@ inline bool mm_table_for(Q4Engine& E, bool mm_req, const MmPrompt& mp, bool& dir
     return false;
 }
 
-// Prefix reuse for conversations with pictures.  Every picture is the same <|image_pad|> id, so equal token ids do not say the pictures are equal.  What the resident state holds is
-// remembered per picture: where it starts, how long it is, and a hash of its rows and M-RoPE positions.  A request continues the state only when its pictures below the resident position are exactly
-// those; the positions of every resident cell are then the same as a full read would give (the table past a picture continues with its delta, q4_vision.hpp).
-struct PicSpan {
-    int start = 0, len = 0;
-    uint64_t hash = 0;
-    bool operator==(const PicSpan& o) const { return start == o.start && len == o.len && hash == o.hash; }
-};
-inline uint64_t fnv1a(uint64_t h, const void* p, size_t n) {
-    const unsigned char* b = static_cast<const unsigned char*>(p);
-    for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
-    return h;
-}
+// the pictures of a prompt (PicSpan, pics_match: q4_ckpt.hpp)
 inline std::vector<PicSpan> pic_spans(const MmPrompt& mp) {   // empty for a text request
     std::vector<PicSpan> v;
     const int n = static_cast<int>(mp.row.size());
@@ -355,13 +377,6 @@ inline std::vector<PicSpan> pic_spans(const MmPrompt& mp) {   // empty for a tex
     }
     return v;
 }
-inline bool pics_match(const std::vector<PicSpan>& held, const std::vector<PicSpan>& now, int fed) {   // the pictures that start below position `fed` are the same
-    size_t a = 0, b = 0;
-    while (a < held.size() && held[a].start < fed) ++a;
-    while (b < now.size() && now[b].start < fed) ++b;
-    return a == b && std::equal(held.begin(), held.begin() + static_cast<std::ptrdiff_t>(a), now.begin());
-}
-
 // the picture rows of the prefill chunk done .. done+n go to the engine's next forward() (rows of text tokens stay null)
 inline void chunk_rows(Q4Engine& E, const MmPrompt& mp, int done, int n, std::vector<const float*>& crow) {
     crow.assign(static_cast<size_t>(n), nullptr);
@@ -402,9 +417,82 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
     auto is_eos = [&](int t) { return std::find(cfg.eos.begin(), cfg.eos.end(), t) != cfg.eos.end(); };
     CkptStore ckpts(cfg.ckpt);
     const bool ck_on = ckpts.on() && cfg.loop_passes < 2;   // the Loop's passes have their own state: no checkpoints with it
-    while (in.next(line)) {
+    // ---- checkpoints on disk (q4_ckpt_disk.hpp)
+    DiskCkptStore disk(cfg.disk, cfg.ckpt.mem_floor);
+    const bool dk_on = ck_on && cfg.disk.on();
+    if (cfg.disk.on() && !dk_on) std::fprintf(stderr, "q4-lite: --ckpt-dir needs --prompt-cache N (and no --loop): disk checkpoints are off\n");
+    if (dk_on) {
+        const size_t b4 = E.ckpt_bytes(4, true), b8 = E.ckpt_bytes(8, true), s4 = E.ckpt_bytes(4, false);
+        const uint64_t bpt = (b8 - b4) / 4;
+        uint64_t layout = mix64(mix64(mix64(0x51a7a0c4f11e0004ull, b4), b8), s4);
+        disk.open(layout, bpt, max_ctx, [&](int p) { return static_cast<uint64_t>(E.ckpt_bytes(p, true)); });
+        g_term_stop = &in.stop;
+        struct sigaction sa{};
+        sa.sa_handler = on_term;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGTERM, &sa, nullptr);
+    }
+    bool disk_due = false;   // a request ran since the last idle save
+    // the RAM checkpoint that is a conversation's last turn point and the parked state that holds its cells (null: the resident cells / it has its own)
+    struct DiskCand { CkptStore::Entry* e; CkptStore::Entry* dn; };
+    auto disk_cands = [&]() {
+        std::vector<DiskCand> out;
+        if (fed > 0 && E.pos() == fed && fed <= static_cast<int>(tok.size())) {   // the resident conversation: its longest checkpoint whose cells are live or carried
+            CkptStore::Entry* e = ckpts.best(tok, fed + 1, pics);
+            if (e) {
+                CkptStore::Entry* dn = ckpts.donor(e);
+                if (e->kv || dn || e->p() <= fed) out.push_back({e, dn});
+            }
+        }
+        for (CkptStore::Entry& pk : ckpts.entries()) {   // the parked conversations: the longest checkpoint that takes its cells from them, else the parked state itself
+            if (!pk.kv || pk.root) continue;
+            CkptStore::Entry* e = &pk;
+            CkptStore::Entry* dn = nullptr;
+            for (CkptStore::Entry& t : ckpts.entries()) if (t.cells_from == pk.id && (dn == nullptr || t.p() > e->p())) { e = &t; dn = &pk; }
+            bool dup = false;
+            for (const DiskCand& c : out) dup = dup || c.e == e;
+            if (!dup) out.push_back({e, dn});
+        }
+        return out;
+    };
+    // saves the candidates whose turn point moved by at least `min_move` tokens past their conversation's file; stops when a line waits (idle) or past the time budget (exit)
+    auto disk_save = [&](int min_move, bool at_exit) {
+        const double t0 = now_s();
+        for (const DiskCand& c : disk_cands()) {
+            if (!at_exit && in.has_line()) break;
+            if (at_exit && now_s() - t0 > cfg.disk.exit_budget_s) { std::fprintf(stderr, "q4-lite: disk checkpoints: the exit budget is spent, the rest stay in RAM\n"); break; }
+            const int p = c.e->p();
+            if (p < cfg.disk.min_tokens) continue;
+            if (p - disk.best_within(c.e->ids.data(), p, c.e->pics) < min_move) continue;
+            disk.wait();
+            const size_t n = E.ckpt_bytes(p, true);
+            if (CkptStore::mem_available() < n + cfg.ckpt.mem_floor) { std::fprintf(stderr, "q4-lite: disk checkpoint %d not saved: free memory below the floor\n", p); continue; }
+            void* buf = std::malloc(n);
+            if (!buf) continue;
+            const double ts = now_s();
+            std::string cerr;
+            if (!E.ckpt_with_cells(c.e->mem, c.e->bytes, c.dn ? c.dn->mem : nullptr, c.dn ? c.dn->bytes : 0, buf, n, cerr)) {
+                std::free(buf);
+                std::fprintf(stderr, "q4-lite: disk checkpoint %d not built: %s\n", p, cerr.c_str());
+                continue;
+            }
+            const double built = (now_s() - ts) * 1000.0;
+            if (disk.submit(c.e->ids, c.e->pics, buf, n, cerr))
+                std::fprintf(stderr, "q4-lite: disk checkpoint %d built in %.1f ms (%s), writing %.0f MiB\n", p, built, c.e->kv ? "its own cells" : c.dn ? "cells of a parked state" : "resident cells", n / 1048576.0);
+            else std::fprintf(stderr, "q4-lite: disk checkpoint %d not saved: %s\n", p, cerr.c_str());
+        }
+    };
+    for (;;) {
+        int got = 1;
+        if (dk_on && disk_due) {
+            got = in.wait_line(line, cfg.disk.idle_ms);
+            if (got == 0) { disk_due = false; disk_save(cfg.disk.min_tokens, false); continue; }
+        } else got = in.wait_line(line, -1);
+        if (got < 0) break;
         if (line == "QUIT") break;
         if (line.empty()) continue;
+        if (g_term.load()) break;
+        disk_due = dk_on;
         GenReq q;
         std::string perr;
         if (!parse_gen(line, q, perr)) {
@@ -448,42 +536,57 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
         int start = 0;
         if (fed > 0 && E.pos() == fed && common >= fed && fed < T0 && pics_match(pics, now_pics, fed)) start = fed;   // the resident state is a prefix of this prompt, pictures included
         if (start > 0 && bypass != res_bypass) start = 0;
-        // ---- prompt checkpoints: a saved state further along this prompt than the resident one
-        if (ck_on && !mm_req) {
-            CkptStore::Entry* ck = ckpts.best(q.ids, T0);
-            // parking: the request leaves the resident conversation (no live reuse, no restore of a point on its path): keep its end with its cells
+        // ---- prompt checkpoints: a saved state further along this prompt than the resident one (pictures: the entry's pictures are this prompt's too)
+        if (ck_on) {
+            CkptStore::Entry* ck = ckpts.best(q.ids, T0, now_pics);
+            // parking: the request leaves the resident conversation (no live reuse, no restore of a point on its path): keep its end with its cells (and its pictures)
             const bool on_path = start > 0 || (ck && ck->p() > 0 && !ck->kv && fed >= ck->p() && common >= ck->p());
-            // a resident state with pictures is not parked: only a picture request could continue it, and a picture request restores no checkpoint
-            if (!on_path && pics.empty() && fed > 0 && E.pos() == fed && fed <= static_cast<int>(tok.size()) && bypass == res_bypass &&
-                fed - ckpts.best_kv_within(tok.data(), fed) > cfg.ckpt.park_min && !ckpts.has(tok.data(), fed)) {
+            if (!on_path && fed > 0 && E.pos() == fed && fed <= static_cast<int>(tok.size()) && bypass == res_bypass &&
+                fed - ckpts.best_kv_within(tok.data(), fed, pics) > cfg.ckpt.park_min && !ckpts.has(tok.data(), fed, pics)) {
                 const double ts = now_s();
                 std::string cerr;
-                if (ckpts.save(E, tok.data(), fed, true, false, cerr)) {
-                    ckpts.link_cells(ckpts.last(), tok.data(), fed);   // the conversation's turn / periodic points keep their cells in the parked state
-                    std::fprintf(stderr, "q4-lite: conversation parked at %d in %.1f ms (%d kept, %.0f MiB%s)\n", fed, (now_s() - ts) * 1000.0, ckpts.count(), ckpts.bytes() / 1048576.0,
-                                 ckpts.last_pinned() ? "" : ", pageable");
-                    ckpts.drop_superseded(tok.data(), fed);   // its older parked state (the links moved to the new one above)
+                if (ckpts.save(E, tok.data(), fed, true, false, pics, cerr)) {
+                    ckpts.link_cells(ckpts.last(), tok.data(), fed, pics);   // the conversation's turn / periodic points keep their cells in the parked state
+                    std::fprintf(stderr, "q4-lite: conversation parked at %d%s in %.1f ms (%d kept, %.0f MiB%s)\n", fed, pics.empty() ? "" : " with its pictures", (now_s() - ts) * 1000.0, ckpts.count(),
+                                 ckpts.bytes() / 1048576.0, ckpts.last_pinned() ? "" : ", pageable");
+                    ckpts.drop_superseded(tok.data(), fed, pics);   // its older parked state (the links moved to the new one above)
                 } else std::fprintf(stderr, "q4-lite: conversation at %d not parked: %s\n", fed, cerr.c_str());
-                ck = ckpts.best(q.ids, T0);   // the save may have evicted the one found above
+                ck = ckpts.best(q.ids, T0, now_pics);   // the save may have evicted the one found above
             }
+            CkptStore::Entry* dn = nullptr;
+            int ram_p = start;   // how far RAM or the resident state takes this prompt
             if (ck && ck->p() > start) {
+                dn = ckpts.donor(ck);   // a parked state that holds this checkpoint's cells
+                const bool rows_live = !dn && fed >= ck->p() && common >= ck->p() && E.pos() == fed;   // the resident K / V cells [0, p) hold these tokens (written by the read that saved it)
+                if (rows_live || ck->kv || dn) ram_p = ck->p();
+            }
+            const DiskCkptStore::Entry* dk = dk_on ? disk.best(q.ids, T0, now_pics) : nullptr;
+            if (dk && dk->p() > ram_p + cfg.disk.margin) {
+                const double tl = now_s();
+                const int p = dk->p();
+                const int r = disk.load(E, *dk, err);
+                if (r == 0) {
+                    start = p;
+                    fed = p;
+                    std::fprintf(stderr, "q4-lite: disk checkpoint %d restored in %.1f ms (RAM offered %d)\n", p, (now_s() - tl) * 1000.0, ram_p);
+                } else {
+                    std::fprintf(stderr, "q4-lite: disk checkpoint %d not restored: %s\n", p, err.c_str());
+                    if (r == 2) start = 0;   // the state may be half written: read from 0
+                }
+            } else if (ram_p > start) {
                 const int p = ck->p();
-                CkptStore::Entry* dn = ckpts.donor(ck);   // a parked state that holds this checkpoint's cells
-                const bool rows_live = !dn && fed >= p && common >= p && E.pos() == fed;   // the resident K / V cells [0, p) hold these tokens (written by the read that saved it)
-                if (rows_live || ck->kv || dn) {
-                    const double tl = now_s();
-                    bool ok = !dn || E.ckpt_load(dn->mem, dn->bytes, true, err);   // the parked cells first, then the checkpoint's own state over them
-                    ok = ok && E.ckpt_load(ck->mem, ck->bytes, ck->kv, err);      // one with its cells always loads them
-                    if (ok) {
-                        ckpts.touch(ck);
-                        if (dn) ckpts.touch(dn);
-                        start = p;
-                        fed = p;
-                        std::fprintf(stderr, "q4-lite: checkpoint %d restored (%s) in %.1f ms\n", p, ck->kv ? "with its cells" : dn ? "cells of a parked state" : "resident cells", (now_s() - tl) * 1000.0);
-                    } else {
-                        std::fprintf(stderr, "q4-lite: checkpoint %d not restored: %s\n", p, err.c_str());
-                        start = 0;   // the state may be half written: read from 0
-                    }
+                const double tl = now_s();
+                bool ok = !dn || E.ckpt_load(dn->mem, dn->bytes, true, err);   // the parked cells first, then the checkpoint's own state over them
+                ok = ok && E.ckpt_load(ck->mem, ck->bytes, ck->kv, err);      // one with its cells always loads them
+                if (ok) {
+                    ckpts.touch(ck);
+                    if (dn) ckpts.touch(dn);
+                    start = p;
+                    fed = p;
+                    std::fprintf(stderr, "q4-lite: checkpoint %d restored (%s) in %.1f ms\n", p, ck->kv ? "with its cells" : dn ? "cells of a parked state" : "resident cells", (now_s() - tl) * 1000.0);
+                } else {
+                    std::fprintf(stderr, "q4-lite: checkpoint %d not restored: %s\n", p, err.c_str());
+                    start = 0;   // the state may be half written: read from 0
                 }
             }
         }
@@ -491,7 +594,7 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
             E.reset();
             fed = 0;
         }
-        if (ck_on) ckpts.drop_off_path(q.ids, T0, start);   // the cells from `start` on are rewritten now
+        if (ck_on) ckpts.drop_off_path(q.ids, T0, start, now_pics);   // the cells from `start` on are rewritten now
         if (cfg.loop_passes >= 2) { E.set_loop_bypass(bypass); res_bypass = bypass; }
         if (spec) spec->resume_at(mm_req ? 0 : start);   // keeps the drafter only when it covers exactly the resident positions (a picture request does not use it)
         tok.assign(q.ids.begin(), q.ids.end());
@@ -505,7 +608,7 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
         bool cancelled = false;
         int last_off = 0, last_n = 0;   // the last prefill chunk: the drafter's rows need it once the first token is known
         lg.clear();
-        const std::vector<CkptStore::Point> ck_pts = ck_on && !mm_req ? ckpts.points(q.ids, T0, start) : std::vector<CkptStore::Point>();
+        const std::vector<CkptStore::Point> ck_pts = ck_on ? ckpts.points(q.ids, T0, start) : std::vector<CkptStore::Point>();
         size_t ck_next = 0;
         while (done < T0) {
             int n = std::min(cfg.chunk, T0 - done);
@@ -528,10 +631,10 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
             fed = done;
             if (ck_next < ck_pts.size() && done == ck_pts[ck_next].p) {
                 const bool root = ck_pts[ck_next++].root;
-                if (!ckpts.has(q.ids.data(), done)) {
+                if (!ckpts.has(q.ids.data(), done, now_pics)) {
                     const double ts = now_s();
                     std::string cerr;
-                    if (ckpts.save(E, q.ids.data(), done, root, root, cerr))
+                    if (ckpts.save(E, q.ids.data(), done, root, root, now_pics, cerr))
                         std::fprintf(stderr, "q4-lite: checkpoint %d saved in %.1f ms (%d kept, %.0f MiB%s)\n", done, (now_s() - ts) * 1000.0, ckpts.count(), ckpts.bytes() / 1048576.0,
                                      ckpts.last_pinned() ? "" : ", pageable");
                     else std::fprintf(stderr, "q4-lite: checkpoint %d not saved: %s\n", done, cerr.c_str());
@@ -606,7 +709,7 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
             fed = E.pos();
         }
         const double decode_ms = (now_s() - t1) * 1000.0;
-        if (std::string(finish) == "nonfinite") { tok.clear(); fed = 0; E.reset(); if (spec) spec->reset(); if (ck_on) ckpts.drop_off_path(q.ids, T0, 0); }   // drop the cached state: the next request reads its prompt from the start
+        if (std::string(finish) == "nonfinite") { tok.clear(); fed = 0; E.reset(); if (spec) spec->reset(); if (ck_on) ckpts.drop_off_path(q.ids, T0, 0, now_pics); }   // drop the cached state: the next request reads its prompt from the start
         if (have_stats && sstats.rounds > 0)   // spec rounds of this request: tokens kept, window widths, tokens that came from host drafts ("forced"), per source rounds / drafted / accepted
             proto("SPEC rounds=%ld tokens=%ld width=%ld forced=%ld ext_rounds=%ld ext_drafted=%ld mtp_rounds=%ld mtp_drafted=%ld mtp_accepted=%ld lk_rounds=%ld lk_drafted=%ld lk_accepted=%ld num_rounds=%ld num_drafted=%ld num_accepted=%ld verify_ms=%.1f",
                   sstats.rounds, sstats.tokens, sstats.width_sum, sstats.ext_accepted, sstats.ext_rounds, sstats.ext_drafted, sstats.src_rounds[0], sstats.src_drafted[0], sstats.src_accepted[0],
@@ -620,6 +723,18 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
               T0 - start > 0 ? (T0 - start) / std::max(1e-9, prompt_ms / 1000.0) : 0.0);
         proto("DONE %d %d %.1f %.1f %s %ld %ld %d 0 0", made, T0, prompt_ms, decode_ms, finish, spec_accepted, spec_offered, start);
         (void)t_req;
+    }
+    // ---- exit (QUIT, end of input, SIGTERM): the conversations' turn points go to disk first
+    if (dk_on) {
+        const double t0 = now_s();
+        disk_save(1, true);
+        disk.wait();
+        std::fprintf(stderr, "q4-lite: disk checkpoints at exit in %.2f s (%d on disk, %.0f MiB)\n", now_s() - t0, disk.count(), disk.bytes() / 1048576.0);
+        if (g_term.load()) {   // the stdin reader may still hold its lock (see q4_main): leave at once, the OS frees the card
+            std::fflush(stderr);
+            if (g_out) std::fflush(g_out);
+            std::_Exit(0);
+        }
     }
     return 0;
 }

@@ -93,6 +93,11 @@ public:
     size_t ckpt_bytes(int p, bool kv) const;
     bool ckpt_save(bool kv, void* host, size_t bytes, std::string& err);
     bool ckpt_load(const void* host, size_t bytes, bool load_kv, std::string& err);
+    // a blob with the K / V cells (ckpt_bytes(p, true) bytes at `out`) at the position p of `state` (a blob of ckpt_save, with or without cells), the resident state untouched:
+    // the state from `state`, the cells [0, p) from `cells` (a blob with cells at a position >= p of the same tokens) or, when null, from the resident cells (they must hold
+    // the same tokens [0, p)).  A blob that already has its cells is copied.
+    bool ckpt_with_cells(const void* state, size_t sbytes, const void* cells, size_t cbytes, void* out, size_t obytes, std::string& err);
+    static int ckpt_pos(const void* blob, size_t bytes);   // the position of a blob (-1: not a checkpoint)
     int vocab() const { return m_ ? m_->cfg.V : 0; }
     // Runs ids[0..N) at positions pos .. pos+N-1.  Logits of the LAST n_logits of them go to `logits` [n_logits][V].
     // argmax_out (optional, n_logits ints): the greedy token of each returned logits row, computed on the device (logits may then be null: no logits D2H)
