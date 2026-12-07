@@ -114,6 +114,12 @@ class ConversationTools(unittest.TestCase):
         P.conversation_tools(msgs, [*CORE, MUSIC])
         msgs[0] = {"role": "system", "content": "s2", "dl_frozen": True}  # mode switch / compaction / handoff
         sent, header = P.conversation_tools(msgs, [*CORE, MUSIC])
+        self.assertEqual(header, names(CORE))                  # its note is still in the conversation: it stays late
+        self.assertEqual(list(msgs[0][P.TOOLS_LATE]), ["pc_music__pc_play_music"])
+        self.assertEqual(names(sent), [*names(CORE), "pc_music__pc_play_music"])
+        msgs[1:] = [{"role": "user", "content": "b"}]               # a handoff: the notes are gone with the turns
+        msgs[0] = {"role": "system", "content": "s3", "dl_frozen": True}
+        sent, header = P.conversation_tools(msgs, [*CORE, MUSIC])
         self.assertEqual(header, [*names(CORE), "pc_music__pc_play_music"])
         self.assertEqual(msgs[0][P.TOOLS_LATE], {})
 
@@ -137,6 +143,55 @@ class ConversationTools(unittest.TestCase):
     def test_no_system_prompt_sends_the_tools_as_they_are(self):
         msgs = [{"role": "user", "content": "hi"}]
         self.assertEqual(P.conversation_tools(msgs, CORE), (CORE, None))
+
+
+class RebuiltHeader(unittest.TestCase):
+    """A rebuilt system prompt (a compaction, /rewind, /edit, /branch) starts a new header; the tools whose <new_tools>
+    notes are still in the conversation stay declared and out of it, so a call to one reaches revive (Antigravity
+    audit 2026-12-07: they were dropped, or baked into the header when still on)."""
+
+    def test_noted_tools_stay_declared_and_out_of_the_header(self):
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
+        P.conversation_tools(msgs, CORE)
+        msgs += [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "play"}]
+        P.conversation_tools(msgs, [*CORE, MUSIC])                     # shown at the end
+        msgs[0] = {"role": "system", "content": "s2"}                  # rebuilt: no header kept
+        declared, header = P.conversation_tools(msgs, CORE)            # the music server went off meanwhile
+        self.assertEqual(header, names(CORE))
+        self.assertEqual(names(declared), [*names(CORE), "pc_music__pc_play_music"])
+        self.assertEqual(msgs[-1]["content"].count("<new_tools>"), 1)  # not shown again
+        msgs[0] = {"role": "system", "content": "s3"}
+        _d, header = P.conversation_tools(msgs, [*CORE, MUSIC])        # on again: still not in the header
+        self.assertEqual(header, names(CORE))
+        self.assertEqual(msgs[-1]["content"].count("<new_tools>"), 1)
+
+    def test_a_changed_tool_is_shown_again(self):
+        msgs = [{"role": "system", "content": "s", P.TOOLS_HEAD: CORE, P.TOOLS_LATE: {}},
+                {"role": "user", "content": "play" + P.new_tools_note([MUSIC])}]
+        msgs[0] = {"role": "system", "content": "s2"}
+        msgs += [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "again"}]
+        P.conversation_tools(msgs, [*CORE, tool("pc_music__pc_play_music", "Play music, now with volume.")])
+        self.assertIn("now with volume", msgs[-1]["content"])
+
+    def test_text_that_only_looks_like_a_note_in_an_answer_is_ignored(self):
+        msgs = [{"role": "system", "content": "s"}, {"role": "assistant", "content": P.new_tools_note([MUSIC])},
+                {"role": "user", "content": "hi"}]
+        self.assertEqual(P.noted_tools(msgs), {})
+
+
+class QuotedPrompts(unittest.TestCase):
+    """A quote of what the user asked leaves Ray's notes out: a handoff's task line quoted a <new_tools> note,
+    flattened and cut mid-tool (isolated daemon, 2026-12-07)."""
+
+    def test_the_notes_are_left_out(self):
+        import dl_effort
+        import dl_finish
+        text = "second again" + P.new_tools_note([MUSIC]) + dl_effort.effort_note("low")
+        msgs = [{"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": text}]
+        self.assertEqual(dl_finish._latest_task(msgs), "EARLIER MESSAGE (context):\nfirst\n\nLATEST MESSAGE:\nsecond again")
+        self.assertEqual(P.without_notes("a" + P.memory_note("<m>x</m>", "<m>y</m>")), "a")
+        self.assertEqual(P.without_notes("ask about <new_tools> as a word"), "ask about <new_tools> as a word")
 
 
 class Requests(unittest.TestCase):
@@ -258,6 +313,54 @@ class PrefixWithTheRealTemplate(unittest.TestCase):
     def test_without_the_setting_the_header_changes(self):
         first, second = self.turns(at_end=False)
         self.assertFalse(second.startswith(first))                  # today's behaviour: the whole prompt is read again
+
+    def test_conversations_routed_to_different_servers_share_the_system_block(self):
+        """Routing on: the router turned pc_music on for one conversation and weather for another before their first
+        call.  With late_only, both headers are the built-in tools, so the system block (the engine's root) is the
+        same text and a new conversation reuses it."""
+        base = [tool("run_command"), tool("mcp")]
+        weather = tool("weather__get", "Weather.")
+
+        def first_prompt(routed, text):
+            msgs = [{"role": "system", "content": "You are Ray.", "dl_frozen": True}, {"role": "user", "content": text}]
+            tools, header = P.conversation_tools(msgs, [*base, routed], late_only={routed["function"]["name"]})
+            self.assertIn("<new_tools>", msgs[1]["content"])
+            return self.prompt(msgs, tools, header)
+
+        a = first_prompt(MUSIC, "play my liked songs")
+        b = first_prompt(weather, "weather in Zagreb?")
+        self.assertEqual(a.split("<|im_end|>")[0], b.split("<|im_end|>")[0])
+
+
+class RoutedAtStart(unittest.TestCase):
+    """A server on from the conversation's start (the router, a prompt's origin) is shown at the end, not in the
+    header; the fixed set stays in the header (McpRegistry.late_names)."""
+
+    def test_routed_tools_go_in_the_first_messages_note(self):
+        msgs = [{"role": "system", "content": "s", "dl_frozen": True}, {"role": "user", "content": "play music"}]
+        sent, header = P.conversation_tools(msgs, [*CORE, MUSIC], late_only={"pc_music__pc_play_music"})
+        self.assertEqual(header, names(CORE))
+        self.assertEqual(names(sent), [*names(CORE), "pc_music__pc_play_music"])
+        self.assertIn("<new_tools>", msgs[1]["content"])
+        self.assertIn('"name": "pc_music__pc_play_music"', msgs[1]["content"])
+
+    def test_late_only_does_not_move_a_header_tool_later(self):
+        msgs = [{"role": "system", "content": "s", "dl_frozen": True}, {"role": "user", "content": "hi"}]
+        P.conversation_tools(msgs, CORE)
+        msgs += [{"role": "assistant", "content": "hello"}, {"role": "user", "content": "weather?"}]
+        sent, header = P.conversation_tools(msgs, CORE, late_only={"weather__get"})
+        self.assertEqual(header, names(CORE))                        # recorded once; never rebuilt
+        self.assertNotIn("<new_tools>", msgs[-1]["content"])
+
+    def test_late_names_leaves_out_fixed_and_default_servers(self):
+        reg = object.__new__(dl_mcp.McpRegistry)
+        reg.lock = __import__("threading").RLock()
+        reg.routes = {"weather__get": ("weather", "get"), "pc_music__play": ("pc_music", "play"),
+                      "clock__now": ("clock", "now")}
+        reg.catalog = {"weather": mock.Mock(default_on=False), "pc_music": mock.Mock(default_on=False),
+                       "clock": mock.Mock(default_on=True)}
+        with mock.patch.object(dl_mcp, "fixed_servers", return_value=["weather"]):
+            self.assertEqual(reg.late_names(), {"pc_music__play"})
 
 
 class PrefixWithTheCoderTemplate(PrefixWithTheRealTemplate):

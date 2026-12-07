@@ -527,6 +527,40 @@ class RewindEditBranch(SavedSessions):
         self.assertEqual([e for e in evs if e["type"] == "rewound"][0]["text"], "second prompt")
         self.assertEqual(self.s.messages[0]["role"], "system")
 
+    def frozen_start(self):
+        import dl_prompt as P
+        core = [{"type": "function", "function": {"name": "run_command", "description": "d", "parameters": {}}}]
+        music = {"type": "function", "function": {"name": "pc_music__play", "description": "d", "parameters": {}}}
+        self.s.messages[0] = {"role": "system", "content": "frozen", P.FROZEN_MARK: True, P.TOOLS_HEAD: core,
+                              P.TOOLS_LATE: {}}
+        self.turn("first prompt", "first answer")
+        self.turn("second prompt", "second answer")
+        self.s.messages[-2]["content"] += P.new_tools_note([music])
+        self.s.messages[0][P.TOOLS_LATE] = {"pc_music__play": [P._tool_hash(music), music]}
+        self.turn("third prompt", "third answer")
+        return P, core
+
+    def test_rewind_keeps_a_frozen_start_and_its_header(self):
+        """The conversation's start stays what the engine saved; a tool whose note was cut is no longer declared
+        (Antigravity audit 2026-12-07: the system prompt was rebuilt, so the kept part was read again)."""
+        P, core = self.frozen_start()
+        self.s._turn_origin = "me"
+        self.cmd("/rewind 3")
+        head = self.s.messages[0]
+        self.assertEqual((head["content"], head[P.TOOLS_HEAD]), ("frozen", core))
+        self.assertIn("pc_music__play", head[P.TOOLS_LATE])          # its note is in the kept second prompt
+        self.cmd("/rewind 2")
+        self.assertEqual(self.s.messages[0]["content"], "frozen")
+        self.assertEqual(self.s.messages[0][P.TOOLS_LATE], {})       # its note was cut
+
+    def test_rewind_past_a_memory_note_builds_the_system_prompt_again(self):
+        P, _core = self.frozen_start()
+        self.s.messages[-2]["content"] += "\n\n<memory_update>\nchanged\n</memory_update>"
+        self.s._turn_origin = "me"
+        self.cmd("/rewind 3")
+        self.assertNotIn(P.FROZEN_MARK, self.s.messages[0])
+        self.assertNotIn(P.TOOLS_HEAD, self.s.messages[0])
+
     def test_edit_returns_the_new_prompt_as_its_own_turn(self):
         self.three()
         self.s.emit({"type": "user", "text": "/edit 3 a better third", "origin": "me"})
@@ -621,6 +655,40 @@ class RewindEditBranch(SavedSessions):
         self.assertEqual(self.sd.cli._prior_handoff(self.s.messages)[0], 1)
         self.assertEqual(self.s.messages[-2]["content"], "fourth prompt")
         self.assertEqual(self.s.messages[-1]["content"], "fourth answer")
+
+
+class TurnOrigin(unittest.TestCase):
+    """A normal turn routes with the client's origin, so a server tied to it (the phone's) turns on; only queued turns
+    did before (Antigravity audit 2026-12-07)."""
+
+    def setUp(self):
+        private_run_dir(self)
+
+    def test_a_normal_turn_routes_with_its_origin(self):
+        from unittest import mock
+        sys.path.insert(0, str(HERE))
+        import dl_sessiond
+        with tempfile.TemporaryDirectory() as tmp:
+            s = dl_sessiond.Session("o1", Path(tmp))
+            s.save = lambda: None
+            seen = []
+
+            def route(text, origin="", mode=None):
+                seen.append(origin)
+                return []
+            done = {"content": "Hi.", "reasoning": "", "tokens": 2, "prompt_tokens": 10, "finish_reason": "stop",
+                    "tool_calls": []}
+            with mock.patch.object(type(s.mcp), "active", new_callable=mock.PropertyMock, return_value=True), \
+                    mock.patch.object(s.mcp, "route", side_effect=route), \
+                    mock.patch.object(dl_sessiond.cli, "chat_turn_in_context", return_value=done), \
+                    mock.patch.dict(os.environ, {"DL_REVIEW": "0", "DL_BROWSER_CHECK": "0"}):
+                s.submit("what's my battery at?", origin="ray-android-app-1a2b")
+                for _ in range(300):
+                    if not s.busy:
+                        break
+                    time.sleep(0.01)
+            s.mcp.close()
+            self.assertEqual(seen[:1], ["ray-android-app-1a2b"])
 
 
 class QueuedInput(unittest.TestCase):

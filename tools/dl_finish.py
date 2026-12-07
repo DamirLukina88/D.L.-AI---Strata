@@ -60,9 +60,9 @@ except ImportError:
     is_cli_note,
 )
 try:
-    from .dl_prompt import NOW_PREFIX, plan_progress
+    from .dl_prompt import NOW_PREFIX, plan_progress, without_notes
 except ImportError:
-    from dl_prompt import NOW_PREFIX, plan_progress
+    from dl_prompt import NOW_PREFIX, plan_progress, without_notes
 
 
 DONE_STALL_LIMIT = 3
@@ -260,10 +260,11 @@ def browser_nudge(state: dict, ws: Path, emit=None) -> str | None:
 
 
 def _user_message_text(content) -> str:
+    """What the user asked: Ray's notes for the model (dl_prompt.without_notes) left out."""
     if isinstance(content, str):
-        return content
+        return without_notes(content)
     if isinstance(content, list):
-        return " ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+        return without_notes(" ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"))
     return str(content or "")
 
 

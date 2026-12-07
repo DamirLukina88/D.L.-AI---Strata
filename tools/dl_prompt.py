@@ -59,6 +59,14 @@ def device_of(origin: str) -> str:
 
 
 NOW_PREFIX = re.compile(r"^\[Now: [^\]\n]*\]\n")
+# Ray's own notes on a user or tool message (<new_tools>, <memory_update>, the template's effort sentence at the end):
+# for the model only, so a quote of what the user asked (a handoff's task line, the finish review) leaves them out
+_NOTE_BLOCKS = re.compile(r"\s*<(new_tools|memory_update)>\n.*?\n</\1>", re.S)
+_EFFORT_AT_END = re.compile(r"\n\nReasoning effort is set to (?:off|low|high|xhigh)\.\s*$")
+
+
+def without_notes(text: str) -> str:
+    return _EFFORT_AT_END.sub("", _NOTE_BLOCKS.sub("", text or ""))
 
 
 def with_now(text: str, device: str = "") -> str:
@@ -302,18 +310,52 @@ def new_tools_note(tools: list[dict]) -> str:
             "tools listed at the start:\n<tools>\n" + lines + "\n</tools>\n</new_tools>")
 
 
-def conversation_tools(messages: list[dict], active: list[dict]) -> tuple[list[dict], list[str] | None]:
+NEW_TOOLS_NOTE = re.compile(r"<new_tools>\n[^\n]*\n<tools>\n(.*?)\n</tools>\n</new_tools>", re.S)
+
+
+def noted_tools(messages: list[dict]) -> dict:
+    """name -> [hash, definition] of the tools that the <new_tools> notes still in the conversation show, oldest first
+    (a later note of a tool replaces its earlier one).  When the system prompt is rebuilt (a compaction, /rewind) these
+    stay declared and out of the new header: the model still sees them where they were shown."""
+    late: dict = {}
+    for m in messages[1:]:
+        if not isinstance(m, dict) or m.get("role") not in ("user", "tool"):
+            continue
+        c = m.get("content")
+        texts = [c] if isinstance(c, str) else [p.get("text") or "" for p in c if isinstance(p, dict)] \
+            if isinstance(c, list) else []
+        for text in texts:
+            for block in NEW_TOOLS_NOTE.findall(text or ""):
+                for line in block.splitlines():
+                    try:
+                        tool = json.loads(line)
+                    except ValueError:
+                        continue
+                    name = _tool_name(tool)
+                    if name:
+                        late.pop(name, None)
+                        late[name] = [_tool_hash(tool), tool]
+    return late
+
+
+def conversation_tools(messages: list[dict], active: list[dict],
+                       late_only=()) -> tuple[list[dict], list[str] | None]:
     """(the tools to declare, the names the prompt's header lists) for the next model call; (active, None) when the
     conversation has no system prompt to keep them with.  A tool that is on now but neither in the header nor shown
     yet (or whose definition changed) is shown on the newest message when that is a user or tool message (new since
     the previous call, so the cached prompt is still a prefix); otherwise at the next call.  A tool once shown stays
-    declared after its server goes off: a call to it starts the server again (McpRegistry.revive)."""
+    declared after its server goes off: a call to it starts the server again (McpRegistry.revive).  `late_only`
+    (McpRegistry.late_names): names never put in the header, even when on from the conversation's start, so the
+    header is the same whichever servers the router turned on."""
     if not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         return active, None
     head = messages[0]
     if not isinstance(head.get(TOOLS_HEAD), list):
-        head[TOOLS_HEAD] = [t for t in active if _tool_name(t)]
-        head[TOOLS_LATE] = {}
+        late_set = set(late_only or ())
+        noted = noted_tools(messages)           # a rebuilt system prompt: the notes kept in the conversation still count
+        head[TOOLS_HEAD] = [t for t in active if _tool_name(t) and _tool_name(t) not in late_set
+                            and _tool_name(t) not in noted]
+        head[TOOLS_LATE] = noted
     header = head[TOOLS_HEAD]
     late = head.get(TOOLS_LATE) if isinstance(head.get(TOOLS_LATE), dict) else {}
     head[TOOLS_LATE] = late

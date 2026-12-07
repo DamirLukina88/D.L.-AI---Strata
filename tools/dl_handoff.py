@@ -220,7 +220,8 @@ def in_session_handoff_diary(messages: list[dict], tools: list[dict] | None, ws:
     fallback = _fallback_handoff_diary(messages, ws, plan_file=plan_file, prior_diary=prior_diary)
     if not url or not _switch("DL_HANDOFF_LLM"):
         return fallback
-    messages.append({"role": "user", "content": IN_SESSION_HANDOFF_PROMPT})
+    prompt = {"role": "user", "content": IN_SESSION_HANDOFF_PROMPT}
+    messages.append(prompt)
     try:
         # the model's profile may keep the conversation's level (Qwen4: a lower one would read it all again)
         effort, budget, off_at_end, _ = _cli().request_effort(messages, dl_profile.env("DL_HANDOFF_EFFORT") or "low",
@@ -233,7 +234,7 @@ def in_session_handoff_diary(messages: list[dict], tools: list[dict] | None, ws:
     except RuntimeError:
         text = ""
     finally:
-        if messages and messages[-1].get("content") == IN_SESSION_HANDOFF_PROMPT:
+        if messages and messages[-1] is prompt:     # by identity: a level note (DL_EFFORT_AT_END) may have changed its text
             messages.pop()
     return _normalize_handoff_diary(text, prior_diary, fallback)
 

@@ -138,6 +138,47 @@ EFFORT_START = "low"
 EFFORT_DOWN_MAX_TOKENS = 8192
 
 
+# DL_EFFORT_AT_END (a model's profile; Qwen4, 2026-12-07): the first sentence never changes.  Every request sends the
+# same level (DL_EFFORT_START) for the header, so every conversation shares its start, and a turn that wants another
+# level gets the template's own sentence ("Reasoning effort is set to high.") at the end of its newest user or tool
+# message, once per change.  A lower level is a note too, so nothing is kept higher.  Thinking off stays the end-only
+# off form (DL_EFFORT_OFF_AT_END's thinking_off_at_end).
+EFFORT_NOTE_MARK = "dl_effort_note"     # on the message that carries a level note: the level it states
+EFFORT_NOTE_WORD = {"low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "xhigh"}   # Qwen4's words
+
+
+def effort_note(word: str) -> str:
+    return f"\n\nReasoning effort is set to {word}."
+
+
+def noted_effort(messages: list[dict], effort: str | None, budget: int, *, start: str = EFFORT_START
+                 ) -> tuple[str | None, int, bool, bool]:
+    """(the level to send, its budget, thinking off at the end, False) for a profile with DL_EFFORT_AT_END; adds the
+    level note to the newest user or tool message when the level stated so far (the header's, or the last note's)
+    is not the one wanted.  No level (the server's own) is left alone."""
+    head = start if start in EFFORT_NOTE_WORD else EFFORT_START
+    if not effort or (effort != "none" and effort not in EFFORT_NOTE_WORD):
+        return effort, budget, False, False
+    if effort == "none":
+        return head, 0, True, False
+    stated = EFFORT_NOTE_WORD[head]
+    for m in messages:
+        w = m.get(EFFORT_NOTE_MARK) if isinstance(m, dict) else None
+        if w in EFFORT_NOTE_WORD.values():
+            stated = w
+    want = EFFORT_NOTE_WORD[effort]
+    last = messages[-1] if messages else None
+    if want != stated and isinstance(last, dict) and last.get("role") in ("user", "tool"):
+        note = effort_note(want)
+        if isinstance(last.get("content"), list):
+            last["content"] = [*last["content"], {"type": "text", "text": note.lstrip()}]
+        else:
+            last["content"] = str(last.get("content") or "") + note
+        last[EFFORT_NOTE_MARK] = want
+    budget = budget if budget and budget > 0 else budget_for(effort)
+    return head, budget, False, False
+
+
 def conversation_effort(messages: list[dict], effort: str | None, budget: int, *, tokens: int = 0,
                         start: str = EFFORT_START, down_max: int = EFFORT_DOWN_MAX_TOKENS
                         ) -> tuple[str | None, int, bool, bool]:

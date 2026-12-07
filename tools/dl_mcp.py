@@ -832,6 +832,15 @@ class McpRegistry:
     def owns(self, model_name: str) -> bool:
         return model_name in self.routes
 
+    def late_names(self) -> set[str]:
+        """The tools that never go in a conversation's header (DL_TOOLS_AT_END): those of servers that are neither in
+        the fixed set nor default-on.  A server the router or a prompt's origin turns on at a conversation's start is
+        then shown at the prompt's end like any other, so every conversation starts with the same header."""
+        keep = set(fixed_servers())
+        with self.lock:
+            return {m for m, (name, _tool) in self.routes.items()
+                    if name not in keep and not ((e := self.catalog.get(name)) and e.default_on)}
+
     def revive(self, model_name: str) -> bool:
         """A call to a tool of a server that was turned off (idle, evicted): turn the server back on.  True when
         the tool exists again."""

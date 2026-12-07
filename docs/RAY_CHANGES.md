@@ -375,6 +375,34 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   - Checked on an isolated daemon with a stub engine that names the coder's model and the coder's profile: the
     header was the same 15 tools on all 4 requests, and the fake server enabled mid-turn was shown once as a
     `<new_tools>` note on the enable's result; the model's call to its tool ran. Not yet measured on the live coder.
+- **Every new conversation starts the same, and a thinking level change is a note (2026-12-07):** the other causes
+  of a full re-read on Qwen4 after tools at the end.
+  - Routed tools at the end: the servers the router or a prompt's origin turns on at a conversation's start are shown
+    at the prompt's end too (`McpRegistry.late_names`), so the header no longer depends on the first prompt's words.
+    A normal turn now routes with its client's origin (before, only a queued one did, so the phone's server did not
+    come on for a phone prompt).
+  - MCP idle shutdown back on in Qwen4's profile (`DL_MCP_IDLE_TURNS` taken out): with tools at the end a server
+    that goes off changes nothing in the prompt; its tools stay declared and a call starts it again.
+  - `DL_EFFORT_AT_END` with `DL_EFFORT_START high` (`dl_effort.noted_effort`): every request's first sentence is
+    "Reasoning effort is set to high.", and a turn that wants another level gets the template's own sentence at the
+    end of its newest user or tool message, once per change (medium is high's sentence, off is the template's
+    thinking-off at the end). Measured on a test server with the live config, 6 arithmetic and counting questions,
+    2 runs each (12 answers per arm): header high 12/12 right, mean 541 completion tokens; header low 10/12, 203;
+    header high with a low note 12/12, 193; header low with a high note 12/12, 330. A low note lowers fully; a high
+    note raises only part of the way, so the header is high. One-turn questions only: not measured on notes after a
+    tool result, several level changes in one conversation, or a note after a picture.
+  - Fixed from an audit of the plan (Antigravity, three models): the in-session handoff's prompt stayed in the
+    conversation once a level note changed its text (now removed by identity); the context-overflow retry built a
+    compaction's new header from the tools shown before, servers gone off included, and dropped the level note; a
+    rebuilt system prompt now keeps the tools whose `<new_tools>` notes are still in the conversation declared and
+    out of the header (`dl_prompt.noted_tools`); `/rewind`, `/edit` and `/branch` keep a frozen system prompt and its
+    header instead of building them again (the kept part was read again), unless a memory note was cut; quotes of
+    the user's prompt (a handoff's task line, the finish review, `/sessions` search) leave Ray's notes out
+    (`dl_prompt.without_notes`).
+  - Checked on an isolated daemon with a stub engine, Qwen4's profile and a fake server tied to the phone's origin:
+    the phone prompt turned the server on by its origin and showed it at the end; the system message was the same on
+    every request across `/rewind`; a real in-session handoff sent the low note under the high header and the next
+    request had no handoff prompt in it.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every

@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dl_cli as cli  # noqa: E402
 import dl_effort  # noqa: E402
 import dl_mcp  # noqa: E402
+import dl_prompt  # noqa: E402
 import dl_schedule  # noqa: E402
 from dl_auditing import format_health_card, get_system_health  # noqa: E402
 
@@ -209,9 +210,9 @@ def archive_list(session: str, query: str = "") -> list[dict]:
             found.append(m)
             continue
         data = archive_read(session, m["id"]) or {}
-        texts = [c for c in (msg.get("content") for msg in data.get("messages") or []
-                             if isinstance(msg, dict) and msg.get("role") in ("user", "assistant"))
-                 if isinstance(c, str)]
+        texts = [dl_prompt.without_notes(c) for c in (msg.get("content") for msg in data.get("messages") or []
+                                                      if isinstance(msg, dict) and msg.get("role") in ("user", "assistant"))
+                 if isinstance(c, str)]                     # Ray's notes for the model are not what was said
         blob = "\n".join(texts)
         low = blob.lower()
         if all(w in low or w in title for w in words):
@@ -642,13 +643,35 @@ class Session:
         if dry_run:
             return None
         with self.lock:
+            cut = self.messages[at:]
             self.messages = self.messages[:at]
             k = next(i for i, e in enumerate(self.events) if e is ev)
             self.events = self.events[:k]
             self._open_block = None
             self.plan_offer = None
-        self._system()
+            kept = self._keep_start(cut)
+        if not kept:
+            self._system()
         return None
+
+    def _keep_start(self, cut: list[dict]) -> bool:
+        """After a cut (/rewind, /edit, /branch): keep a frozen system prompt and its tool header, so the conversation's
+        start stays what the engine saved (no read from the start).  The tools shown later count only while their notes
+        are still in the conversation.  Not when a memory note was cut: the prompt's record of what the model was told
+        about memory would be ahead of what it still sees, so the system prompt is built again as before."""
+        head = self.messages[0] if self.messages else None
+        if not isinstance(head, dict) or head.get("role") != "system" or not head.get(dl_prompt.FROZEN_MARK):
+            return False
+
+        def text(m) -> str:
+            c = m.get("content") if isinstance(m, dict) else None
+            return c if isinstance(c, str) else " ".join(p.get("text") or "" for p in c if isinstance(p, dict)) \
+                if isinstance(c, list) else ""
+        if any("<memory_update>" in text(m) for m in cut):
+            return False
+        if isinstance(head.get(dl_prompt.TOOLS_HEAD), list):
+            head[dl_prompt.TOOLS_LATE] = dl_prompt.noted_tools(self.messages)
+        return True
 
     def redraw(self, title: str = "") -> None:
         with self.lock:
@@ -1117,6 +1140,7 @@ class Session:
                "reasoning_budget_tokens": resolved_budget,
                "effort_reason": reason, "git_ok": self._git_for(prompt), "task_text": self.task_text,
                "emit": self.emit, "cancel": self.cancel, "approve": self.approve, "mcp": self.mcp, "user_text": prompt,
+               "origin": getattr(self, "_turn_origin", "") or "",   # the client's servers (the phone's) turn on by it
                "voice": voice, "session": self,
                "on_round": self._round_done,
                "on_handoff": lambda _msgs, part: self.snapshot_before_handoff(part)}

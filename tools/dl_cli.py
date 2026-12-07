@@ -764,7 +764,12 @@ def request_effort(messages: list[dict], effort: str | None, budget: int, tools:
                    measured: tuple[int, int] | None = None) -> tuple[str | None, int, bool, bool]:
     """The level a request sends under the model's profile: (level, budget, thinking off at the end only, kept higher
     than asked).  DL_EFFORT_STICKY keeps the level from going down; DL_EFFORT_OFF_AT_END also sends thinking off as the
-    prompt's end only and lets a short conversation go back down (dl_effort.conversation_effort)."""
+    prompt's end only and lets a short conversation go back down (dl_effort.conversation_effort).  DL_EFFORT_AT_END
+    keeps one level in the header and states a change at the prompt's end (dl_effort.noted_effort)."""
+    if dl_effort is not None and _profile_on("DL_EFFORT_AT_END"):
+        return dl_effort.noted_effort(
+            messages, effort, budget,
+            start=(dl_profile.env("DL_EFFORT_START", dl_effort.EFFORT_START) or dl_effort.EFFORT_START).strip().lower())
     if dl_effort is None or not _profile_on("DL_EFFORT_STICKY"):
         return effort, budget, False, False
     if _profile_on("DL_EFFORT_OFF_AT_END"):
@@ -780,7 +785,7 @@ def request_effort(messages: list[dict], effort: str | None, budget: int, tools:
 def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: list[dict], emit=None, cancel=None,
                          measured: tuple[int, int] | None = None, effort: str | None = None,
                          budget: int = 0, on_compact=None, workspace: Path | None = None,
-                         plan_file: Path | str | None = None, on_handoff=None) -> dict:
+                         plan_file: Path | str | None = None, on_handoff=None, late_only=None) -> dict:
     """stream_chat_turn after fit_context; if Strata still refuses the prompt as too long, compact/handoff to what it
     reported and try once more.  If the engine stops mid-stream or is restarting, wait briefly and retry so the agent
     does not silently stop mid-work or leave the model unloaded."""
@@ -792,9 +797,10 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
                    workspace=workspace, plan_file=plan_file, cancel=cancel, on_handoff=on_handoff) and on_compact:
         on_compact(messages)
     header = None
+    active = tools                          # the tools on now: a compaction's new header is built from these again
     if at_end:                              # the header's tools stay; tools turned on later go at the prompt's end
-        tools, header = conversation_tools(messages, tools)
-    asked = effort
+        tools, header = conversation_tools(messages, active, late_only or ())
+    asked, asked_budget = effort, budget
     effort, budget, off_at_end, kept = request_effort(messages, effort, budget, tools, measured)
     if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
         emit({"type": "notice", "level": "info",
@@ -809,12 +815,17 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
         except RuntimeError as e:
             m = re.search(r"exceeds the context window: prompt \((\d+) tokens\)", str(e))
             if m:
-                if fit_context(messages, tools, url, api_key, emit=emit, over=int(m.group(1)),
+                sized = tools               # DL_TOOLS_AT_END: the header's tools (the shown ones are in the messages)
+                if at_end and messages and isinstance(messages[0], dict) and isinstance(messages[0].get(TOOLS_HEAD), list):
+                    sized = messages[0][TOOLS_HEAD]
+                if fit_context(messages, sized, url, api_key, emit=emit, over=int(m.group(1)),
                                workspace=workspace, plan_file=plan_file, cancel=cancel,
                                on_handoff=on_handoff) and on_compact:
                     on_compact(messages)
-                if at_end:                  # a compaction built the system prompt again: a new header
-                    tools, header = conversation_tools(messages, tools)
+                if at_end:                  # a compaction built the system prompt again: a new header, from the tools
+                    tools, header = conversation_tools(messages, active, late_only or ())   # on now, not the ones shown before
+                # the level again: a compaction may have archived the message that stated it (DL_EFFORT_AT_END)
+                effort, budget, off_at_end, _ = request_effort(messages, asked, asked_budget, tools)
                 return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit,
                                         cancel=cancel, effort=effort, budget=budget, off_at_end=off_at_end,
                                         prompt_tools=header)
@@ -1086,7 +1097,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
         session_context["bg_listeners_text"] = session_context.get("user_text") or ""
     registry = (session_context or {}).get("mcp")
     if registry is not None and registry.active:
-        registry.route((session_context or {}).get("user_text") or "")
+        registry.route((session_context or {}).get("user_text") or "", origin=(session_context or {}).get("origin") or "")
     active_tools = get_active_tools(current_ws, mode=mode, registry=registry)
     # small talk ("hello Ray", "introduce yourself"): a tool call is answered, not run.  Introductions turned on
     # ray_identity or called get_engine_status, get_system_health or local_wiki in 6-7 of 10 bench runs whatever the
@@ -1204,7 +1215,8 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
         res = chat_turn_in_context(messages, url, api_key, active_tools, emit=emit, cancel=cancel,
                                    measured=measured, effort=effort, budget=budget, on_compact=lambda m: refresh_memory(m, force=True),
                                    workspace=current_ws, plan_file=(session_context or {}).get("plan_file"),
-                                   on_handoff=(session_context or {}).get("on_handoff"))
+                                   on_handoff=(session_context or {}).get("on_handoff"),
+                                   late_only=registry.late_names() if hasattr(registry, "late_names") else None)
         if res.get("prompt_tokens"):           # messages is now exactly what was sent (after any compaction)
             measured = (len(messages), res["prompt_tokens"])
         total_tokens += res["tokens"]
