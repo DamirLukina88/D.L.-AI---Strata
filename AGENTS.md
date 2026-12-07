@@ -70,6 +70,16 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
 - Keep the docs' style: plain words, measured numbers with what they were measured on, no claim without a
   measurement. Do not give GPU tuning advice unprompted; the GPU settings are the user's.
 
+## Working in parallel (Claude Code and Antigravity)
+
+- The two work at the same time, coordinated through the shared memory's board page
+  (`projects/strata/artifacts/board.md`; `memory_read` it). Read it before a task, claim your files there before editing,
+  and update your own lines only.
+- Claude Code works in the main checkout; Antigravity in its own worktree (`Strata-ag` next to this checkout), one
+  `ag/<task>` branch per task. A finished branch is marked `ready` on the board; the user decides each time who merges it.
+- The GPU and the live services (live server, session daemon, engine installs, GPU tests) only while holding the
+  board's GPU lock; release it when the job ends.
+
 ## Installing Strata for a user
 
 Follow **[docs/AI_SETUP.md](docs/AI_SETUP.md)**: check the PC, pick the model by RAM, run setup non-interactively, start
