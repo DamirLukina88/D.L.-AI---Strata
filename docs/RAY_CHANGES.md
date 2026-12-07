@@ -240,6 +240,20 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     - The reply's `prompt_tokens` counts the picture rows: the engine expands each `<|image_pad|>` and says the whole
       length in DONE (`qwen4_kind.picture_prompt_tokens`).
   - The live config does not have `--vision`.
+- **Qwen4 pictures on demand (2026-12-07, this fork):** the reader costs every chat about 19%, so it is started only
+  for a picture (`serve/qwen4_vision_demand.py`).
+  - The run config says `"vision_on_demand": "<Qwen4-35B-A3B-Vision.strata>"` (or `{"model", "device",
+    "max_pixels", "idle_s"}`) in place of `--vision` in `args`. The server then says it reads images.
+  - The first request with a picture restarts the engine with `--vision`; the engine cannot add the reader while it
+    runs. After `idle_s` (default 600) with no picture and no request running or waiting, the engine is unloaded (a
+    lazy config: the next request loads it without the reader) or started again without it.
+  - `StrataEngine.restart` now passes the run config to `__init__` again. Before, a reload of an unloaded engine
+    left `engine.cfg` empty, and the first picture after it was refused.
+  - Measured on the RX 7600 XT, idle 90 s: text before 66.8 / 67.6 / 59.2 tok/s with the copies; the first picture
+    took 11.2 s (8.6 s of it the restart), answered right, `prompt_tokens` 300; its follow-up 1.0 s with no restart;
+    90 s later the engine unloaded, and the next text request loaded it without the reader (66.5 / 67.1 / 58.9
+    tok/s).
+  - Tests: `serve/test_qwen4_vision_demand.py`.
 - **A turn that looped on `echo` (2026-12-06):** on Qwen4 Ray asked for Playwright and Proton in one `mcp` call;
   Proton took the tool list over the 45-tool cap, which turned Playwright off again while Ray was told it was on. His
   next enable was refused for want of a reason, and he ran `echo "loop257"` and the like for 17 minutes (190

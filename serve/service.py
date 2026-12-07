@@ -45,6 +45,7 @@ from serve.config import asks_greedy
 from serve.config import model_card_sampling
 from serve.config import sampling_defaults_from_config
 from serve import qwen4_kind
+from serve import qwen4_vision_demand
 from serve.engine import (
     ConvCacheLog,
     DEGRADED_HEADROOM_GIB,
@@ -353,6 +354,8 @@ class Service:
         if self.vision is not None:
             return True
         q4s = getattr(self.engine, "q4s_engine", False) is True       # Qwen4 on strata-q4-lite started with --vision (this fork: upstream's lists only Hy4, Inkling and Ling)
+        if q4s and qwen4_vision_demand.demand_args(self.engine) is not None:
+            return True                                               # this fork: the reader starts with the first picture (serve/qwen4_vision_demand.py)
         return bool((self.hy4 or self.inkling or q4s) and (getattr(self.engine, "info", None) or {}).get("images") == 1)
 
     def reported_ctx(self) -> int:
@@ -1461,6 +1464,11 @@ class Service:
         q4s_pictures = bool(images) and getattr(self.engine, "q4s_engine", False) is True   # Qwen4 on strata-q4-lite: the engine reads the pictures (INFO images=1); `image=<path>` keys (upstream main 209be8e61)
         if images and (self.hy4 or self.inkling or q4s_pictures):     # Hy4-Flash / Inkling-2-Mini / Qwen4 (strata-q4-lite): in-process engine reads pictures directly (INFO images=1)
             kind_mod = inkling_kind if self.inkling else hy4_kind
+            if q4s_pictures and qwen4_vision_demand.demand_args(self.engine) is not None:
+                self.last_image_at = time.time()                      # the reader's idle clock (serve/qwen4_vision_demand.py)
+                if (getattr(self.engine, "info", None) or {}).get("images") != 1 or not qwen4_vision_demand.pictures_on(self.engine):
+                    with self._turn(cancel):
+                        qwen4_vision_demand.turn_on(self)
             if (getattr(self.engine, "info", None) or {}).get("images") != 1:
                 raise ValueError(qwen4_kind.NO_IMAGES_REPLY if q4s_pictures else kind_mod.NO_IMAGES_REPLY)
             def _load(src):

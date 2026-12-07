@@ -937,7 +937,7 @@ class StrataEngine:
                 if getattr(self, "retired", False):      # switch_model replaced this engine: a load still on its way
                     raise EngineDied(RETIRED_WORDS)      # must not start it (its process outlived the switch)
                 try:
-                    self.__init__(*self.spawn)
+                    self.__init__(*self.spawn, cfg=getattr(self, "cfg", None))   # this fork: the run config survives a restart (vision_on_demand, serve/qwen4_vision_demand.py)
                     break
                 except RuntimeError:
                     proc = self.proc                     # close() from the switch's thread may have set it to None
