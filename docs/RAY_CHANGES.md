@@ -128,7 +128,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   on untouched upstream: `conversation_snapshot_test` "six more restores allocate nothing on the card" (the ROCm
   runtime takes 14 MiB against a 4 MiB slack) and, new in 0.1.66, `pool_determinism` for Q4_K gate/up with Q4_0 down
   on the CPU path (Ryzen 5 3600). The old engine and config stay as the way back
-  (`engines/ray-0.1.44.1`, `strata-coder-iq1_m.json.bak-20261122-pre0165`).
+  (`engines/ray-0.1.44.1`, the data disk's `config-backups/strata-coder-iq1_m.json.bak-20261122-pre0165`).
 - **0.2.21 (2026-11-24), engine, switched 2026-11-24:** branch `ray-engine-67` is upstream v0.2.21 with the same five
   commits as `ray-engine-66` on top (the bf16 state codec, the GENI / `--cvec` / STOP fixes, the two Qwen3.6 fixes and
   two test / build fixes); all five applied unchanged. Upstream's #6833 (an agent's older conversation snapshot, a prefix
@@ -144,7 +144,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   Known upstream failures on this PC: `conversation_copy_streams_test` (the card's first copy stream takes 148 MiB
   against 16 MiB; the test is unchanged since v0.2.20) and four side programs that do not link (`pinned_shared_test`,
   `strata-concurrent`, `strata-load`, `strata-overlap`: `expert_layout()` missing; upstream builds only `strata`). The
-  way back: `strata-coder-iq1_m.json.bak-20261124-0166`.
+  way back: the data disk's `config-backups/strata-coder-iq1_m.json.bak-20261124-0166`.
 - **Qwen4-35B-A3B in the model menu (2026-12-05), serve part of 0.2.26-0.2.28:** the web app's model menu lists the
   coder and Qwen4-35B-A3B Compact, and a switch runs each with its own settings.
   - Ported from v0.2.28, same names: `serve/qwen4_dialect.py` unchanged; `serve/qwen4_kind.py` and
@@ -214,8 +214,8 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     decode 64 -> 52 tok/s). Chat decode at 131,072: 64.6 tok/s, as at 65,536. A 123K prompt reads at 549 tok/s
     (737 at 10K), decode 52.9 tok/s. Ray's profile caps what a compaction or handoff keeps at 40,000 tokens
     (`DL_CONTEXT_TARGET`; 60% of 115,072 would be 69K, a 90-120 s first turn). The way back:
-    `strata-qwen4-35b-a3b-compact.json.bak-20261206-pre-ckpt` (engine `q4lite-0.2.28-local`, 65,536). The measurements
-    are in the data disk's `qwen4-ckpt-REPORT-20261206.md`.
+    the data disk's `config-backups/strata-qwen4-35b-a3b-compact.json.bak-20261206-pre-ckpt` (engine
+    `q4lite-0.2.28-local`, 65,536). The measurements are in the data disk's `qwen4-ckpt-REPORT-20261206.md`.
   - A prompt near the full context (2026-12-07): at 131,072 a 128,201-token prompt worked, and the card peaked at
     16,283 of 16,368 MiB. At 147,456 the copies still load, but a 139K prompt failed: "the KV cannot grow to 132096
     cells: out of device memory". What the engine allocates after it decides on the copies (the MTP drafter, graphs,
@@ -313,7 +313,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   them, and before this they reached the engine. The rest of the three releases is Qwen4-35B-A3B on a separate engine
   program (`strata-q4-lite`), other cards and the desktop app. Qwen4 Compact was tried on this PC and not made the
   default (shared memory store, `decisions/qwen4-compact-trial-2026-12-05.md`); it is the model menu's second entry
-  since (above). The way back: `strata-coder-iq1_m.json.bak-20261205-pre0167b`.
+  since (above). The way back: the data disk's `config-backups/strata-coder-iq1_m.json.bak-20261205-pre0167b`.
 - **0.2.24 (2026-12-02), serve part (2026-12-03):** one fix, from `a0fb0aa89`. A JSON `<tool_call>` that the parser
   cannot read as a call is counted as unread markup and keeps the newline in front of it, the names in JSON openers are
   read, and the one retry for a call that names an undeclared tool names it and the closest declared one (before, the

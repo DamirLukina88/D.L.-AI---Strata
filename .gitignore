@@ -90,3 +90,6 @@ android/*/*.keystore
 *.apk
 *.aab
 *.bak
+
+# config backups (strata-<model>.json.bak-<date>) live on the data disk, config-backups/
+*.json.bak-*
