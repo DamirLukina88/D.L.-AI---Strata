@@ -74,5 +74,94 @@ class WhereThePromptCameFrom(unittest.TestCase):
         self.assertRegex(dl_cli.with_now("hi", "phone"), dl_cli.NOW_PREFIX)
 
 
+
+class PageEvalWithoutPackages(unittest.TestCase):
+    """2026-12-07: page_eval needed the `websockets` package, absent here, so the Liked songs never started.  The
+    standard-library client against a fake DevTools tab: handshake, a masked frame in, an event, then the answer
+    (126-length frame) out."""
+
+    def test_round_trip(self):
+        import base64, hashlib, json as _json, socket, struct, threading
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        got = {}
+
+        def frame(obj):
+            data = _json.dumps(obj).encode()
+            n = len(data)
+            return bytes([0x81]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n)) + data
+
+        def serve():
+            c, _ = srv.accept()
+            head = b""
+            while b"\r\n\r\n" not in head:
+                head += c.recv(4096)
+            key = [l.split(b": ", 1)[1] for l in head.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
+            acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+            c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      b"Sec-WebSocket-Accept: " + acc + b"\r\n\r\n")
+            b0, b1 = c.recv(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", c.recv(2))[0]
+            mask = c.recv(4)
+            body = b""
+            while len(body) < n:
+                body += c.recv(n - len(body))
+            got["msg"] = _json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(body)))
+            c.sendall(frame({"method": "Runtime.consoleAPICalled", "params": {}}) +
+                      frame({"id": 1, "result": {"result": {"type": "boolean", "value": True, "pad": "x" * 300}}}))
+            c.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        msg = pc._ws_eval(f"ws://127.0.0.1:{port}/devtools/page/ABC",
+                          {"id": 1, "method": "Runtime.evaluate", "params": {"expression": "1", "returnByValue": True}})
+        srv.close()
+        self.assertEqual(got["msg"]["method"], "Runtime.evaluate")
+        self.assertIs(msg["result"]["result"]["value"], True)
+
+class RestoredTabsClose(unittest.TestCase):
+    """2026-12-07: the music window had ended without a clean exit; the next start of Brave brought back its Liked-songs
+    tab next to the new one, and both played.  After a start only the new tab stays."""
+
+    def fake(self, pages):
+        closed = []
+
+        def cdp(path, method="GET", timeout=3.0):
+            if path == "/json/list":
+                return [p for p in pages if p["id"] not in closed]
+            if path.startswith("/json/close/"):
+                closed.append(path.rsplit("/", 1)[1])
+                return "Target is closing"
+            raise AssertionError(path)
+        return cdp, closed
+
+    def test_a_start_keeps_only_the_new_tab(self):
+        cdp, closed = self.fake([{"id": "B", "type": "page", "url": "https://music.youtube.com/watch?v=old&list=LM"},
+                                 {"id": "A", "type": "page", "url": pc.LIKED_PAGE},
+                                 {"id": "W", "type": "service_worker", "url": "https://music.youtube.com/sw.js"}])
+        with mock.patch.object(pc, "running", return_value=False), \
+                mock.patch.object(pc, "launch", return_value=None), mock.patch.object(pc, "_cdp", side_effect=cdp):
+            self.assertIsNone(pc.open_one_tab(pc.LIKED_PAGE))
+        self.assertEqual(closed, ["B"])
+
+    def test_no_match_keeps_the_newest_page(self):
+        cdp, closed = self.fake([{"id": "N", "type": "page", "url": "https://music.youtube.com/"},
+                                 {"id": "O", "type": "page", "url": "about:blank"}])
+        with mock.patch.object(pc, "_cdp", side_effect=cdp):
+            pc.close_other_tabs(pc.LIKED_PAGE, wait_s=0)
+        self.assertEqual(closed, ["O"])
+
+
+    def test_after_play_only_the_pressed_page_stays(self):
+        cdp, closed = self.fake([{"id": "P", "type": "page", "url": "https://music.youtube.com/watch?v=a&list=LM"},
+                                 {"id": "Q", "type": "page", "url": "https://music.youtube.com/watch?v=b&list=LM"}])
+        with mock.patch.object(pc, "open_one_tab", return_value=None), \
+                mock.patch.object(pc, "make_it_play", return_value=True), mock.patch.object(pc, "_cdp", side_effect=cdp):
+            self.assertTrue(pc.play_music({}).startswith("Playing the Liked songs on the PC."))
+        self.assertEqual(closed, ["Q"])
+
 if __name__ == "__main__":
     unittest.main()

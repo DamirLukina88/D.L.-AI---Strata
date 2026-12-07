@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -119,10 +120,33 @@ def launch(url: str) -> Optional[str]:
     return "Error: Ray's Brave window on the PC did not start."
 
 
+def close_other_tabs(url: str, wait_s: float = 5.0) -> None:
+    """After a start of Brave: only the tab for [url] stays.  A window that ended without a clean exit (closed by
+    hand, a crash) comes back with its tabs, and a restored YouTube Music tab plays next to the new one (2026-12-07:
+    two windows, two songs).  Waits up to [wait_s] for the new tab; with none matching, the newest page stays."""
+    end = time.time() + wait_s
+    while True:
+        pages = [t for t in (_cdp("/json/list") or []) if t.get("type") == "page"]
+        keep = next((t for t in pages if str(t.get("url", "")).startswith(url)), None)
+        if keep or time.time() >= end:
+            break
+        time.sleep(0.5)
+    keep = keep or (pages[0] if pages else None)          # /json/list lists the most recent page first
+    for tab in pages:
+        if tab is not keep:
+            _cdp(f"/json/close/{tab['id']}")
+
+
 def open_one_tab(url: str) -> Optional[str]:
     """[url] in Ray's profile, in a new tab; every other tab closes (one tab, the song)."""
     if not running():
-        return launch(url)
+        err = launch(url)
+        if err is None:
+            try:
+                close_other_tabs(url)
+            except Exception:
+                pass                                      # the new tab still plays; a restored one may as well
+        return err
     try:
         new = _cdp("/json/new?" + urllib.request.quote(url, safe=":/?=&"), method="PUT")
         for tab in _cdp("/json/list") or []:
@@ -133,17 +157,74 @@ def open_one_tab(url: str) -> Optional[str]:
     return None
 
 
+def _ws_eval(ws_url: str, payload: dict, timeout: float = 5.0) -> dict:
+    """One DevTools call over the tab's websocket, standard library only (2026-12-07: page_eval needed the
+    `websockets` package, which neither Python here has, so the Liked songs' Play button was never pressed and
+    every Liked-songs request failed with "didn't start").  A masked text frame out, frames in until our id."""
+    import base64
+    import socket
+    import struct
+    u = urllib.parse.urlsplit(ws_url)
+    sock = socket.create_connection((u.hostname, u.port or 80), timeout=timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET {u.path or '/'} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
+                      f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("the tab closed the websocket")
+            head += chunk
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise ConnectionError(head.split(b"\r\n", 1)[0].decode(errors="replace"))
+        buf = head.split(b"\r\n\r\n", 1)[1]
+        data = json.dumps(payload).encode()
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n)
+                               if n < 65536 else bytes([0x80 | 127]) + struct.pack(">Q", n))
+        sock.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+        def need(k: int) -> bytes:
+            nonlocal buf
+            while len(buf) < k:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    raise ConnectionError("the tab closed the websocket")
+                buf += chunk
+            out, buf = buf[:k], buf[k:]
+            return out
+
+        message = b""
+        while True:
+            b0, b1 = need(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", need(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", need(8))[0]
+            body = need(n)                                # the server's frames are not masked
+            op = b0 & 0x0F
+            if op == 8:
+                raise ConnectionError("the tab closed the websocket")
+            if op in (1, 0):
+                message += body
+                if b0 & 0x80:
+                    msg = json.loads(message.decode())
+                    message = b""
+                    if msg.get("id") == payload.get("id"):
+                        return msg
+    finally:
+        sock.close()
+
+
 def page_eval(expression: str) -> Any:
     """Runs [expression] in the one tab of Ray's profile (the DevTools protocol over its websocket)."""
-    from websockets.sync.client import connect           # only here: the rest works without it
     tab = next(t for t in _cdp("/json/list") if t.get("type") == "page")
-    with connect(tab["webSocketDebuggerUrl"], max_size=None, open_timeout=5) as ws:
-        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
-                            "params": {"expression": expression, "returnByValue": True}}))
-        while True:
-            msg = json.loads(ws.recv(timeout=5))
-            if msg.get("id") == 1:
-                return ((msg.get("result") or {}).get("result") or {}).get("value")
+    msg = _ws_eval(tab["webSocketDebuggerUrl"], {"id": 1, "method": "Runtime.evaluate",
+                                                 "params": {"expression": expression, "returnByValue": True}})
+    return ((msg.get("result") or {}).get("result") or {}).get("value")
 
 
 def ray_playing() -> bool:
@@ -260,7 +341,19 @@ def play_music(args: Dict[str, Any]) -> str:
     if not make_it_play(liked=url == LIKED_PAGE):
         return ("Error: YouTube Music opened on the PC but didn't start. If it shows 'Sign in', the user must sign in "
                 "once in Ray's music window on the PC.")
+    keep_one_page()
     return f"{said} {SHORT_ANSWER}"
+
+
+def keep_one_page() -> None:
+    """Once it plays: every page but the first one /json/list gives (the one page_eval pressed Play in) closes, so a
+    second tab that came up on the way (2026-12-07: two Liked-songs tabs, two songs at once) does not play as well."""
+    try:
+        pages = [t for t in (_cdp("/json/list") or []) if t.get("type") == "page"]
+        for tab in pages[1:]:
+            _cdp(f"/json/close/{tab['id']}")
+    except Exception:
+        pass
 
 
 ACTIONS = {"play": "Play", "pause": "Pause", "play_pause": "PlayPause", "next": "Next", "previous": "Previous"}
