@@ -497,8 +497,17 @@ int main(int argc, char** argv) {
         // grow to 58368 cells: out of device memory", Compact with the card held to 10 GiB).  The room the KV can still grow by is kept free on top of the reserve.
         uint64_t kv_room = el_mode == 2 && kv_el.full_bytes_total() > kv_el.mapped_bytes() ? kv_el.full_bytes_total() - kv_el.mapped_bytes() : 0;
         if (el_mode == 2) for (auto& k : kv_els) kv_room += k->full_bytes_total() > k->mapped_bytes() ? k->full_bytes_total() - k->mapped_bytes() : 0;   // --parallel: every slot can grow to the full context
-        const uint64_t reserve = o.vram_reserve_mb * (1ull << 20) + kv_room;   // CUDA graphs, driver workspace, fragmentation (and the desktop on a display card), and the KV's growth
-        if (kv_room) std::printf("kv: %.2f GiB of the card kept for the context to grow to %d tokens (reserve %.2f GiB in all)\n", kv_room / 1073741824.0, o.max_ctx, reserve / 1073741824.0);
+        // The packed S8 copies below are made only when this reserve is still free; what the run allocates after them (the MTP drafter, graphs, workspace) came out of
+        // --vram-reserve, which the MTP plan sizes from CUDA measurements.  On a 16 GB RX 7600 XT (HIP, Compact, int8, chunk 1024) that left about 250 MiB too little: at
+        // --max-ctx 147456 the copies were made and a 139K-token prompt then failed with "the KV cannot grow to 132096 cells" (2026-12-07).  So the KV's room gets a slack on
+        // top (STRATA_Q4_KV_SLACK_MIB, default 256; 0: as before): a context that does not fit with the copies drops them instead of failing later.
+        uint64_t kv_slack = 0;
+        if (kv_room) {
+            const char* ks = std::getenv("STRATA_Q4_KV_SLACK_MIB");
+            kv_slack = static_cast<uint64_t>(ks && *ks ? std::max(0LL, std::atoll(ks)) : 256LL) << 20;
+        }
+        const uint64_t reserve = o.vram_reserve_mb * (1ull << 20) + kv_room + kv_slack;   // CUDA graphs, driver workspace, fragmentation (and the desktop on a display card), and the KV's growth
+        if (kv_room) std::printf("kv: %.2f GiB of the card kept for the context to grow to %d tokens, slack %.2f GiB (reserve %.2f GiB in all)\n", kv_room / 1073741824.0, o.max_ctx, kv_slack / 1073741824.0, reserve / 1073741824.0);
         ExpertPlan plan;
         plan.vram_budget = freeb > reserve ? freeb - reserve : 0;
         if (o.vram_budget_gb >= 0.0) plan.vram_budget = static_cast<uint64_t>(o.vram_budget_gb * 1073741824.0);
