@@ -221,11 +221,19 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     cells: out of device memory". What the engine allocates after it decides on the copies (the MTP drafter, graphs,
     workspace) is about 250 MiB more on this card than the reserve plans for; 131,072 only fits because its start
     had about 300 MiB to spare.
-    - The engine now keeps a slack for that on top of the reserve (`STRATA_Q4_KV_SLACK_MIB`, default 256, only when
-      the context can grow), and its load line names it. Built as `engines/q4lite-main-ckpt4c-slack` on the data disk
-      (branch `qwen4-ckpt`, d2925b2fc); the live config uses it. Measured: 131,072 keeps the copies, chat decode
-      unchanged, a 128K prompt peaked at 16,302 MiB; 147,456 drops the copies and a 139K prompt then works, at
-      54 tok/s. The live context stays 131,072, since 147,456 would make every chat about 20% slower.
+    - First try: a fixed slack on top of the reserve (`STRATA_Q4_KV_SLACK_MIB`, 256; `engines/q4lite-main-ckpt4c-slack`,
+      d2925b2fc). With the live flags it cost the copies at 131,072: the eval's load on 2026-12-07 logged "packed S8
+      copies 0.00 GiB", so that run decoded about 20% slower.
+    - Now (2026-12-07, `engines/q4lite-main-ckpt4d-giveway`, branch `qwen4-ckpt` 0b065eade; the live config uses it):
+      the copies give way. When the KV cannot get a chunk from the driver, the engine drops its captured graphs and the
+      MTP drafter's, frees the copies (every kernel falls back to the file form) and tries again, once, with one line
+      in the log. Decode is then as without the copies until the engine starts again. The slack defaults to 0.
+      Measured with the live flags (MTP `--spec 2`, `--prompt-cache 64 --ckpt-ram-mib 2048`):
+      - 131,072: the copies load and are never dropped; prompts of 102,767 and 128,201 tokens work; chat decode
+        67.1 / 67.5 / 59.2 tok/s before them, 67.5 / 67.6 / 59.1 after.
+      - 147,456: the copies load; 102,767 tokens work with them; a 139,109-token prompt (it failed before) drops them
+        and works; chat decode 66.9 / 67.7 / 59.3 tok/s before, 54.7 / 53.1 / 47.3 after.
+      The live context stays 131,072 (the user's choice). Raw data: the data disk's `copiesfix-20261207/`.
     The data disk's `kv-262k-REPORT-20261206.md` has the numbers.
 - **Qwen4 pictures (2026-12-07), the serve part of upstream main 209be8e61:**
   - Running Qwen4 with pictures:
