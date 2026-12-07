@@ -215,6 +215,31 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     (`DL_CONTEXT_TARGET`; 60% of 115,072 would be 69K, a 90-120 s first turn). The way back:
     `strata-qwen4-35b-a3b-compact.json.bak-20261206-pre-ckpt` (engine `q4lite-0.2.28-local`, 65,536). The measurements
     are in the data disk's `qwen4-ckpt-REPORT-20261206.md`.
+  - A prompt near the full context (2026-12-07): at 131,072 a 128,201-token prompt worked, and the card peaked at
+    16,283 of 16,368 MiB. At 147,456 the copies still load, but a 139K prompt failed: "the KV cannot grow to 132096
+    cells: out of device memory". What the engine allocates after it decides on the copies (the MTP drafter, graphs,
+    workspace) is about 250 MiB more on this card than the reserve plans for; 131,072 only fits because its start
+    had about 300 MiB to spare.
+    The data disk's `kv-262k-REPORT-20261206.md` has the numbers.
+- **Qwen4 pictures (2026-12-07), the serve part of upstream main 209be8e61:**
+  - Running Qwen4 with pictures:
+    - `--vision`, `--vision-device` and `--vision-max-pixels` reach `strata-q4-lite` only when the program answers
+      `vision=1` to `--features` (`serve/qwen4_kind.py`: `features`, `engine_reads_pictures`, copied from upstream).
+      An engine without the picture reader starts without them, with one line in the log.
+    - A request's pictures go to the engine as `image=<path>` keys after the sampling keys (`serve/engine.py`).
+    - The server says it reads images only when the engine started with its reader (`Service.has_vision`). Otherwise
+      a picture request gets the same refusal as Hy4's.
+    - Tests: `serve/test_qwen4_pictures.py`.
+  - The vision file is the data disk's `models/qwen4-35b-a3b/Qwen4-35B-A3B-Vision.strata` (893 MB, sha256 checked).
+    Measured with the live config plus `--vision`:
+    - The engine keeps 1,137 MiB of the card free for the encoder, so the packed copies are dropped. Chat decode
+      falls from 67.0 / 67.7 / 59.2 to 54.5 / 53.2 / 47.5 tok/s.
+    - A 128K prompt still works.
+    - A 640×400 picture is 260 picture rows, encoded in 0.4-1.5 s. It was described correctly (shapes, colours, the
+      text "HARBOUR 42") apart from one invented detail.
+    - The reply's `prompt_tokens` counts the picture rows: the engine expands each `<|image_pad|>` and says the whole
+      length in DONE (`qwen4_kind.picture_prompt_tokens`).
+  - The live config does not have `--vision`.
 - **A turn that looped on `echo` (2026-12-06):** on Qwen4 Ray asked for Playwright and Proton in one `mcp` call;
   Proton took the tool list over the 45-tool cap, which turned Playwright off again while Ray was told it was on. His
   next enable was refused for want of a reason, and he ran `echo "loop257"` and the like for 17 minutes (190

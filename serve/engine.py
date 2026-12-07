@@ -1059,6 +1059,8 @@ class StrataEngine:
             lct = sampling.get("loop_cd_thinking")
             if isinstance(lct, bool):
                 keys += f" loop_cd_thinking={1 if lct else 0}"
+            for p in sampling.get("strata_hy4_images") or []:                  # the pictures of the request: files the engine reads (strata-q4-lite --vision), one key each, in prompt order, ONE <|image_pad|> per picture in the ids
+                keys += " image=" + hy4_kind.encode_path(p)
             return keys
         keys = ""
         t = sampling.get("temperature")

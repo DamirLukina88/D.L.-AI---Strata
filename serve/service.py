@@ -352,7 +352,8 @@ class Service:
         or an in-process Hy4-Flash / Inkling-2-Mini engine that reported `images=1`."""
         if self.vision is not None:
             return True
-        return bool((self.hy4 or self.inkling) and (getattr(self.engine, "info", None) or {}).get("images") == 1)
+        q4s = getattr(self.engine, "q4s_engine", False) is True       # Qwen4 on strata-q4-lite started with --vision (this fork: upstream's lists only Hy4, Inkling and Ling)
+        return bool((self.hy4 or self.inkling or q4s) and (getattr(self.engine, "info", None) or {}).get("images") == 1)
 
     def reported_ctx(self) -> int:
         """The context the endpoints report (/v1/status, /v1/models, /props, /health, /slots, /metrics): the engine's,
@@ -1457,10 +1458,11 @@ class Service:
         images = images_of(messages)
         self.embeddings.hy4 = self._drop_hy4_images(getattr(self.embeddings, "hy4", None))
         self.embeddings.inkling = self._drop_hy4_images(getattr(self.embeddings, "inkling", None))      # an earlier pass of this request left its files: gone first
-        if images and (self.hy4 or self.inkling):                     # Hy4-Flash / Inkling-2-Mini: in-process engine reads pictures directly (INFO images=1)
+        q4s_pictures = bool(images) and getattr(self.engine, "q4s_engine", False) is True   # Qwen4 on strata-q4-lite: the engine reads the pictures (INFO images=1); `image=<path>` keys (upstream main 209be8e61)
+        if images and (self.hy4 or self.inkling or q4s_pictures):     # Hy4-Flash / Inkling-2-Mini / Qwen4 (strata-q4-lite): in-process engine reads pictures directly (INFO images=1)
             kind_mod = inkling_kind if self.inkling else hy4_kind
             if (getattr(self.engine, "info", None) or {}).get("images") != 1:
-                raise ValueError(kind_mod.NO_IMAGES_REPLY)
+                raise ValueError(qwen4_kind.NO_IMAGES_REPLY if q4s_pictures else kind_mod.NO_IMAGES_REPLY)
             def _load(src):
                 if src in fetched:
                     return fetched[src]
@@ -1719,6 +1721,7 @@ class Service:
             sampling = {**defaults, **req_values}
         # #123: read after the merge, so a budget shared through POST /settings is seen like the other keys
         budget = self.reasoning_budget(sampling) if thinking else None
+        n_prompt = len(ids)   # the prompt as the engine reads it: a picture request's engine expands each <|image_pad|> into its rows (set from DONE below)
         if thinking and not budget and self.answer_room and max_new and max_new >= ANSWER_ROOM_MIN_CAP:
             # 0.1.45: max_tokens counts the thinking too.  A client that caps the reply at 8192 (the desktop agent's
             # harness sends max_completion_tokens: 8192 on every request) and a task the model thinks long about got
@@ -2186,14 +2189,15 @@ class Service:
                             routed = (last.get("lookups") or 0) + (last.get("offloaded") or 0)
                             pcie_share = round(last["offloaded"] / routed, 3) \
                                 if last.get("offloaded") is not None and routed else None
-                            seen = prompt_tokens_seen(len(ids), last)   # #471: < len(ids) when cancelled mid-read
+                            n_prompt = qwen4_kind.picture_prompt_tokens(len(ids), last, sampling)
+                            seen = prompt_tokens_seen(n_prompt, last)   # #471: < len(ids) when cancelled mid-read
                             self.history.append({
                                 "projection": (sampling or {}).get("experimental_speed_projection") is not False
                                 if loaded else None,
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
                                 # the request's whole prompt, and the tokens read of it (None: an older engine)
-                                "prompt_total": len(ids), "prompt_read": last.get("prompt_read"),
+                                "prompt_total": n_prompt, "prompt_read": last.get("prompt_read"),
                                 "reasoning_recoveries": recovery_count,
                                 "reasoning_repeat_coverage": round(repeat_coverage, 3),
                                 "engine_generated": last.get("generated"),
@@ -2307,6 +2311,8 @@ class Service:
                 # #4035: the stop string was found and cut from the answer, so the answer ended at it: "stop", not the token cap that fell on the
                 # same token (the Anthropic route already says stop_sequence)
                 done["finish"] = "stop"
+        if n_prompt != len(ids):
+            done["prompt_tokens"] = n_prompt          # the usage counts a picture's rows (read by api_formats and the MCP loop)
         if rejected:
             done["rejected_tool_calls"] = rejected
         if markup_retried is not None:
@@ -2619,4 +2625,4 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
         except ClientGone:                                      # #1999: the client left while a picture was prepared
             done = {**done, "finish": "cancel"}
             break
-    yield "done", {**done, "completion_tokens": total, "prompt_tokens": len(ids)}
+    yield "done", {**done, "completion_tokens": total, "prompt_tokens": (done or {}).get("prompt_tokens", len(ids))}

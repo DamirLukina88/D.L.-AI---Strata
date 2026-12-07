@@ -11,11 +11,17 @@ fork does not have:
   here, so a config names its flags itself; the engine a config names here is built from upstream v0.2.28 with the local fixes and takes STRATA_SERVE_FLAGS.
 * is_strata_build: a Qwen4 config whose engine program is strata-q4-lite.  Upstream reads the build (Compact, Balanced, Ultra) from its table.
 
-Not ported: the GGUF route (Qwen4 on the Strata engine program: extra_args, split_config), pictures, Loop and the parallel slots.
+Pictures (upstream main 209be8e61): `--vision <Vision.strata>` in a config's args reaches the engine only when `strata-q4-lite --features` says vision=1
+(features, engine_reads_pictures: copied unchanged, with this fork's serve.childenv for upstream's strata_control.childenv); the request's pictures are
+`image=<path>` keys (serve/service.py, serve/engine.py).  Upstream also asks its build table (vision_ready); this fork's engine says it itself.
+
+Not ported: the GGUF route (Qwen4 on the Strata engine program: extra_args, split_config), Loop and the parallel slots.
 """
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 from serve import qwen4_family
@@ -27,6 +33,11 @@ CONFIG_KEYS = ("qwen4_mtp", "qwen4_mtp_mode", "qwen4_loop")
 #: flags the engine takes that this fork leaves out of a start: the parallel slots (upstream passes them only where it offers parallel requests, never for a
 #: .strata build: its STRATA_BUILD_FLAG_READY["parallel"] is False) and Loop (upstream passes it only with a Loop file; not ported)
 NOT_PORTED_FLAGS = ("--parallel", "--batch", "--slots", "--loop-adapter", "--loop-passes", "--loop", "--loop-file", "--loop-coda")
+
+NO_IMAGES_NOTE = ("Qwen4-35B-A3B: this engine does not read images yet (no images=1 in its --info --kv line), so it starts without the picture reader; "
+                  "update Strata to get pictures")
+NO_IMAGES_REPLY = ("this Qwen4-35B-A3B engine does not read images; send the text of the picture, or update Strata (an engine that reads images says images=1 at its start)")
+_FEATURES: dict = {}
 
 
 def is_qwen4(cfg) -> bool:
@@ -49,9 +60,62 @@ def _without(args: list, flags: tuple) -> list:
     return out
 
 
+def parse_features(text: str) -> dict:
+    """The `key=value` words of the engine's `--features` line (`features vision=1 mtp=1 ...`); {} when there is none."""
+    for line in str(text or "").splitlines():
+        if line.startswith("features "):
+            return dict(p.split("=", 1) for p in line.split()[1:] if "=" in p)
+    return {}
+
+
+def features(exe: str | None, cfg: dict | None = None, timeout: float = 15.0) -> dict | None:
+    """What the standalone engine says it can do: `exe --features` (no model, no card).  None when it cannot be asked: an engine older than the question exits 2 (unknown option) and a failure
+    of any kind is the same answer, so the caller starts without the feature and never refuses a load.  Asked once per program file."""
+    import subprocess
+    if not exe or not Path(str(exe)).is_file():
+        return None
+    try:
+        st = Path(str(exe)).stat()
+        key = (str(exe), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    if key in _FEATURES:
+        return _FEATURES[key]
+    from serve.childenv import quiet_crash_env
+    env = quiet_crash_env(dict(os.environ))
+    dirs = [d for d in ((cfg or {}).get("lib_dirs") or []) if Path(d).is_dir()]
+    if dirs:
+        var = "PATH" if os.name == "nt" else ("DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH")
+        env[var] = os.pathsep.join(dirs + ([env[var]] if env.get(var) else []))
+    try:
+        done = subprocess.run([str(exe), "--features"], capture_output=True, text=True, errors="replace", timeout=timeout, env=env, cwd=str(Path(str(exe)).parent))
+        found = parse_features(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        found = None
+    _FEATURES[key] = found or None
+    return _FEATURES[key]
+
+
+def engine_reads_pictures(exe: str | None, cfg: dict | None = None) -> bool:
+    """The standalone engine says it reads pictures (`--features`: vision=1).  An older engine (no such flag) and an engine that cannot be asked: False."""
+    return str((features(exe, cfg) or {}).get("vision")) == "1"
+
+
 def is_strata_q4_exe(exe) -> bool:
     """The program is the standalone `strata-q4-lite` (the .strata builds' engine), not the Strata engine program that runs the GGUF build."""
     return str(exe or "").replace("\\", "/").rsplit("/", 1)[-1].lower().startswith("strata-q4-lite")
+
+
+def picture_prompt_tokens(n_ids: int, last: dict, sampling: dict | None) -> int:
+    """A picture request's prompt as the engine read it: strata-q4-lite (and strata-hy4) expand each <|image_pad|> into
+    the picture's rows and say the whole length in DONE's prompt field, so the usage counts them (a 640x400 picture is 260
+    rows, not 1).  Every other request: the server's own count, as before."""
+    if not (sampling or {}).get("strata_hy4_images"):
+        return n_ids
+    try:
+        return max(n_ids, int(last.get("prompt_tokens") or 0))
+    except (TypeError, ValueError):
+        return n_ids
 
 
 def is_strata_build(cfg: dict | None) -> bool:
@@ -65,7 +129,12 @@ def strata_engine_args(cfg: dict, exe: str | None = None, *, announce: bool = Tr
     engine would end the start with exit 2), then the draft layer from the config's `qwen4_mtp`: `--mtp FILE --spec 2`, upstream's mtp_engine_args for a
     .strata build.  The draft layer is left out when `qwen4_mtp_mode` is off (also an --mtp of the arguments) or the file is not there."""
     args = [str(a) for a in cfg.get("args") or []]
-    known = {k: v for k, v in qwen4_family.STRATA_SERVE_FLAGS.items() if k not in NOT_PORTED_FLAGS}
+    wants_pictures = "--vision" in args
+    pictures_ok = bool(wants_pictures and engine_reads_pictures(exe or cfg.get("exe"), cfg))
+    if wants_pictures and not pictures_ok and announce:
+        print(f"[strata] {NO_IMAGES_NOTE}", flush=True)                 # the model loads and answers text: one line, never a refused start
+    known = {k: v for k, v in qwen4_family.STRATA_SERVE_FLAGS.items()
+             if k not in NOT_PORTED_FLAGS and (k not in qwen4_family.STRATA_VISION_FLAGS or pictures_ok)}
     out, dropped, i = [], [], 0
     while i < len(args):
         a = args[i]

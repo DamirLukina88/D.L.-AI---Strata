@@ -2,6 +2,8 @@
 Inkling): the flags `strata-q4-lite --serve` takes, the draft layer's config keys and depth, and the effort words.  Same names and values as upstream v0.2.28,
 copied unchanged; `--elastic` in STRATA_SERVE_FLAGS is the local fix of branch qwen4-local-fixes-0228 (a7436c5b4, not upstream's); `--prompt-cache`,
 `--ckpt-ram-mib` and `--prompt-cache-every` are this fork's prompt checkpoints (engine branch qwen4-ckpt, 2026-12-06): only a config whose engine has them may carry them.
+The picture flags (`--vision`, `--vision-device`, `--vision-max-pixels`, STRATA_VISION_FLAGS) are upstream main's (209be8e61): serve passes them only when the
+engine says vision=1 to `--features` (serve/qwen4_kind.engine_reads_pictures).
 
 Not here: the install checks (which flags the installed engine component takes, the build table, the fit rule qwen4_fit.py), Loop and the parallel slots.
 serve/qwen4_kind.py says what that leaves out of a start.
@@ -14,9 +16,12 @@ MTP_CONFIG_KEY = "qwen4_mtp"          # the run config's path of the sidecar (se
 
 STRATA_SPEC_ARGS = ["--spec", "2"]            # with --mtp <MTP.strata> on a strata build: K = 2, what the lanes measured (Q4-CORE #53/#56: A6000 Compact 1.35x, R9700 1.59x, 3060 1.08-1.12x); the engine raises the VRAM reserve to 1000 MiB by itself
 STRATA_SERVE_FLAGS = {"--model": 1, "--native": 1, "--ple-gguf": 1, "--max-ctx": 1, "--max-context": 1, "--device": 1, "--gpu": 1, "--chunk": 1, "--max-tokens": 1, "--eos": 1,
+                      "--vision": 1, "--vision-device": 1, "--vision-max-pixels": 1,
                       "--vram-budget": 1, "--vram-reserve": 1, "--embed-host": 1, "--mtp": 1, "--spec": 1, "--loop-adapter": 1, "--loop-passes": 1, "--loop": 1, "--loop-file": 1, "--loop-coda": 1, "--kv": 1, "--parallel": 1, "--batch": 1, "--slots": 1, "--elastic": 1,
                       "--prompt-cache": 1, "--ckpt-ram-mib": 1, "--prompt-cache-every": 1}      # the Loop flags: only with a Loop ready for the build (serve strips them otherwise)
-STRATA_SERVE_IGNORED = frozenset({"--vision", "--loop-direct-t1", "--spec-min-p", "--conversation-cache-mib",
+#: the picture flags of the standalone engine (0.2.28): passed only when `strata-q4-lite --features` says vision=1 (serve/qwen4_kind.engine_reads_pictures)
+STRATA_VISION_FLAGS = ("--vision", "--vision-device", "--vision-max-pixels")
+STRATA_SERVE_IGNORED = frozenset({"--vision", "--vision-device", "--vision-max-pixels", "--loop-direct-t1", "--spec-min-p", "--conversation-cache-mib",
                                   "--ple-io", "--threads", "--logits-rows", "--kv-init", "--tail-role-token", "--session-save-reclaim", "--no-mmap", "--ple-ram"})
 
 EFFORTS = ("off", "low", "high", "xhigh")
