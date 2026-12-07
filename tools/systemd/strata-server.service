@@ -8,6 +8,8 @@ After=network.target network-online.target
 Wants=network-online.target
 
 [Service]
+# the Qwen4 engine locks its 10.7 GiB PLE table in RAM (2026-12-06); the user manager's limit must allow it too
+LimitMEMLOCK=infinity
 # never swap the engine: its experts in RAM are what make it fast; the kernel drops file cache instead
 MemorySwapMax=0
 # a unit keeps running when the kernel ends one of its processes; the engine is ended before the session daemon (100)
@@ -24,6 +26,8 @@ TimeoutStopSec=15
 EnvironmentFile=-%h/.config/dl-ai/secrets.env
 Environment=STRATA_WORKSPACE_DIR=%h/DL-AI-workspace
 Environment=STRATA_DROP_CACHE_ON_EXIT=1
+# start with the model picked last in the web app's menu, not always the run script's (serve/model_pick.py)
+Environment=STRATA_REMEMBER_MODEL=1
 
 [Install]
 WantedBy=default.target

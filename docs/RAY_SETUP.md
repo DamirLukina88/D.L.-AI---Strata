@@ -30,7 +30,8 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
 
 3. **Run the server and the session daemon as user services.** `tools/systemd/strata-server.service` runs the
    server (it reads the secrets file with `EnvironmentFile=%h/.config/dl-ai/secrets.env`; `strata.sh` start, stop,
-   restart and logs go through it once installed). Set the paths in both units to your checkout, then install them
+   restart and logs go through it once installed; `STRATA_REMEMBER_MODEL=1` makes it start with the model picked last
+   in the web app's menu, saved in `~/.local/state/strata/last-model.json`). Set the paths in both units to your checkout, then install them
    (the server's the same way as the session daemon's):
 
    ```sh

@@ -81,6 +81,7 @@ from serve import qwen4_dialect  # noqa: E402,F401
 from serve import qwen4_kind  # noqa: E402
 from serve import runconfig  # noqa: E402
 from serve import cf_access  # noqa: E402
+from serve import model_pick  # noqa: E402  (this fork: the menu pick across restarts)
 from serve import logit_bias as bias_api  # noqa: E402
 from serve.childenv import arena_env, limit_own_arenas, quiet_crash_env  # noqa: E402,F401
 from serve.winjob import contain  # noqa: E402
@@ -1352,6 +1353,7 @@ def make_handler(svc: Service):
                     return
                 try:
                     res = svc.switch_model(target)
+                    model_pick.remember(svc, res)          # this fork: kept for the next start (serve/model_pick.py)
                     self._json(200, res)
                 except Exception as e:
                     self._json(500, {"error": {"type": "server_error", "message": str(e)}})
@@ -2908,6 +2910,7 @@ def _main() -> int:
                          "each, requests spread over them (also \"replicas\" in the config: a number, or "
                          "[{\"gpus\": [0, 1]}, {\"gpus\": [2, 3]}])")
     a = ap.parse_args()
+    a.config = model_pick.at_start(a.config)      # this fork: the menu's last pick (STRATA_REMEMBER_MODEL, serve/model_pick.py)
     cfg = json.loads(Path(a.config).read_text(encoding="utf-8-sig")) if a.config else {}   # Notepad adds a BOM
     lift_reasoning_effort_arg(cfg)
     if a.replicas is not None:

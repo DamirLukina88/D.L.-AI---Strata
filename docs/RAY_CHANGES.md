@@ -260,6 +260,13 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     90 s later the engine unloaded, and the next text request loaded it without the reader (66.5 / 67.1 / 58.9
     tok/s).
   - Tests: `serve/test_qwen4_vision_demand.py`.
+- **The menu's model survives a restart (2026-12-07, this fork):** the server's unit starts the run script's model
+  (the coder), so a restart by the watchdog, a test or a reboot dropped the model picked in the web app's menu. With
+  `STRATA_REMEMBER_MODEL=1` (`serve/model_pick.py`; set in `tools/systemd/strata-server.service`) a switch that worked
+  saves the config's file name in `~/.local/state/strata/last-model.json`, and the next start uses it instead of
+  `--config`, while it is still a model config in the same folder. Without the variable nothing is read or written,
+  so test servers started by hand do not change it. Checked on a lazy server on another port: a switch to Qwen4,
+  then a restart came up on Qwen4. Tests: `serve/test_model_pick.py`.
 - **Qwen4 thinking that filled with "hmm" (2026-12-06):** Ray's lean budgets (1024 / 2048 / 4096) cut Qwen4's
   rounds, and the server ended each cut round with its wrap-up sentence. Qwen4 keeps its thinking in the
   conversation, so later rounds copied the pattern and filled their thinking with "hmm" until the cut came again.
