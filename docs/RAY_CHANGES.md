@@ -254,6 +254,14 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     90 s later the engine unloaded, and the next text request loaded it without the reader (66.5 / 67.1 / 58.9
     tok/s).
   - Tests: `serve/test_qwen4_vision_demand.py`.
+- **Qwen4 thinking that filled with "hmm" (2026-12-06):** Ray's lean budgets (1024 / 2048 / 4096) cut Qwen4's
+  rounds, and the server ended each cut round with its wrap-up sentence. Qwen4 keeps its thinking in the
+  conversation, so later rounds copied the pattern and filled their thinking with "hmm" until the cut came again.
+  - `tools/dl_effort.py`: `DL_THINKING_BUDGET` (a model's profile) is one budget for every thinking level, the
+    sticky "none" case included; Qwen4's profile sets 16384. The coder keeps the tiers.
+  - Measured on an isolated daemon with the live Qwen4 config, two coding tasks in act mode (166 s and 56 s, 11 tool
+    calls, both done): 0 budget cuts, 5 "hmm" in 1,144 words of thinking.
+  - Tests: `tools/test_dl_thinking_budget.py`.
 - **A turn that looped on `echo` (2026-12-06):** on Qwen4 Ray asked for Playwright and Proton in one `mcp` call;
   Proton took the tool list over the 45-tool cap, which turned Playwright off again while Ray was told it was on. His
   next enable was refused for want of a reason, and he ran `echo "loop257"` and the like for 17 minutes (190

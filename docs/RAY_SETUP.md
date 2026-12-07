@@ -76,6 +76,10 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
    - `DL_CONTEXT_TARGET=40000`: Qwen4 runs with a 131,072-token context, and a compaction or handoff keeps at most
      this many tokens (without it, 60% of the limit: 69K tokens, 90-120 s to read again). The limit is the context
      less `DL_CONTEXT_RESERVE` (16,000, kept for the reply and the handoff brief).
+   - `DL_THINKING_BUDGET=16384`: one thinking budget for every level, in place of 1024 / 2048 / 4096. Qwen4 keeps its
+     thinking in the conversation, and a round cut at its budget ends with the server's wrap-up sentence; later rounds
+     copied that and filled their thinking with "hmm" until the cut came again (2026-12-06). `0` means no budget
+     (the server's own limit). The coder keeps the tiers.
 
    `tools/q4_reuse_report.py` reads the server's log and shows, per request, how much of each prompt was reused and
    read again, with totals per day. A model with no file

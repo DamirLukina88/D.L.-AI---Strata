@@ -119,7 +119,9 @@ def sticky_effort(messages: list[dict], effort: str | None, budget: int) -> tupl
             floor = sent
     kept = floor is not None and STICKY_RANK[effort] < STICKY_RANK[floor]
     if kept:
-        budget = STICKY_NONE_BUDGET if effort == "none" else (budget if budget and budget > 0 else budget_for(effort))
+        pb = profile_budget()
+        none_budget = STICKY_NONE_BUDGET if pb is None else pb      # DL_THINKING_BUDGET: no short cut for small talk either
+        budget = none_budget if effort == "none" else (budget if budget and budget > 0 else budget_for(effort))
         effort = floor
     if messages and isinstance(messages[-1], dict):
         messages[-1][STICKY_MARK] = effort
@@ -178,8 +180,27 @@ def is_small_talk(prompt: str, *, voice: bool = False, last_reply: str = "") -> 
     return len(left) <= 1
 
 
+def profile_budget() -> int | None:
+    """DL_THINKING_BUDGET (a model's profile; Qwen4, 2026-12-07): one thinking budget for every level instead of
+    BUDGET_TIERS (0: none, the server's own limit).  Qwen4 keeps its thinking in the conversation, and a round cut at
+    2048 / 4096 ends with the server's wrap-up sentence; the next rounds copied that pattern and filled their thinking
+    with "hmm" until the cut came again (2026-12-06).  A cap well above what a round needs leaves the model to close its
+    thinking itself.  None: not set (the tiers)."""
+    v = (dl_profile.env("DL_THINKING_BUDGET", "") or "").strip()
+    if not v:
+        return None
+    try:
+        return max(0, int(v))
+    except ValueError:
+        return None
+
+
 def budget_for(level: str, custom_caps: dict[str, int] | None = None) -> int:
     """Return maximum thinking tokens allocated for this effort level (0: no budget / uncapped)."""
+    if custom_caps is None and level != "none":
+        pb = profile_budget()
+        if pb is not None:
+            return pb
     caps = custom_caps if custom_caps is not None else BUDGET_TIERS
     return caps.get(level, 4096)
 
