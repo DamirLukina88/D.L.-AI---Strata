@@ -148,5 +148,40 @@ class DemandTest(unittest.TestCase):
         self.assertFalse(service_mod.Service.has_vision(s))
 
 
+
+IMG = {"type": "image", "source": "/tmp/a.png"}
+
+
+class AnsweredPicturesTest(unittest.TestCase):
+    def convo(self):
+        return [{"role": "system", "content": "s"},
+                {"role": "user", "content": [{"type": "text", "text": "what is this?"}, IMG]},
+                {"role": "assistant", "content": "a red circle"},
+                {"role": "user", "content": [{"type": "text", "text": "and this?"}, dict(IMG, source="/tmp/b.png")]}]
+
+    def test_answered_pictures_become_the_note_and_the_newest_stays(self):
+        msgs = self.convo()
+        out, n = vd.note_answered_pictures(msgs)
+        self.assertEqual(n, 1)
+        self.assertEqual(out[1]["content"], [{"type": "text", "text": "what is this?"}, {"type": "text", "text": vd.ANSWERED_NOTE}])
+        self.assertEqual(out[3]["content"][1]["source"], "/tmp/b.png")
+        self.assertEqual(msgs[1]["content"][1], IMG)                    # the caller's messages are not changed
+
+    def test_a_picture_from_a_tool_this_round_is_sent(self):
+        msgs = [{"role": "user", "content": "look at the screenshot"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "1"}]},
+                {"role": "tool", "content": [IMG]}]
+        self.assertEqual(vd.note_answered_pictures(msgs)[1], 0)
+        msgs.append({"role": "assistant", "content": "it shows a login page"})
+        msgs.append({"role": "user", "content": "thanks"})
+        out, n = vd.note_answered_pictures(msgs)
+        self.assertEqual((n, out[2]["content"][0]["type"]), (1, "text"))
+
+    def test_only_with_the_setting_on_qwen4(self):
+        e = types.SimpleNamespace(q4s_engine=True, cfg={"answered_pictures": "note"})
+        self.assertTrue(vd.notes_answered(e))
+        self.assertFalse(vd.notes_answered(types.SimpleNamespace(q4s_engine=True, cfg={})))
+        self.assertFalse(vd.notes_answered(types.SimpleNamespace(q4s_engine=False, cfg={"answered_pictures": "note"})))
+
 if __name__ == "__main__":
     unittest.main()

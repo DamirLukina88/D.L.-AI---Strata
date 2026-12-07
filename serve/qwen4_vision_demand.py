@@ -147,3 +147,40 @@ def start_idle_thread(svc) -> None:
     t = threading.Thread(target=loop, daemon=True, name="q4-vision-idle")
     svc._q4_vision_idle_thread = t
     t.start()
+
+
+# ---- answered pictures become a note (config "answered_pictures": "note") ----
+# strata-q4-lite reuses no cached prompt and runs no MTP for a request with a picture in it (upstream main 209be8e61,
+# q4_serve.hpp: "No prefix reuse, no MTP for such a request"), and a picture stays in every later request of its
+# conversation: each later message read the whole conversation again (2026-12-07: a follow-up reused 0 of 337 tokens).
+# With the setting, a picture the model has already answered (an assistant message comes after it) is sent as a short
+# note instead, so the next requests are text again.  The newest pictures - those after the last assistant message -
+# are always sent.
+
+ANSWERED_NOTE = ("[a picture was here; the answer above was about it. It is no longer sent to the model: to ask more "
+                 "about it, attach it again]")
+
+
+def notes_answered(engine) -> bool:
+    return getattr(engine, "q4s_engine", False) is True and \
+        str((getattr(engine, "cfg", None) or {}).get("answered_pictures") or "").lower() == "note"
+
+
+def note_answered_pictures(messages: list) -> tuple[list, int]:
+    """-> (messages with every picture before the last assistant message swapped for ANSWERED_NOTE, how many).  The
+    messages given are not changed; one with a swapped picture is a copy."""
+    last = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "assistant"), default=-1)
+    out, n = [], 0
+    for i, m in enumerate(messages):
+        content = m.get("content") if isinstance(m, dict) else None
+        if i < last and isinstance(content, list) and any(isinstance(c, dict) and c.get("type") == "image" for c in content):
+            new = []
+            for c in content:
+                if isinstance(c, dict) and c.get("type") == "image":
+                    new.append({"type": "text", "text": ANSWERED_NOTE})
+                    n += 1
+                else:
+                    new.append(c)
+            m = {**m, "content": new}
+        out.append(m)
+    return out, n

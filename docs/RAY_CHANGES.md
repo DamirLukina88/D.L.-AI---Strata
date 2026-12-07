@@ -259,6 +259,13 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     took 11.2 s (8.6 s of it the restart), answered right, `prompt_tokens` 300; its follow-up 1.0 s with no restart;
     90 s later the engine unloaded, and the next text request loaded it without the reader (66.5 / 67.1 / 58.9
     tok/s).
+  - `"answered_pictures": "note"` in the run config: the engine reuses no cached prompt and runs no MTP for a request
+    with a picture (upstream's `q4_serve.hpp`), and a picture stays in every later request of its conversation, so
+    each later message read the whole conversation again. With the setting, a picture the model has answered (an
+    assistant message comes after it) is sent as a short note instead; the pictures after the last assistant message
+    are always sent. Measured: picture question 16.6 s (with the restart), 1,206 prompt tokens; the first text
+    follow-up read its 1,012 tokens again once (the picture became the note), the next one reused 1,038 of 1,058
+    and decoded at 62.0 tok/s with MTP.
   - Tests: `serve/test_qwen4_vision_demand.py`.
 - **The menu's model survives a restart (2026-12-07, this fork):** the server's unit starts the run script's model
   (the coder), so a restart by the watchdog, a test or a reboot dropped the model picked in the web app's menu. With

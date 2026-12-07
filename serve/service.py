@@ -1452,6 +1452,10 @@ class Service:
         prompt; with thinking, Service.run writes it once the thinking is over."""
         # `cancel` (#1999): set when the client hangs up; the downloads, the wait for the turn and the encodes stop
         # between pictures and raise ClientGone
+        if qwen4_vision_demand.notes_answered(self.engine):           # this fork: an answered picture is sent as a note, so the engine can reuse the prompt (serve/qwen4_vision_demand.py)
+            messages, noted = qwen4_vision_demand.note_answered_pictures(messages)
+            if noted:
+                print(f"[strata] images: {noted} answered picture(s) sent as a note, so the prompt cache works", flush=True)
         fetched = self._note_unreadable_tool_images(messages, cancel)
         ids = encoded_ids = self.encode_prompt(messages, tools, kwargs)
         if force and not thinking_enabled(kwargs):
