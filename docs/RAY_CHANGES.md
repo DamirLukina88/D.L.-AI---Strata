@@ -274,6 +274,20 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     are always sent. Measured: picture question 16.6 s (with the restart), 1,206 prompt tokens; the first text
     follow-up read its 1,012 tokens again once (the picture became the note), the next one reused 1,038 of 1,058
     and decoded at 62.0 tok/s with MTP.
+    Off since 2026-12-07 10:50 (the setting stays, unset in the live config): the engine now continues a prompt past
+    pictures (below).
+  - **Picture prefix reuse in the engine (2026-12-07):** the patch SageBilt posted on upstream #8507 (against
+    209be8e): the engine remembers each resident picture's start, length and a hash of its rows and M-RoPE
+    positions, and continues the state only when the pictures below the resident position are the same. Applied to
+    `qwen4-ckpt` with one addition: a resident state with pictures is not parked as a prompt checkpoint (only a
+    picture request could continue it, and a picture request restores none). Branch `qwen4-ckpt-pics` (c6e0cb0a9),
+    installed as `engines/q4lite-main-ckpt4e-pics`; the live config uses it. Measured on the live config with the
+    note off: text follow-ups in a picture chat reused 1,224-1,307 of 1.2-1.3K tokens and 30,261-30,294 of 30.3K
+    (38.5 s -> 0.7-0.9 s); a different picture of the same size was read again and answered from the new picture; a
+    text-only chat afterwards saved checkpoints and reused as before. With the note on it gained nothing: the first
+    picture restarts the engine for the reader, and the note makes the next request differ from the resident
+    state. The cost of the note off: a conversation with a picture decodes without MTP (about 52 tok/s against
+    about 65). Raw data: the data disk's `sagepics-20261207/`, `picslive-20261207/`, `picsnote-20261207/`.
   - Tests: `serve/test_qwen4_vision_demand.py`.
 - **The menu's model survives a restart (2026-12-07, this fork):** the server's unit starts the run script's model
   (the coder), so a restart by the watchdog, a test or a reboot dropped the model picked in the web app's menu. With
