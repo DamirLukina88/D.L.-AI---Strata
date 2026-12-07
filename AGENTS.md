@@ -79,6 +79,11 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
   `ag/<task>` branch per task. A finished branch is marked `ready` on the board; the user decides each time who merges it.
 - The GPU and the live services (live server, session daemon, engine installs, GPU tests) only while holding the
   board's GPU lock; release it when the job ends.
+- Two machines: the home PC runs the GPU, the live services and the memory store; the laptop has its own clone and
+  no models, and reaches the home PC over SSH (host `home-pc`), the memory tools and hooks included. Code moves only
+  through git (push before switching machines, pull on arrival); skills, settings and secrets reach the laptop
+  through Syncthing, never through git. Say which machine you are on when you claim a task. Details: the memory
+  page `projects/strata/decisions/two-pcs-home-pc-and-laptop.md`.
 
 ## Installing Strata for a user
 
