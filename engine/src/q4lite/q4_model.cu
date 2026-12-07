@@ -299,10 +299,23 @@ bool GpuModel::build_packed_s8(uint64_t keep_free, std::string& err) {
         ling32::gpu::repack_s8(m->p, m->rows, m->cols, q, ep, 0);
         m->qp = q;
         m->ep = ep;
+        packed_mats_.push_back(m);
         packed_bytes += qb + eb;
     }
     cudaDeviceSynchronize();
     return true;
+}
+
+uint64_t GpuModel::drop_packed_s8() {
+    const uint64_t freed = packed_bytes;
+    cudaDeviceSynchronize();
+    for (DevMat* m : packed_mats_) { m->qp = nullptr; m->ep = nullptr; }
+    packed_mats_.clear();
+    for (void* p : packed_bufs_) cudaFree(p);
+    packed_bufs_.clear();
+    packed_bytes = 0;
+    cudaDeviceSynchronize();
+    return freed;
 }
 
 void GpuModel::release() {

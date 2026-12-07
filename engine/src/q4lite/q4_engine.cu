@@ -395,6 +395,26 @@ void Q4Engine::destroy() {
 void Q4Engine::set_loop_bypass(bool b) { p_->loop_bypass = b; }
 bool Q4Engine::loop_loaded() const { return p_->loop != nullptr; }
 
+void Q4Engine::drop_graphs() {
+    if (!p_) return;
+    Impl& I = *p_;
+    cudaDeviceSynchronize();
+    for (cudaGraphExec_t g : I.gexec) if (g) cudaGraphExecDestroy(g);
+    I.gexec.clear();
+    for (size_t k = 1; k < I.slots.size(); ++k) {
+        for (cudaGraphExec_t g : I.slots[k].gexec) if (g) cudaGraphExecDestroy(g);
+        I.slots[k].gexec.clear();
+    }
+    for (int n = 0; n < 17; ++n) {
+        if (I.gwin[n]) { cudaGraphExecDestroy(I.gwin[n]); I.gwin[n] = nullptr; }
+        if (I.gcom[n]) { cudaGraphExecDestroy(I.gcom[n]); I.gcom[n] = nullptr; }
+        if (I.gwinS[n]) { cudaGraphExecDestroy(I.gwinS[n]); I.gwinS[n] = nullptr; }
+        if (I.gcomS[n]) { cudaGraphExecDestroy(I.gcomS[n]); I.gcomS[n] = nullptr; }
+        I.win_state[n] = I.win_stateS[n] = I.win_stateCS[n] = 0;
+    }
+    I.graph_ready = false;
+}
+
 void Q4Engine::set_graphs(bool on) { if (p_) p_->graphs = on && p_->graphs; }
 
 void Q4Engine::reset() {

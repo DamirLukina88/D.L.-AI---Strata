@@ -132,6 +132,8 @@ public:
     // packed copies (int8 codes + fp32 group scales) of every S8_K trunk matrix for the single-token GEMV (gemv_dense); skipped (returns true, nothing built)
     // when less than keep_free bytes of device memory would remain
     bool build_packed_s8(uint64_t keep_free, std::string& err);
+    // frees the packed copies (every kernel falls back to the file form: it checks qp at each launch); the caller drops the captured graphs first.  -> bytes freed
+    uint64_t drop_packed_s8();
     uint64_t packed_bytes = 0;
     void release();
 
@@ -159,6 +161,7 @@ private:
     uint8_t* h_sec4_ = nullptr;        // pinned host block of the experts that do not fit the card (load_experts)
     int device_ = 0;
     std::vector<void*> packed_bufs_;
+    std::vector<DevMat*> packed_mats_;
     const uint8_t** slab_tab_ = nullptr;
     friend struct LoaderImpl;
 };

@@ -500,11 +500,11 @@ int main(int argc, char** argv) {
         // The packed S8 copies below are made only when this reserve is still free; what the run allocates after them (the MTP drafter, graphs, workspace) came out of
         // --vram-reserve, which the MTP plan sizes from CUDA measurements.  On a 16 GB RX 7600 XT (HIP, Compact, int8, chunk 1024) that left about 250 MiB too little: at
         // --max-ctx 147456 the copies were made and a 139K-token prompt then failed with "the KV cannot grow to 132096 cells" (2026-12-07).  So the KV's room gets a slack on
-        // top (STRATA_Q4_KV_SLACK_MIB, default 256; 0: as before): a context that does not fit with the copies drops them instead of failing later.
+        // top (STRATA_Q4_KV_SLACK_MIB; default 0 since the copies give way to a KV that cannot grow, below).
         uint64_t kv_slack = 0;
         if (kv_room) {
             const char* ks = std::getenv("STRATA_Q4_KV_SLACK_MIB");
-            kv_slack = static_cast<uint64_t>(ks && *ks ? std::max(0LL, std::atoll(ks)) : 256LL) << 20;
+            kv_slack = static_cast<uint64_t>(ks && *ks ? std::max(0LL, std::atoll(ks)) : 0LL) << 20;   // default 0 since the copies give way to the KV (below)
         }
         const uint64_t reserve = o.vram_reserve_mb * (1ull << 20) + kv_room + kv_slack;   // CUDA graphs, driver workspace, fragmentation (and the desktop on a display card), and the KV's growth
         if (kv_room) std::printf("kv: %.2f GiB of the card kept for the context to grow to %d tokens, slack %.2f GiB (reserve %.2f GiB in all)\n", kv_room / 1073741824.0, o.max_ctx, kv_slack / 1073741824.0, reserve / 1073741824.0);
@@ -561,6 +561,22 @@ int main(int argc, char** argv) {
         if (o.mtp_tail > 0 && !mtp.set_tail(o.mtp_tail, err)) { std::fprintf(stderr, "MTP tail: %s\n", err.c_str()); return 1; }
         if (o.mtp_screen && !mtp.load_screen(f, err)) { std::fprintf(stderr, "MTP screen: %s\n", err.c_str()); return 1; }
         std::printf("%s\n", mtp.report().c_str());
+    }
+    // ---- the packed S8 copies give way to the KV (this fork, 2026-12-07).  They are decided before the drafter, the graphs and the workspace are allocated, and on a
+    // 16 GB RX 7600 XT those took more than the reserve planned: near the full context the KV could not grow ("the KV cannot grow to 132096 cells: out of device memory"
+    // at --max-ctx 147456).  The copies are a speed-up only, so when the card has no chunk left for the KV they are freed (every kernel falls back to the file form) and the
+    // captured graphs are dropped (they point at the copies); the growth is tried again.  Decode is then as without the copies until the engine starts again.
+    if (el_mode == 2 && model.packed_bytes > 0) {
+        auto give_way = [&]() -> bool {
+            if (model.packed_bytes == 0) return false;
+            eng.drop_graphs();
+            if (use_mtp) mtp.drop_graphs();
+            const uint64_t freed = model.drop_packed_s8();
+            std::fprintf(stderr, "q4lite: the KV needs the card: the packed S8 copies (%.2f GiB) are dropped, decode is slower until the engine starts again\n", freed / 1073741824.0);
+            return freed > 0;
+        };
+        kv_el.set_on_short(give_way);
+        for (auto& k : kv_els) k->set_on_short(give_way);
     }
     if (!o.bench_win.empty()) {   // --bench-window N1,N2,..  [--reps R]: the cost of a graph verify window of N tokens (the greedy continuation of the first prompt, all accepted), in ms per window
         std::vector<int> ids = parse_ids(o.ids_csv);
