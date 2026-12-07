@@ -1358,7 +1358,8 @@ class Service:
             return self.template.render(messages, tools=tools, **hy4_dialect.template_kwargs(kwargs))
         if getattr(self, "family", None) == "qwen4":   # Qwen4-35B-A3B: its own levels (serve/qwen4_dialect.py); the history is at the request's level, no effort-end rewrite
             return qwen4_dialect.end_thinking_off(
-                self.template.render(messages, tools=tools, **qwen4_dialect.template_kwargs(kwargs)), kwargs)
+                self.template.render(messages, tools=qwen4_dialect.header_tools(tools, kwargs),
+                                     **qwen4_dialect.template_kwargs(kwargs)), kwargs)
         if self.inkling:                               # Inkling-2-Mini reads reasoning_effort none|minimal|low|medium|high|max (serve/inkling_dialect.py)
             rendered = self.template.render(inkling_dialect.prepare_messages(messages), tools=tools, **inkling_dialect.template_kwargs(kwargs))
             return inkling_dialect.finish_prompt(rendered, has_tools=bool(tools))   # #6612/#6620/#6627: the turn opener
@@ -1614,9 +1615,11 @@ class Service:
             kw = ({k: v for k, v in kwargs.items() if k not in ("reasoning_effort", "enable_thinking")}
                   if self.effort_end and (off or effort not in (None, "", "xhigh", "high")) else dict(kwargs))
             kw["add_generation_prompt"] = False
+            head_tools = marked_tools
             if getattr(self, "family", None) == "qwen4":    # (the template itself raises on medium / max and on a conflicting pair: render_prompt's rule)
+                head_tools = qwen4_dialect.header_tools(marked_tools, kw)      # (render_prompt's header: PROMPT_TOOLS)
                 kw = qwen4_dialect.template_kwargs(kw)
-            text = self.template.render(marked, tools=marked_tools, **kw)
+            text = self.template.render(marked, tools=head_tools, **kw)
             cut = text.find(self.PREFIX_END)
             if cut >= 0:
                 text = text[:cut]

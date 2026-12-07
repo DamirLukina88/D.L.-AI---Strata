@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import datetime
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -272,6 +273,65 @@ def refresh_system(messages: list[dict], fresh: str, memory: str, *, frozen: boo
                 head[MEMORY_SEEN] = memory
             return
     messages[0] = {"role": "system", "content": fresh, FROZEN_MARK: True, MEMORY_SEEN: memory, MEMORY_FROZEN: memory}
+
+
+# DL_TOOLS_AT_END (a model's profile; Qwen4, 2026-12-07): the tools a conversation started with stay the prompt's
+# header for the whole conversation, byte for byte; a tool that comes on later (Ray's `mcp` enable, the phone's origin,
+# the DeepSeek helper) is shown once at the prompt's end, as a <new_tools> note on the newest message, and declared to
+# the server from then on (chat_template_kwargs prompt_tools = the header's names: serve/qwen4_dialect.py).  On Qwen4 a
+# tool list that changed read the whole conversation again: 14 times on 12-06/07, 173K tokens, 10-60 s each.  The
+# header is kept with the frozen system prompt (messages[0]), so it starts again exactly when that prompt is rebuilt
+# (mode, workspace or persona change, a compaction, a handoff): those read the conversation again anyway.
+TOOLS_HEAD = "dl_tools_head"            # the header's tool definitions, as sent at the conversation's start
+TOOLS_LATE = "dl_tools_late"            # name -> [hash, definition] of each tool shown later, in the order shown
+
+
+def _tool_name(tool) -> str:
+    fn = tool.get("function") if isinstance(tool, dict) else None
+    return str((fn or {}).get("name") or "") if isinstance(fn, dict) else ""
+
+
+def _tool_hash(tool) -> str:
+    return hashlib.sha1(json.dumps(tool, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def new_tools_note(tools: list[dict]) -> str:
+    """Tools added after the conversation's start, in the form the template lists tools in (one JSON object a line)."""
+    lines = "\n".join(json.dumps(t, ensure_ascii=False) for t in tools)
+    return ("\n\n<new_tools>\nThese tools were added after the start of the conversation. Call them exactly like the "
+            "tools listed at the start:\n<tools>\n" + lines + "\n</tools>\n</new_tools>")
+
+
+def conversation_tools(messages: list[dict], active: list[dict]) -> tuple[list[dict], list[str] | None]:
+    """(the tools to declare, the names the prompt's header lists) for the next model call; (active, None) when the
+    conversation has no system prompt to keep them with.  A tool that is on now but neither in the header nor shown
+    yet (or whose definition changed) is shown on the newest message when that is a user or tool message (new since
+    the previous call, so the cached prompt is still a prefix); otherwise at the next call.  A tool once shown stays
+    declared after its server goes off: a call to it starts the server again (McpRegistry.revive)."""
+    if not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
+        return active, None
+    head = messages[0]
+    if not isinstance(head.get(TOOLS_HEAD), list):
+        head[TOOLS_HEAD] = [t for t in active if _tool_name(t)]
+        head[TOOLS_LATE] = {}
+    header = head[TOOLS_HEAD]
+    late = head.get(TOOLS_LATE) if isinstance(head.get(TOOLS_LATE), dict) else {}
+    head[TOOLS_LATE] = late
+    in_header = {_tool_name(t) for t in header}
+    new = [t for t in active if _tool_name(t) and _tool_name(t) not in in_header
+           and (late.get(_tool_name(t)) or [None])[0] != _tool_hash(t)]
+    last = messages[-1]
+    if new and len(messages) > 1 and isinstance(last, dict) and last.get("role") in ("user", "tool"):
+        note = new_tools_note(new)
+        if isinstance(last.get("content"), list):
+            last["content"] = [*last["content"], {"type": "text", "text": note.lstrip()}]
+        else:
+            last["content"] = str(last.get("content") or "") + note
+        for t in new:
+            late.pop(_tool_name(t), None)                # shown again: its place is now the newest note
+            late[_tool_name(t)] = [_tool_hash(t), t]
+    shown = [v[1] for v in late.values() if isinstance(v, list) and len(v) == 2 and isinstance(v[1], dict)]
+    return [*header, *shown], [_tool_name(t) for t in header]
 
 
 def save_approved_plan(messages: list[dict], workspace: Path) -> Path | None:

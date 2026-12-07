@@ -551,6 +551,8 @@ except ImportError:
     )
 try:
     from .dl_prompt import (  # noqa: F401
+        TOOLS_HEAD,
+        conversation_tools,
         BLOCKED_LINE,
         DONE_ITEM,
         HR_DAYS,
@@ -586,6 +588,8 @@ try:
     )
 except ImportError:
     from dl_prompt import (  # noqa: F401
+        TOOLS_HEAD,
+        conversation_tools,
         BLOCKED_LINE,
         DONE_ITEM,
         HR_DAYS,
@@ -780,9 +784,16 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     """stream_chat_turn after fit_context; if Strata still refuses the prompt as too long, compact/handoff to what it
     reported and try once more.  If the engine stops mid-stream or is restarting, wait briefly and retry so the agent
     does not silently stop mid-work or leave the model unloaded."""
-    if fit_context(messages, tools, url, api_key, emit=emit, measured=measured,
+    at_end = _profile_on("DL_TOOLS_AT_END")
+    sized = tools                           # DL_TOOLS_AT_END: the header's tools are what the prompt holds
+    if at_end and messages and isinstance(messages[0], dict) and isinstance(messages[0].get(TOOLS_HEAD), list):
+        sized = messages[0][TOOLS_HEAD]
+    if fit_context(messages, sized, url, api_key, emit=emit, measured=measured,
                    workspace=workspace, plan_file=plan_file, cancel=cancel, on_handoff=on_handoff) and on_compact:
         on_compact(messages)
+    header = None
+    if at_end:                              # the header's tools stay; tools turned on later go at the prompt's end
+        tools, header = conversation_tools(messages, tools)
     asked = effort
     effort, budget, off_at_end, kept = request_effort(messages, effort, budget, tools, measured)
     if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
@@ -794,7 +805,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     while True:
         try:
             return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit, cancel=cancel,
-                                    effort=effort, budget=budget, off_at_end=off_at_end)
+                                    effort=effort, budget=budget, off_at_end=off_at_end, prompt_tools=header)
         except RuntimeError as e:
             m = re.search(r"exceeds the context window: prompt \((\d+) tokens\)", str(e))
             if m:
@@ -802,8 +813,11 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
                                workspace=workspace, plan_file=plan_file, cancel=cancel,
                                on_handoff=on_handoff) and on_compact:
                     on_compact(messages)
+                if at_end:                  # a compaction built the system prompt again: a new header
+                    tools, header = conversation_tools(messages, tools)
                 return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit,
-                                        cancel=cancel, effort=effort, budget=budget, off_at_end=off_at_end)
+                                        cancel=cancel, effort=effort, budget=budget, off_at_end=off_at_end,
+                                        prompt_tools=header)
             if (tries < ENGINE_RETRIES and (cancel is None or not cancel.is_set())
                     and TRANSIENT_ENGINE_ERR.search(str(e))):
                 tries += 1

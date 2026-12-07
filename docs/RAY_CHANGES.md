@@ -334,6 +334,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     daemon with a stub engine (the check's warning came once per session, and `/status` showed it).
   - Checked live with the key: balance answered, the account lists `deepseek-flash` and `deepseek-v4-pro`, and a
     call through the server answered from `deepseek-flash`.
+- **Tools turned on mid-conversation read the whole conversation again (2026-12-07):** Qwen4's template writes the
+  tool list right after its first sentence, and its engine reuses a prompt only while the next one extends it. On
+  12-06 and 12-07, 14 requests right after a server came on or was pushed out (pc_music 4, Playwright 3 and one
+  push-out at the 45-tool cap, Proton 3, DeepSeek 3) read the conversation again: about 173K tokens, 10-60 s each, the
+  worst 46K (`tools/q4_reuse_report.py`, matched against Ray's transcripts).
+  - Server (`serve/qwen4_dialect.py`, `serve/frontend.py`, `serve/service.py`): `chat_template_kwargs
+    {"prompt_tools": [names]}` for Qwen4 lists only those tools in the system header; every declared tool stays
+    callable with typed arguments. Without the key the prompt is byte for byte as before.
+  - Ray (`tools/dl_prompt.py` `conversation_tools`, used in `dl_cli.chat_turn_in_context`), with `DL_TOOLS_AT_END`
+    in a model's profile (Qwen4's): the tools a conversation starts with are its header, kept with the frozen system
+    prompt; a tool that comes on later is shown once as a `<new_tools>` note on the newest user or tool message, and
+    stays declared after its server goes off. The header starts again when the system prompt is rebuilt (mode,
+    workspace, compaction, handoff).
+  - Tests: `serve/test_qwen4_render.py` (`PromptTools`), `tools/test_dl_tools_at_end.py`, including a check on the
+    vendored Qwen4 template that the prompt from before a server came on is an exact prefix of the one after (and is
+    not without the setting). Checked on an isolated daemon with a stub engine: the header stayed at 15 tools on every
+    request and after a daemon restart, the fake server's tools were shown once on the enable's result, and the
+    model's call to one of them ran.
+  - Live from 17:12 with `DL_MCP_FIXED` emptied (every MCP server on demand). `tools/ray_toolchoice_bench.py`, one
+    run per case on the live Qwen4 (RX 7600 XT): before (fixed set of five on) 12/12 asks reached a right server and
+    0/15 stayed without one (the fixed set counts); after, with `DL_MCP_AUTO_ROUTE=0`, 15/15 and 12/12; with
+    `=1`, 15/15 and 12/12. After an enable the engine read only what was new (for example 1,251 of 12,174 tokens). With
+    routing off, a new conversation at the same thinking level reuses the shared first 5,444 tokens (the start was
+    about 10.8K tokens and read in full before); with routing on, the servers the router picks go into the header, so
+    7 of the 15 new conversations were read in full (5.6-8.9K tokens, 8-12 s). Full re-reads: 6 (64 s) in the
+    routing-off run (the restart, two thinking levels, three after the engine restarted with its picture reader for
+    a Playwright screenshot), 12 (102 s) in the routing-on run.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every

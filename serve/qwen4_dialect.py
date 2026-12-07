@@ -30,6 +30,13 @@ SAMPLING_NON_THINKING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p":
 #: `<think></think>CONTENT` at any level.  Never passed to the template.
 OFF_AT_END = "thinking_off_at_end"
 
+#: chat_template_kwargs {"prompt_tools": [names]} (this fork, 2026-12-07): only these of the request's tools are written in
+#: the system header, in the request's order; every declared tool stays callable (the parser gets them all).  The header
+#: is the prompt's start, so a tool turned on mid-conversation changed it and the engine read the whole conversation
+#: again; the client shows such a tool at the prompt's end instead (tools/dl_prompt.py conversation_tools).  Absent:
+#: every tool, as before.  Never passed to the template.
+PROMPT_TOOLS = "prompt_tools"
+
 #: a client's word -> the template's `reasoning_effort` (None: thinking off)
 EFFORT = {"none": None, "off": None, "minimal": None, "disabled": None, "false": None,
           "low": "low", "medium": "high", "high": "high", "xhigh": "xhigh", "max": "xhigh", "maximum": "xhigh"}
@@ -58,6 +65,7 @@ def template_kwargs(kwargs: dict) -> dict:
     `reasoning_effort: off` becomes `enable_thinking: False`; `enable_thinking: False` wins over a level; `medium` / `max` are mapped like a client word."""
     out = dict(kwargs or {})
     out.pop(OFF_AT_END, None)
+    out.pop(PROMPT_TOOLS, None)
     eff = out.get("reasoning_effort")
     if eff is not None:
         key = str(eff).strip().lower()
@@ -88,3 +96,20 @@ def end_thinking_off(rendered: str, kwargs: dict) -> str:
     if (kwargs or {}).get(OFF_AT_END) and thinking_enabled(template_kwargs(kwargs)) and rendered.endswith("<think>"):
         return rendered + "</think>"
     return rendered
+
+
+def tool_name(tool) -> str:
+    """A request tool's name: the OpenAI form {"type": "function", "function": {"name": ...}} or a bare {"name": ...}."""
+    if not isinstance(tool, dict):
+        return ""
+    fn = tool.get("function")
+    return str((fn.get("name") if isinstance(fn, dict) else tool.get("name")) or "")
+
+
+def header_tools(tools, kwargs: dict):
+    """The tools the system header lists (PROMPT_TOOLS): the named ones, in the request's order; all of them without the key."""
+    names = (kwargs or {}).get(PROMPT_TOOLS)
+    if not isinstance(names, list) or not tools:
+        return tools
+    keep = {str(n) for n in names}
+    return [t for t in tools if tool_name(t) in keep]

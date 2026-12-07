@@ -704,6 +704,9 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
             kwargs.update(effort_kwargs(v))
     if _FAMILY == "qwen4" and ctk.get("thinking_off_at_end") is True:    # serve/qwen4_dialect.py OFF_AT_END
         kwargs["thinking_off_at_end"] = True
+    pt = ctk.get("prompt_tools")
+    if _FAMILY == "qwen4" and isinstance(pt, list) and all(isinstance(n, str) for n in pt):   # qwen4_dialect.PROMPT_TOOLS
+        kwargs["prompt_tools"] = list(pt)
     return _env_to_user(messages), tools, kwargs
 
 

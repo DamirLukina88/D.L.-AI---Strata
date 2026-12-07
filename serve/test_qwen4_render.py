@@ -190,5 +190,68 @@ class ThinkingOffAtTheEnd(Qwen4Family):
         self.assertNotIn("thinking_off_at_end", self.kwargs("low"))
 
 
+TOOLS = [{"type": "function", "function": {"name": "get_weather", "description": "Weather for a city.",
+                                           "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}},
+         {"type": "function", "function": {"name": "pc_music__pc_play_music", "description": "Play music.",
+                                           "parameters": {"type": "object", "properties": {
+                                               "query": {"type": "string"}, "volume": {"type": "integer"}}}}}]
+
+
+class PromptTools(Qwen4Family):
+    """chat_template_kwargs {"prompt_tools": [names]} (this fork, 2026-12-07): the system header lists only the named
+    tools; every declared tool stays callable with typed arguments; without the key the prompt is as before."""
+
+    def kwargs(self, names=None, effort="high"):
+        req = {"model": "m", "messages": USER, "reasoning_effort": effort, "tools": TOOLS}
+        if names is not None:
+            req["chat_template_kwargs"] = {"prompt_tools": names}
+        return FE.openai_to_messages(req)[2]
+
+    def render_with(self, messages, kw):
+        svc = object.__new__(server.Service)
+        svc.hy4, svc.template, svc.stop_ids, svc.family = False, self.ct, set(), "qwen4"
+        return svc.render_prompt(messages, TOOLS, kw)
+
+    def test_only_the_named_tools_are_in_the_header(self):
+        out = self.render_with(USER, self.kwargs(["get_weather"]))
+        self.assertIn('"name": "get_weather"', out)
+        self.assertNotIn("pc_music__pc_play_music", out)
+        self.assertEqual(self.render_with(USER, self.kwargs([])).count("<tools>"), 0)      # none named: no tool block
+
+    def test_without_the_key_the_prompt_is_unchanged(self):
+        kw = self.kwargs()
+        self.assertNotIn(D.PROMPT_TOOLS, kw)
+        self.assertEqual(self.render_with(USER, kw), self.ct.render(messages=USER, tools=TOOLS, add_generation_prompt=True,
+                                                                    **D.template_kwargs(kw)))
+        self.assertEqual(self.render_with(USER, self.kwargs(["get_weather", "pc_music__pc_play_music"])),
+                         self.render_with(USER, kw))                     # every tool named: the same prompt
+
+    def test_the_template_never_sees_the_key(self):
+        self.assertNotIn(D.PROMPT_TOOLS, D.template_kwargs(self.kwargs(["get_weather"])))
+
+    def test_a_tool_left_out_of_the_header_is_still_a_typed_call(self):
+        p = FE.OutputParser(thinking=False, tools=TOOLS, declared_only=True)
+        evs = p.feed("<tool_call>\n<function=pc_music__pc_play_music>\n<parameter=query>\nQueen\n</parameter>\n"
+                     "<parameter=volume>\n40\n</parameter>\n</function>\n</tool_call>") + p.finish("stop")
+        self.assertEqual([(e.call.name, e.call.arguments) for e in evs if e.kind == "tool_call"],
+                         [("pc_music__pc_play_music", {"query": "Queen", "volume": 40})])
+
+    def test_a_turned_on_tool_keeps_the_earlier_prompt_a_prefix(self):
+        # turn 1 had only get_weather; pc_music came on in the turn and is declared from then on, header unchanged
+        before = self.render_with(USER, self.kwargs(["get_weather"]))
+        turn = USER + [{"role": "assistant", "content": "Playing.", "reasoning_content": ""},
+                       {"role": "user", "content": "Louder."}]
+        after = self.render_with(turn, self.kwargs(["get_weather"]))
+        self.assertTrue(after.startswith(before[:before.rindex("<|im_start|>assistant")]))
+        self.assertEqual(before.split("<|im_end|>")[0], after.split("<|im_end|>")[0])   # the same system header
+
+    def test_other_families_ignore_it(self):
+        FE.use_family(None)
+        self.assertNotIn("prompt_tools", self.kwargs(["get_weather"]))
+        FE.use_family("qwen4")
+        req = {"model": "m", "messages": USER, "tools": TOOLS, "chat_template_kwargs": {"prompt_tools": "get_weather"}}
+        self.assertNotIn("prompt_tools", FE.openai_to_messages(req)[2])  # not a list of names: ignored
+
+
 if __name__ == "__main__":
     unittest.main()
