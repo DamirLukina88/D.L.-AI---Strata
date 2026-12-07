@@ -8,7 +8,7 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
 ## Layout
 
 - The engine Ray runs is built from branch `ray-engine-67`: upstream's v0.2.21 `engine/` tree with this fork's few
-  changes on top (docs/RAY_CHANGES.md), installed in the data disk's `engines/ray-0.1.67/`. `src/`, `include/`
+  changes on top (docs/RAY_CHANGES.md), installed in the data disk's `engines/ray-0.1.67b/`. `src/`, `include/`
   are the older 0.1.44.1-based engine, kept as the way back. `setup.py`, `setup.sh`, `START-HERE.bat`: the installer.
 - The web app's model menu lists the coder and Qwen4-35B-A3B Compact. Qwen4 runs as upstream's `strata-q4-lite`
   (the data disk's `engines/q4lite-0.2.28-local/`, built from `wt-qwen4` branch `qwen4-local-fixes-0228`) behind the
