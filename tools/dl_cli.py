@@ -790,6 +790,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     reported and try once more.  If the engine stops mid-stream or is restarting, wait briefly and retry so the agent
     does not silently stop mid-work or leave the model unloaded."""
     at_end = _profile_on("DL_TOOLS_AT_END")
+    note_form = (dl_profile.env("DL_TOOLS_NOTE_FORM", "wrapped") or "wrapped").strip().lower()   # the coder: "bare"
     sized = tools                           # DL_TOOLS_AT_END: the header's tools are what the prompt holds
     if at_end and messages and isinstance(messages[0], dict) and isinstance(messages[0].get(TOOLS_HEAD), list):
         sized = messages[0][TOOLS_HEAD]
@@ -799,7 +800,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     header = None
     active = tools                          # the tools on now: a compaction's new header is built from these again
     if at_end:                              # the header's tools stay; tools turned on later go at the prompt's end
-        tools, header = conversation_tools(messages, active, late_only or ())
+        tools, header = conversation_tools(messages, active, late_only or (), note_form)
     asked, asked_budget = effort, budget
     effort, budget, off_at_end, kept = request_effort(messages, effort, budget, tools, measured)
     if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
@@ -823,7 +824,8 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
                                on_handoff=on_handoff) and on_compact:
                     on_compact(messages)
                 if at_end:                  # a compaction built the system prompt again: a new header, from the tools
-                    tools, header = conversation_tools(messages, active, late_only or ())   # on now, not the ones shown before
+                    # on now, not the ones shown before
+                    tools, header = conversation_tools(messages, active, late_only or (), note_form)
                 # the level again: a compaction may have archived the message that stated it (DL_EFFORT_AT_END)
                 effort, budget, off_at_end, _ = request_effort(messages, asked, asked_budget, tools)
                 return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit,

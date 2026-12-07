@@ -303,8 +303,13 @@ def _tool_hash(tool) -> str:
     return hashlib.sha1(json.dumps(tool, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
-def new_tools_note(tools: list[dict]) -> str:
-    """Tools added after the conversation's start, in the form the template lists tools in (one JSON object a line)."""
+def new_tools_note(tools: list[dict], form: str = "wrapped") -> str:
+    """Tools added after the conversation's start, in the form the template lists tools in (one JSON object a line).
+    `form` (DL_TOOLS_NOTE_FORM, a model's profile): "wrapped" writes {"type": "function", "function": {...}}, as
+    Qwen4's template lists its header; "bare" writes the function object alone, as the coder's template does (the
+    server unwraps the tools it is sent, serve/frontend.py, and the template prints each one as it is)."""
+    if form == "bare":
+        tools = [t.get("function", t) if isinstance(t, dict) and t.get("type") == "function" else t for t in tools]
     lines = "\n".join(json.dumps(t, ensure_ascii=False) for t in tools)
     return ("\n\n<new_tools>\nThese tools were added after the start of the conversation. Call them exactly like the "
             "tools listed at the start:\n<tools>\n" + lines + "\n</tools>\n</new_tools>")
@@ -331,6 +336,9 @@ def noted_tools(messages: list[dict]) -> dict:
                         tool = json.loads(line)
                     except ValueError:
                         continue
+                    if (isinstance(tool, dict) and tool.get("type") != "function"
+                            and isinstance(tool.get("name"), str)):     # a bare note (DL_TOOLS_NOTE_FORM=bare)
+                        tool = {"type": "function", "function": tool}
                     name = _tool_name(tool)
                     if name:
                         late.pop(name, None)
@@ -339,14 +347,14 @@ def noted_tools(messages: list[dict]) -> dict:
 
 
 def conversation_tools(messages: list[dict], active: list[dict],
-                       late_only=()) -> tuple[list[dict], list[str] | None]:
+                       late_only=(), note_form: str = "wrapped") -> tuple[list[dict], list[str] | None]:
     """(the tools to declare, the names the prompt's header lists) for the next model call; (active, None) when the
     conversation has no system prompt to keep them with.  A tool that is on now but neither in the header nor shown
     yet (or whose definition changed) is shown on the newest message when that is a user or tool message (new since
     the previous call, so the cached prompt is still a prefix); otherwise at the next call.  A tool once shown stays
     declared after its server goes off: a call to it starts the server again (McpRegistry.revive).  `late_only`
     (McpRegistry.late_names): names never put in the header, even when on from the conversation's start, so the
-    header is the same whichever servers the router turned on."""
+    header is the same whichever servers the router turned on.  `note_form`: new_tools_note's form."""
     if not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         return active, None
     head = messages[0]
@@ -364,7 +372,7 @@ def conversation_tools(messages: list[dict], active: list[dict],
            and (late.get(_tool_name(t)) or [None])[0] != _tool_hash(t)]
     last = messages[-1]
     if new and len(messages) > 1 and isinstance(last, dict) and last.get("role") in ("user", "tool"):
-        note = new_tools_note(new)
+        note = new_tools_note(new, note_form)
         if isinstance(last.get("content"), list):
             last["content"] = [*last["content"], {"type": "text", "text": note.lstrip()}]
         else:

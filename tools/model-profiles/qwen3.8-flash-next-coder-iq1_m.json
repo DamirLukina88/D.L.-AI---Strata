@@ -1,5 +1,5 @@
 {
- "note": "Qwen3.8-Flash-Next coder IQ1_M: the values Ray was tuned with on it (edit-first watchdog and lean thinking 2026-11-14, thinking-level router 2026-11-16). DL_SYSTEM_PROMPT_FROZEN and DL_TOOLS_AT_END (2026-12-07, as on Qwen4): the system prompt is built once per conversation and the tools a conversation starts with stay the prompt's header; a server turned on later shows its tools once at the prompt's end (needs the server's prompt_tools option), so the cached prompt is used again instead of read from the start. DL_MCP_FIXED empty: every MCP server loads on demand (Ray's mcp tool; the phone server by the phone's origin). Routing and idling stay at their defaults.",
+ "note": "Qwen3.8-Flash-Next coder IQ1_M: the values Ray was tuned with on it (edit-first watchdog and lean thinking 2026-11-14, thinking-level router 2026-11-16). DL_SYSTEM_PROMPT_FROZEN and DL_TOOLS_AT_END (2026-12-07, as on Qwen4): the system prompt is built once per conversation and the tools a conversation starts with stay the prompt's header; a server turned on later shows its tools once at the prompt's end (needs the server's prompt_tools option), so the cached prompt is used again instead of read from the start. DL_MCP_FIXED empty: every MCP server loads on demand (Ray's mcp tool; the phone server by the phone's origin). DL_MCP_AUTO_ROUTE=0 (2026-12-07, as on Qwen4): a prompt's words turn no server on (Ray's mcp tool and the phone's origin still do), so new conversations share their start; idling stays at its default. DL_TOOLS_NOTE_FORM bare (2026-12-07): the coder's template lists the header's tools as bare function objects, so the note of a tool turned on later lists it the same way (Qwen4's template wraps them, its default).",
  "settings": {
   "DL_EFFORT_ROUTER_MODE": "hybrid",
   "DL_NUDGE_AT": 12,
@@ -7,8 +7,11 @@
   "DL_LEAN_THINKING": 1,
   "DL_LEAN_HIGH_ROUNDS": 2,
   "DL_READ_RESULT_MAX": 8000,
+  "DL_MODEL_NAME": "Qwen3.8-Flash-Next Coder",
   "DL_SYSTEM_PROMPT_FROZEN": 1,
   "DL_TOOLS_AT_END": 1,
-  "DL_MCP_FIXED": ""
+  "DL_MCP_FIXED": "",
+  "DL_MCP_AUTO_ROUTE": 0,
+  "DL_TOOLS_NOTE_FORM": "bare"
  }
 }

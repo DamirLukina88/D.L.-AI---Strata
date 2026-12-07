@@ -66,6 +66,18 @@ class ConversationTools(unittest.TestCase):
         self.assertEqual(msgs[-1]["content"], note)
         self.assertEqual(again, (sent, header))
 
+    def test_the_bare_form_shows_the_function_object(self):
+        msgs = self.convo()
+        P.conversation_tools(msgs, CORE, note_form="bare")
+        msgs.append({"role": "user", "content": "now play"})
+        sent, header = P.conversation_tools(msgs, [*CORE, MUSIC], note_form="bare")
+        note = msgs[-1]["content"]
+        self.assertIn("\n" + json.dumps(MUSIC["function"], ensure_ascii=False) + "\n", note)
+        self.assertNotIn('"type": "function"', note)
+        self.assertEqual(names(sent), [*names(CORE), "pc_music__pc_play_music"])   # declared as Ray's tools are
+        P.conversation_tools(msgs, [*CORE, MUSIC], note_form="bare")
+        self.assertEqual(msgs[-1]["content"], note)                    # shown once
+
     def test_a_tool_that_cannot_be_placed_waits_for_the_next_call(self):
         msgs = self.convo()
         P.conversation_tools(msgs, CORE)
@@ -173,6 +185,16 @@ class RebuiltHeader(unittest.TestCase):
         P.conversation_tools(msgs, [*CORE, tool("pc_music__pc_play_music", "Play music, now with volume.")])
         self.assertIn("now with volume", msgs[-1]["content"])
 
+    def test_a_bare_note_reads_back_as_the_wrapped_tool(self):
+        """DL_TOOLS_NOTE_FORM=bare (the coder): the note lists the function object alone; read back, it is the tool
+        as Ray declares it, with the same hash, so it is not shown again."""
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "play" + P.new_tools_note([MUSIC], "bare")}]
+        self.assertEqual(P.noted_tools(msgs), {"pc_music__pc_play_music": [P._tool_hash(MUSIC), MUSIC]})
+
+    def test_old_wrapped_notes_still_count(self):
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "play" + P.new_tools_note([MUSIC])}]
+        self.assertEqual(P.noted_tools(msgs), {"pc_music__pc_play_music": [P._tool_hash(MUSIC), MUSIC]})
+
     def test_text_that_only_looks_like_a_note_in_an_answer_is_ignored(self):
         msgs = [{"role": "system", "content": "s"}, {"role": "assistant", "content": P.new_tools_note([MUSIC])},
                 {"role": "user", "content": "hi"}]
@@ -206,6 +228,7 @@ class Requests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         (d / "at-end-model.json").write_text(json.dumps({"settings": {"DL_TOOLS_AT_END": 1}}))
+        (d / "bare-model.json").write_text(json.dumps({"settings": {"DL_TOOLS_AT_END": 1, "DL_TOOLS_NOTE_FORM": "bare"}}))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("DL_EFFORT_", "DL_MCP_", "DL_TOOLS_"))}
         p = mock.patch.dict(os.environ, env, clear=True)
         p.start()
@@ -230,6 +253,20 @@ class Requests(unittest.TestCase):
         self.assertEqual(k["prompt_tools"], names(CORE))
         self.assertIn("pc_music__pc_play_music", names(k["tools"]))
         self.assertIn("<new_tools>", msgs[-1]["content"])
+
+    def test_the_profile_picks_the_note_form(self):
+        for model, form in (("at-end-model", '"type": "function"'), ("bare-model", None)):
+            dl_profile.use_model(model)
+            msgs = [{"role": "system", "content": "s", "dl_frozen": True}, {"role": "user", "content": "hi"}]
+            self.send(msgs, CORE)
+            msgs.append({"role": "user", "content": "play"})
+            self.send(msgs, [*CORE, MUSIC])
+            note = msgs[-1]["content"][msgs[-1]["content"].index("<new_tools>"):]
+            if form:
+                self.assertIn(form, note, model)
+            else:
+                self.assertIn(json.dumps(MUSIC["function"], ensure_ascii=False), note, model)
+                self.assertNotIn('"type": "function"', note, model)
 
     def test_other_models_send_the_tools_as_before(self):
         dl_profile.use_model("another-model")
@@ -266,6 +303,8 @@ class PrefixWithTheRealTemplate(unittest.TestCase):
     """Ray's side and the server's together, on the vendored Qwen4 template: the prompt before a server came on is an
     exact prefix of the prompt after it (the engine reuses it), and without DL_TOOLS_AT_END it is not."""
 
+    note_form = "wrapped"                   # the model's DL_TOOLS_NOTE_FORM
+
     @classmethod
     def setUpClass(cls):
         root = HERE.parent
@@ -293,15 +332,37 @@ class PrefixWithTheRealTemplate(unittest.TestCase):
     def turns(self, at_end):
         msgs = [{"role": "system", "content": "You are Ray.", "dl_frozen": True},
                 {"role": "user", "content": "play my liked songs on the PC"}]
-        tools, header = P.conversation_tools(msgs, CORE) if at_end else (CORE, None)
+        tools, header = P.conversation_tools(msgs, CORE, note_form=self.note_form) if at_end else (CORE, None)
         first = self.prompt(msgs, tools, header)
         msgs += [{"role": "assistant", "content": "", "reasoning_content": "Turn on pc_music.",
                   "tool_calls": [{"id": "c1", "type": "function",
                                   "function": {"name": "mcp", "arguments": {"action": "enable", "server": "pc_music"}}}]},
                  {"role": "tool", "tool_call_id": "c1", "content": "pc_music is on."}]
         active = [*CORE, MUSIC]
-        tools, header = P.conversation_tools(msgs, active) if at_end else (active, None)
+        tools, header = P.conversation_tools(msgs, active, note_form=self.note_form) if at_end else (active, None)
         return first, self.prompt(msgs, tools, header)
+
+    def music_lines(self, note_form):
+        """The prompt's line for the music tool: in the header (on from the start), and in a note (on later)."""
+        msgs = [{"role": "system", "content": "You are Ray.", "dl_frozen": True}, {"role": "user", "content": "hi"}]
+        tools, header = P.conversation_tools(msgs, [*CORE, MUSIC], note_form=note_form)
+        in_header = self.prompt(msgs, tools, header)
+        msgs = [{"role": "system", "content": "You are Ray.", "dl_frozen": True}, {"role": "user", "content": "hi"}]
+        P.conversation_tools(msgs, CORE, note_form=note_form)
+        msgs.append({"role": "user", "content": "play"})
+        tools, header = P.conversation_tools(msgs, [*CORE, MUSIC], note_form=note_form)
+        in_note = self.prompt(msgs, tools, header)
+
+        def line(prompt):
+            found = [x for x in prompt.splitlines() if "pc_music__pc_play_music" in x]
+            self.assertEqual(len(found), 1, found)
+            return found[0]
+        return line(in_header), line(in_note)
+
+    def test_the_note_line_equals_the_header_line(self):
+        """A tool shown later is listed exactly as the template lists the header's tools."""
+        header_line, note_line = self.music_lines(self.note_form)
+        self.assertEqual(note_line, header_line)
 
     def test_the_earlier_prompt_stays_a_prefix(self):
         first, second = self.turns(at_end=True)
@@ -369,6 +430,7 @@ class PrefixWithTheCoderTemplate(PrefixWithTheRealTemplate):
     effort's trailing system turn, so the prompt up to that turn is what must stay a prefix."""
 
     effort, effort_end = "high", False
+    note_form = "bare"                      # the coder's profile: its template prints each tool unwrapped
 
     @classmethod
     def setUpClass(cls):
@@ -395,6 +457,12 @@ class PrefixWithTheCoderTemplate(PrefixWithTheRealTemplate):
         if self.effort_end:                                # the checkpoint: in front of the trailing effort turn
             first = first[:first.rindex("<|im_start|>system\nReasoning effort is set to low.")]
         return first, second
+
+    def test_a_wrapped_note_differs_from_the_coder_header(self):
+        """What DL_TOOLS_NOTE_FORM=bare fixes: the default note wraps the tool; the coder's header does not."""
+        header_line, note_line = self.music_lines("wrapped")
+        self.assertNotEqual(note_line, header_line)
+        self.assertTrue(header_line.startswith('{"name": '), header_line)
 
 
 class PrefixWithTheCoderTemplateLowAtTheEnd(PrefixWithTheCoderTemplate):
