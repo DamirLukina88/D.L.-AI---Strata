@@ -613,6 +613,8 @@ inline int q4_serve(Q4Engine& E, const ServeCfg& cfg) {
         while (done < T0) {
             int n = std::min(cfg.chunk, T0 - done);
             if (ck_next < ck_pts.size()) n = std::min(n, ck_pts[ck_next].p - done);   // a chunk ends at each checkpoint point
+            if (ck_on)   // ... and at every mark (<|im_start|>): a later prompt resumes at this one's turn point, and its full read must cut its chunks there as well
+                for (int i = done + 1; i < done + n; ++i) if (q.ids[static_cast<size_t>(i)] == cfg.ckpt.mark) { n = i - done; break; }
             const bool last = done + n >= T0;
             if (!last) E.hint_next(q.ids.data() + done + n, std::min(cfg.chunk, T0 - done - n));   // the engine gathers the next chunk's PLE rows while the GPU runs this one
             if (mm_req) chunk_rows(E, mp, done, n, crow);   // the picture rows of this chunk replace the token embeddings
