@@ -162,6 +162,16 @@ class Qwen4Start(unittest.TestCase):
                                 "--mtp", str(self.m / "mtp.strata"), "--spec", "2"])
         self.assertIn("--parallel, --pool-workers", " ".join(str(c) for c in said.call_args_list))   # --threads: accepted and ignored by the engine, left out quietly
 
+    def test_the_checkpoint_flags_reach_the_engine(self):
+        cfg = self.cfg(qwen4_mtp_mode="off")
+        ckpt = ["--prompt-cache", "64", "--ckpt-ram-mib", "1024", "--prompt-cache-every", "4096", "--ckpt-dir", str(self.m / "ckpt"),
+                "--ckpt-disk-mib", "8192", "--ckpt-disk-idle-ms", "2000", "--ckpt-disk-min", "1024"]
+        cfg["args"] += ckpt
+        with mock.patch("builtins.print") as said:
+            args = qwen4_kind.strata_engine_args(cfg)
+        self.assertEqual(args[-len(ckpt):], ckpt)                                     # with their values, none left out
+        said.assert_not_called()
+
     def test_the_draft_layer_off_or_missing(self):
         self.assertNotIn("--mtp", qwen4_kind.strata_engine_args(self.cfg(qwen4_mtp_mode="off")))
         args = self.cfg(qwen4_mtp_mode="off")
