@@ -208,7 +208,8 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     the same chunk splits: identical answers; a new message in the same conversation 5.0 -> 2.9 s, a retry 5.0 -> 2.6 s.
     Saving takes 14-30 ms, restoring 5.5-15 ms. Chunks now end at the checkpoint points, so a fresh answer's wording
     can differ from the old engine's, as with any change of chunking.
-  - Context 65,536 -> 131,072 (`--max-ctx`), `--prompt-cache 64 --ckpt-ram-mib 4096`. All 10,240 experts stay on the
+  - Context 65,536 -> 131,072 (`--max-ctx`), `--prompt-cache 64 --ckpt-ram-mib 4096` (2048 since 2026-12-06 22:07, when a global out-of-memory kill took the
+    engine at an 85K conversation). All 10,240 experts stay on the
     card up to 262,144; the packed int8 speed copies (1.44 GiB) stay up to 147,456 and are dropped from 163,840 (chat
     decode 64 -> 52 tok/s). Chat decode at 131,072: 64.6 tok/s, as at 65,536. A 123K prompt reads at 549 tok/s
     (737 at 10K), decode 52.9 tok/s. Ray's profile caps what a compaction or handoff keeps at 40,000 tokens
@@ -220,6 +221,11 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     cells: out of device memory". What the engine allocates after it decides on the copies (the MTP drafter, graphs,
     workspace) is about 250 MiB more on this card than the reserve plans for; 131,072 only fits because its start
     had about 300 MiB to spare.
+    - The engine now keeps a slack for that on top of the reserve (`STRATA_Q4_KV_SLACK_MIB`, default 256, only when
+      the context can grow), and its load line names it. Built as `engines/q4lite-main-ckpt4c-slack` on the data disk
+      (branch `qwen4-ckpt`, d2925b2fc); the live config uses it. Measured: 131,072 keeps the copies, chat decode
+      unchanged, a 128K prompt peaked at 16,302 MiB; 147,456 drops the copies and a 139K prompt then works, at
+      54 tok/s. The live context stays 131,072, since 147,456 would make every chat about 20% slower.
     The data disk's `kv-262k-REPORT-20261206.md` has the numbers.
 - **Qwen4 pictures (2026-12-07), the serve part of upstream main 209be8e61:**
   - Running Qwen4 with pictures:
