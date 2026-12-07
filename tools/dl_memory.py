@@ -1547,11 +1547,23 @@ def build_digest(root: Path, workspace: Path | None = None, max_tokens: int = 15
     return "\n".join(out)
 
 
+def _other_machine_folders(root: Path) -> list[str]:
+    """Registered project folders that live on another machine (a laptop sharing this store over SSH): their first
+    two parts, /home/<user> or /mnt/<disk>, do not exist here.  Links into them cannot be checked on this machine."""
+    out = []
+    for p in _load_projects(root)["by_path"]:
+        parts = Path(p).parts
+        if Path(p).is_absolute() and len(parts) >= 3 and not Path(*parts[:3]).exists():
+            out.append(p.rstrip("/"))
+    return out
+
+
 def lint_repo(root: Path, *, stale_days: int = 90, max_lines: int = 250, auto_fix: bool = False) -> tuple[list[str], list[str], int]:
     """Check frontmatter, ## Sources, relative links, secrets, duplicates, and staleness."""
     today = dt.date.today()
     errors: list[str] = []
     warnings: list[str] = []
+    elsewhere = _other_machine_folders(root)
     files = list(_iter_memory_files(root))
     inbound: dict[str, int] = {rel: 0 for _, rel in files}
     titles_by_scope: dict[tuple[str, str], list[str]] = {}
@@ -1603,7 +1615,10 @@ def lint_repo(root: Path, *, stale_days: int = 90, max_lines: int = 250, auto_fi
 
         for n, line in _body_lines(lines, body_start):
             for target in _links_in(line):
-                resolved = (path.parent / unquote(target.split("#", 1)[0])).resolve()
+                plain = unquote(target.split("#", 1)[0])
+                if plain.startswith("/") and any(plain == f or plain.startswith(f + "/") for f in elsewhere):
+                    continue                                  # a file on the other machine: not checkable here
+                resolved = (path.parent / plain).resolve()
                 if not resolved.exists():
                     errors.append(f"{rel}:{n} broken link: {target}")
                 else:

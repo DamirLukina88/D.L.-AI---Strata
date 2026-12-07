@@ -179,6 +179,29 @@ class Store(unittest.TestCase):
         self.assertIn("belongs in logs/", joined)
         self.assertIn("-character bullet", joined)
 
+    def test_lint_skips_links_into_another_machines_folders(self):
+        """2026-12-07: pages merged from the laptop link to files in its home folder; on the home PC they were
+        'broken links', and the Stop hook then refused to commit any later edit of those pages."""
+        other = "/home/no-such-user-7f3a/Desktop/Lab Tool"             # registered, but its /home/<user> is not here
+        missing_here = str(self.ws / "gone.py")                          # this machine's folder: still checked
+        data = M._load_projects(self.root)
+        data["by_path"][other] = "lab-tool"
+        data["projects"]["lab-tool"] = {"name": "Lab Tool", "paths": [other]}
+        M._save_projects(self.root, data)
+        d = self.root / "projects" / "lab-tool" / "concepts"
+        d.mkdir(parents=True)
+        (d / "x.md").write_text(
+            "---\ntitle: X\ntype: concept\ndescription: x\nstatus: active\ntags: [a]\ncreated: 2026-12-07\n"
+            "updated: 2026-12-07\nlast_verified: 2026-12-07\n---\n\n# X\n\n"
+            f"- [the tool](<{other}/backend/roles.py>), [spaced](/home/no-such-user-7f3a/Desktop/Lab%20Tool/a.py#L3)\n"
+            "- [unregistered](/home/no-such-user-7f3a/Other/b.py)\n"
+            f"- [here](<{missing_here}>)\n\n## Sources\n\n1. test\n")
+        errors, _, _ = M.lint_repo(self.root)
+        broken = [e for e in errors if "broken link" in e]
+        self.assertEqual(len(broken), 2, broken)
+        self.assertTrue(any("/Other/b.py" in e for e in broken))
+        self.assertTrue(any("gone.py" in e for e in broken))
+
     def test_undo_of_global_change_needs_approval(self):
         self.write(scope="global", approved=True)
         self.assertEqual(M.jj_undo(self.root, "@-"), M.GLOBAL_APPROVAL_MSG)
