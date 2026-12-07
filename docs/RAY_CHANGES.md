@@ -374,7 +374,8 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     exact prefix of the one after (up to the effort turn at low) and is not without the setting.
   - Checked on an isolated daemon with a stub engine that names the coder's model and the coder's profile: the
     header was the same 15 tools on all 4 requests, and the fake server enabled mid-turn was shown once as a
-    `<new_tools>` note on the enable's result; the model's call to its tool ran. Not yet measured on the live coder.
+    `<new_tools>` note on the enable's result; the model's call to its tool ran. Measured live below ("Live on the
+    coder").
 - **Every new conversation starts the same, and a thinking level change is a note (2026-12-07):** the other causes
   of a full re-read on Qwen4 after tools at the end.
   - Routed tools at the end: the servers the router or a prompt's origin turns on at a conversation's start are shown
@@ -403,6 +404,29 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     the phone prompt turned the server on by its origin and showed it at the end; the system message was the same on
     every request across `/rewind`; a real in-session handoff sent the low note under the high header and the next
     request had no handoff prompt in it.
+- **Live on the coder, routing off, and its note lists tools bare (2026-12-07):** the coder's template prints each
+  header tool as the bare function object (the server unwraps the tools it is sent), while Ray's `<new_tools>` note
+  wrote the wrapped `{"type": "function", ...}` form, so a tool shown later looked different from the header's.
+  `DL_TOOLS_NOTE_FORM=bare` in the coder's profile writes the note bare; `dl_prompt.noted_tools` reads both forms back
+  as Ray's tool with the same hash (Qwen4 keeps the wrapped default, which its template uses). The coder's profile
+  also gains `DL_MCP_AUTO_ROUTE=0` (as on Qwen4) and its `DL_MODEL_NAME`, and went live with tools at the end.
+  `DL_EFFORT_AT_END` stays Qwen4's: its level words and its thinking-off at the end are Qwen4's template's; the
+  coder's server already puts a low level at the prompt's end (`effort_position`).
+  - Tests: `tools/test_dl_tools_at_end.py` renders through the server on both real templates that a tool's line in a
+    note equals its line in the header (and that the wrapped note differs on the coder's), and that a bare note reads
+    back as the declared tool and is not shown again.
+  - Measured on the live coder with `tools/ray_toolchoice_bench.py` (27 cases) and `tools/q4_reuse_report.py` over each
+    run. Before (routing on, the old profile, 1 run per case): 15/15 no-server and 12/12 server runs right; 55
+    requests read 119,694 of 389,764 prompt tokens, 15 of them from the start (155 s), 8.3 s of prompt reading per
+    request. After (3 runs per case): 45/45 and 36/36 right; 252 requests read 148,106 of 2,069,944 prompt tokens, 1
+    from the start (8 s, right after an unrelated 3,382-token request), 1.8 s per request. A server turned on
+    mid-conversation read only the new part (3,101 tokens: the note and the tool's result).
+  - The engine's conversation disk tier is now kept across restarts (`--conversation-spill-persist` in the coder's
+    run config, not in git) but did nothing in these runs: the engine turns its RAM conversation cache off when free
+    RAM is short ("not enough free RAM to park conversations", both starts of 2026-12-07 evening), and the disk tier
+    only takes what that cache pushes out. Not measured.
+  - In the before run the coder's engine froze reading an 8,726-token prompt (5 tokens from its end, no CPU or disk
+    for 180 s); the server's stall check ended it and it started again in about a minute. Cause not known.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every
