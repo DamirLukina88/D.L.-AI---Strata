@@ -34,7 +34,8 @@ OFF_AT_END = "thinking_off_at_end"
 #: the system header, in the request's order; every declared tool stays callable (the parser gets them all).  The header
 #: is the prompt's start, so a tool turned on mid-conversation changed it and the engine read the whole conversation
 #: again; the client shows such a tool at the prompt's end instead (tools/dl_prompt.py conversation_tools).  Absent:
-#: every tool, as before.  Never passed to the template.
+#: every tool, as before.  Never passed to the template.  The Qwen form (the coder) takes it too since 2026-12-07
+#: (serve/service.py render_prompt's generic path); these names stay here.
 PROMPT_TOOLS = "prompt_tools"
 
 #: a client's word -> the template's `reasoning_effort` (None: thinking off)

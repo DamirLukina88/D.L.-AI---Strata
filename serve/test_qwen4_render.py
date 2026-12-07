@@ -245,9 +245,10 @@ class PromptTools(Qwen4Family):
         self.assertTrue(after.startswith(before[:before.rindex("<|im_start|>assistant")]))
         self.assertEqual(before.split("<|im_end|>")[0], after.split("<|im_end|>")[0])   # the same system header
 
-    def test_other_families_ignore_it(self):
-        FE.use_family(None)
-        self.assertNotIn("prompt_tools", self.kwargs(["get_weather"]))
+    def test_hy4_and_inkling_ignore_it(self):
+        for family in ("hy4", "inkling2"):                               # (the Qwen form takes it too: serve/test_coder_prompt_tools.py)
+            FE.use_family(family)
+            self.assertNotIn("prompt_tools", self.kwargs(["get_weather"]), family)
         FE.use_family("qwen4")
         req = {"model": "m", "messages": USER, "tools": TOOLS, "chat_template_kwargs": {"prompt_tools": "get_weather"}}
         self.assertNotIn("prompt_tools", FE.openai_to_messages(req)[2])  # not a list of names: ignored

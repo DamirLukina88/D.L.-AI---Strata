@@ -361,6 +361,20 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     7 of the 15 new conversations were read in full (5.6-8.9K tokens, 8-12 s). Full re-reads: 6 (64 s) in the
     routing-off run (the restart, two thinking levels, three after the engine restarted with its picture reader for
     a Playwright screenshot), 12 (102 s) in the routing-on run.
+- **The coder gets the same (2026-12-07):** the coder's template (Qwen3.8-Flash-Next IQ1_M) also writes the tool list
+  into its first system block. The server takes `prompt_tools` for every family but Hy4 and Inkling, and the Qwen
+  form's renders use it: the plain one and #458's effort-at-the-end parts (history, full, mine), and `strata_prefix`'s
+  `head_ids`. The coder's profile turns on `DL_SYSTEM_PROMPT_FROZEN` and `DL_TOOLS_AT_END` and empties `DL_MCP_FIXED`;
+  routing and idling stay at their defaults.
+  - Tests: `serve/test_coder_prompt_tools.py` on the coder's template (vendored in
+    `tests/data/qwen3next-coder/`), at the default effort and at low with the effort at the end: only the named tools
+    are in the header, without the key every render is as before, the template never gets the key, a call to a tool
+    left out of the header is parsed with typed arguments, and `head_ids` agrees with the prompt.
+    `tools/test_dl_tools_at_end.py` checks on the same template that the prompt from before a server came on is an
+    exact prefix of the one after (up to the effort turn at low) and is not without the setting.
+  - Checked on an isolated daemon with a stub engine that names the coder's model and the coder's profile: the
+    header was the same 15 tools on all 4 requests, and the fake server enabled mid-turn was shown once as a
+    `<new_tools>` note on the enable's result; the model's call to its tool ran. Not yet measured on the live coder.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every

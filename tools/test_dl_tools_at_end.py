@@ -260,5 +260,43 @@ class PrefixWithTheRealTemplate(unittest.TestCase):
         self.assertFalse(second.startswith(first))                  # today's behaviour: the whole prompt is read again
 
 
+class PrefixWithTheCoderTemplate(PrefixWithTheRealTemplate):
+    """The same on the coder's template (Qwen3.8-Flash-Next IQ1_M, the Qwen form: family None, 2026-12-07), at the
+    default effort and at a low one with #458's effort at the end: there the engine checkpoints in front of the
+    effort's trailing system turn, so the prompt up to that turn is what must stay a prefix."""
+
+    effort, effort_end = "high", False
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.ct = cls.FE.ChatTemplate(HERE.parent / "tests" / "data" / "qwen3next-coder" / "chat_template.jinja")
+
+    def setUp(self):
+        self.FE.use_family(None)
+        self.addCleanup(self.FE.use_family, None)
+
+    def prompt(self, msgs, tools, header):
+        req = {"model": "m", "reasoning_effort": self.effort, "tools": tools,
+               "messages": [{k: v for k, v in m.items() if not k.startswith("dl_")} for m in msgs]}
+        if header is not None:
+            req["chat_template_kwargs"] = {"prompt_tools": header}
+        messages, tools, kw = self.FE.openai_to_messages(req)
+        svc = object.__new__(self.server.Service)
+        svc.hy4, svc.inkling, svc.template, svc.stop_ids, svc.family = False, False, self.ct, set(), None
+        svc.effort_end = self.effort_end
+        return svc.render_prompt(messages, tools, kw)
+
+    def turns(self, at_end):
+        first, second = super().turns(at_end)
+        if self.effort_end:                                # the checkpoint: in front of the trailing effort turn
+            first = first[:first.rindex("<|im_start|>system\nReasoning effort is set to low.")]
+        return first, second
+
+
+class PrefixWithTheCoderTemplateLowAtTheEnd(PrefixWithTheCoderTemplate):
+    effort, effort_end = "low", True
+
+
 if __name__ == "__main__":
     unittest.main()

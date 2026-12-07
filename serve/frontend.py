@@ -705,7 +705,8 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
     if _FAMILY == "qwen4" and ctk.get("thinking_off_at_end") is True:    # serve/qwen4_dialect.py OFF_AT_END
         kwargs["thinking_off_at_end"] = True
     pt = ctk.get("prompt_tools")
-    if _FAMILY == "qwen4" and isinstance(pt, list) and all(isinstance(n, str) for n in pt):   # qwen4_dialect.PROMPT_TOOLS
+    # qwen4_dialect.PROMPT_TOOLS: Qwen4 and the Qwen form (the coder, 2026-12-07); Hy4's and Inkling's dialects differ
+    if _FAMILY not in ("hy4", "hy4-flash", "inkling2") and isinstance(pt, list) and all(isinstance(n, str) for n in pt):
         kwargs["prompt_tools"] = list(pt)
     return _env_to_user(messages), tools, kwargs
 
