@@ -427,6 +427,20 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     only takes what that cache pushes out. Not measured.
   - In the before run the coder's engine froze reading an 8,726-token prompt (5 tokens from its end, no CPU or disk
     for 180 s); the server's stall check ended it and it started again in about a minute. Cause not known.
+- **0.2.29 (2026-12-08), serve part and the Qwen4 draft layer:** one fix, from `a16119dac` (same names and bodies).
+  Three or more backticks right before `</think>` are a code fence the model closed, not an inline quote of the tag,
+  so the answer after it is no longer kept as reasoning (an empty reply); the quote-span parity is taken from the
+  parser's tracked state, so a delta that carries the fence, the tag and the answer at once (MTP drafts) ends the
+  thinking too. Upstream measured empty answers on GSQ-RCO IQ3_XXS 16 of 60 before, 0 of 220 after; not measured
+  here. It is in `OutputParser`, so the coder and Qwen4 both have it. Its 3 new tests fail without the change;
+  `serve/` 1500 passed, 45 skipped. Live since the 2026-12-08 15:49 server restart.
+
+  Qwen4's MTP draft layer is Qwen's 2026-12-07 file (`Qwen4-35B-A3B-MTP.strata`, same name and size, SHA-256
+  `33251c4b...`). Engine alone on the live engine and flags, greedy, 8 chat prompts of 512 tokens, order old, new,
+  old, new: both layers gave the plain answers on 8 of 8 prompts; MTP decode 68.0 / 70.4 against 72.8 / 72.9 tok/s
+  (+3.6% on the second pair), 2.19 against 2.27 tokens per verify round, the same 31 ms verify round. The earlier
+  file is kept beside it as `Qwen4-35B-A3B-MTP.strata.bak-20261204-cotrained`. The rest of 0.2.29 is NVIDIA
+  engines, DFlash2 (NVIDIA only), the GSQ-RCO builds and the desktop app.
 - **0.2.25-0.2.27 (2026-12-03 to 2026-12-05), ported 2026-12-05:** two fixes. Engine: upstream's CPU expert pool fix
   `af34ea030` (0.2.25), cherry-picked unchanged onto `ray-engine-67`. A worker that slept through a prefetch could wake
   after the host had moved on and spin in the prefetch's barrier for ever; `wait_parked` now also waits until every
