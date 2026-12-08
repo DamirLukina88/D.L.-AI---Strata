@@ -803,6 +803,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     active = tools                          # the tools on now: a compaction's new header is built from these again
     if at_end:                              # the header's tools stay; tools turned on later go at the prompt's end
         tools, header = conversation_tools(messages, active, late_only or (), note_form)
+        tools, header = new_tools_in_header(messages, tools, header)
     asked, asked_budget = effort, budget
     effort, budget, off_at_end, kept = request_effort(messages, effort, budget, tools, measured)
     if kept and emit and isinstance(messages[-1], dict) and messages[-1].get("role") == "user":   # once a turn
@@ -828,6 +829,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
                 if at_end:                  # a compaction built the system prompt again: a new header, from the tools
                     # on now, not the ones shown before
                     tools, header = conversation_tools(messages, active, late_only or (), note_form)
+                    tools, header = new_tools_in_header(messages, tools, header)
                 # the level again: a compaction may have archived the message that stated it (DL_EFFORT_AT_END)
                 effort, budget, off_at_end, _ = request_effort(messages, asked, asked_budget, tools)
                 return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit,
@@ -992,6 +994,20 @@ def promote_late_tools(messages: list[dict], names: list[str]) -> list[str]:
             late.pop(name)
             moved.append(name)
     return moved
+
+
+def new_tools_in_header(messages: list[dict], tools: list[dict], header: list[str] | None):
+    """DL_NEW_TOOLS_IN_HEADER (a model's profile; Qwen4, 2026-12-08): a tool shown in a <new_tools> note joins the
+    prompt's tool list at once, so the request that follows an enable declares it at the start (the conversation is
+    read again once per server).  Replayed on live Qwen4 at the step after an enable, 12 times each: W1 weather 9/12
+    and W7 zagreb 4/12 called the new tool with the note alone, 12/12 and 12/12 with it in the header."""
+    if header is None or not _profile_on("DL_NEW_TOOLS_IN_HEADER"):
+        return tools, header
+    late = messages[0].get(TOOLS_LATE) if isinstance(messages[0], dict) else None
+    if not isinstance(late, dict) or not promote_late_tools(messages, list(late)):
+        return tools, header
+    return list(messages[0][TOOLS_HEAD]), [str((t.get("function") or {}).get("name") or "")
+                                            for t in messages[0][TOOLS_HEAD]]
 
 
 def _written_files(tool_calls) -> list[str]:
