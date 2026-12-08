@@ -913,6 +913,15 @@ def _outside_unchecked(path_str: str, workspace: Path) -> bool:
         return True
 
 
+def _is_folder(path_str: str, workspace: Path) -> bool:
+    """True when a redirect or tee target is a folder that exists (the shell refuses to write to it)."""
+    try:
+        p = Path(re.sub(r"^\$\{?HOME\}?(?![A-Za-z0-9_])", lambda m: str(Path.home()), path_str)).expanduser()
+        return (p if p.is_absolute() else workspace / p).is_dir()
+    except (RuntimeError, ValueError, OSError):
+        return False
+
+
 def classify_command(cmd: str, workspace: Path) -> Optional[str]:
     """Why a shell command needs the user's approval, or None when it may run."""
     reasons = [label for label, rx in _DESTRUCTIVE_PATTERNS if rx.search(cmd)]
@@ -920,6 +929,10 @@ def classify_command(cmd: str, workspace: Path) -> Optional[str]:
         # "> /x" also matches text inside quoted code, such as the regex in sed -n '/^<script>/,/^<\/script>/p':
         # only a path whose top folder exists can be a redirect target (no new folder appears in / without root)
         if not path_str.startswith(("~", "$")) and not Path("/" + path_str.strip("/").split("/")[0]).exists():
+            continue
+        # nor can a folder be one: "> /" and "tee /etc" fail with "Is a directory" and write nothing (node -e with
+        # the regex /<script>([\s\S]*?)<\/script>/ reads as "> /")
+        if _is_folder(path_str, workspace):
             continue
         if _outside(path_str, workspace):
             reasons.append(f"writes outside the workspace ({path_str})")
