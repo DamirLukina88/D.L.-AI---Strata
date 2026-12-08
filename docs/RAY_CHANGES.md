@@ -552,8 +552,9 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   saved thinking blocks over 3,000 characters it flags 7 more, all loops (38 with the old rules); a grid of digits or
   an enumeration ("Item 7: ok.") is not flagged.
 - **Checked and left:** `homeassistant` template errors (4 of 12) are Ray's Jinja mistakes, with clear errors;
-  `zagreb_pharmacies` data is from zagreb.hr as of 2025-10-20 (the page did not answer from here; the answer says the
-  date). The YouTube Music window needs the user's sign-in.
+  `zagreb_pharmacies` matches zagreb.hr's page, which is itself dated 2025-10-20 (the site sends no intermediate
+  certificate, so curl and Python refuse it unless the GeoTrust intermediate is added). The `pc_play_music` failures
+  were one conversation on 2026-12-07 before the user signed in to YouTube Music; every play since worked.
 - **Checks:** 10 server tests (`tools/test_small_mcp_servers.py`), 2 loop-guard tests, 2 parameter tests; Ray's fast
   tests pass (865). Live, one request per server (Qwen4): 26 of 40 called the right tool with no placeholder, error,
   workaround or loop; Europe PMC was down at the time; the other 13 answered without the server they needed, which
