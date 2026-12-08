@@ -122,7 +122,8 @@ class Checkpoints:
         cfg = ["--config", "user.name=D.L. CLI", "--config", "user.email=dl-cli@localhost",
                "--config", f"snapshot.max-new-file-size={_cli().CHECKPOINT_MAX_FILE + 1}", "--config", "ui.color=never"]
         return subprocess.run([self.jj, "--no-pager", "-R", str(self.repo), *cfg, *args],
-                              capture_output=True, text=True, timeout=timeout, env=env, cwd=self.repo)
+                              capture_output=True, text=True, errors="replace", timeout=timeout, env=env,
+                              cwd=self.repo)   # a diff of a file that is not UTF-8 (2026-12-07: a picture) is no crash
 
     def _disable(self, why: str) -> None:
         self.off = why

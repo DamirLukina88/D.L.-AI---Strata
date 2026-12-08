@@ -101,6 +101,7 @@ PLAYWRIGHT_CORE = os.environ.get("DL_PLAYWRIGHT_CORE",
 
 
 REVIEW_DIFF_MAX = 16000
+REVIEW_ACTIONS_MAX = 12000                 # the reviewer's tool log (3,000 lost a 20-call request's snapshots, 2026-12-07)
 
 
 REVIEW_EFFORT = "low"           # the review at the session's level took 9.5 min on crc32c (2026-10-20), mostly thinking
@@ -279,11 +280,14 @@ def _latest_task(messages: list[dict]) -> str:
     return f"EARLIER MESSAGE (context):\n{texts[0]}\n\nLATEST MESSAGE:\n{texts[1]}"
 
 
-def request_actions(messages: list[dict], limit: int = 3000) -> str:
+def request_actions(messages: list[dict], limit: int = 3000, result_chars: int = 200) -> str:
     """The tool calls since the user's latest message, one line each with the start of the result: what a diff
     cannot show.  2026-10-30: local_wiki init wrote a wiki the workspace's .gitignore hides, the reviewer saw only
     AGENTS.md and CLAUDE.md, reported the wiki and the folder missing, and the agent spent 4 minutes disproving it.
-    External actions (sending mail, translating, scheduling) are listed first and in full so the limit never drops them."""
+    External actions (sending mail, translating, scheduling) are listed first and in full so the limit never drops them.
+    2026-12-07: at 3,000 characters with 200 per result, a 20-call Home Assistant request lost its camera snapshots and
+    sensor values from the list, and the reviewer reported them missing.  Over the limit, the first and the last calls
+    are kept and the middle is counted."""
     start = max((i for i, m in enumerate(messages) if m.get("role") == "user" and not is_cli_note(m)), default=-1)
     results = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages[start + 1:] if m.get("role") == "tool"}
     external_lines = []
@@ -306,11 +310,32 @@ def request_actions(messages: list[dict], limit: int = 3000) -> str:
                 res_summary = res[:80] + ("..." if len(res) > 80 else "")
                 other_lines.append(f"- {name} {args_summary} -> {res_summary}")
             else:
-                other_lines.append(f"- {name} {args_str[:200]} -> {res[:200]}")
+                other_lines.append(f"- {name} {args_str[:200]} -> {res[:result_chars]}")
 
     lines = external_lines + other_lines
     text = "\n".join(lines)
-    return text if len(text) <= limit else text[:limit] + "\n[...]"
+    if len(text) <= limit:
+        return text
+    budget = limit - 60                     # room for the line that counts what was left out
+    head, used = [], 0
+    for line in external_lines:             # the external actions, always
+        head.append(line[:budget])
+        used += len(head[-1]) + 1
+    rest = other_lines
+    i = 0
+    while i < len(rest) and used + len(rest[i]) + 1 <= max(budget // 2, used):
+        head.append(rest[i])
+        used += len(rest[i]) + 1
+        i += 1
+    tail = []
+    j = len(rest)
+    while j > i and used + len(rest[j - 1]) + 1 <= budget:
+        j -= 1
+        tail.insert(0, rest[j])
+        used += len(rest[j]) + 1
+    left = j - i
+    out = "\n".join(head + ([f"[... {left} more tool call(s) here, left out for length ...]"] if left else []) + tail)
+    return out[:limit]
 
 
 def review_changes(messages: list[dict], changes: RequestChanges, final: str, plan_section: str, url: str,
@@ -320,7 +345,7 @@ def review_changes(messages: list[dict], changes: RequestChanges, final: str, pl
     body = (f"TASK (the user's latest messages):\n{_latest_task(messages)}\n\n"
             + (f"PLAN PROGRESS:\n{plan_section[:3000]}\n\n" if plan_section else "")
             + f"DIFF:\n{diff if diff is not None else changes.diff()}\n\n"
-            + f"TOOL ACTIONS:\n{request_actions(messages) or '(none)'}\n\nFINAL ANSWER:\n{final[:3000]}")
+            + f"TOOL ACTIONS:\n{request_actions(messages, limit=REVIEW_ACTIONS_MAX, result_chars=400) or '(none)'}\n\nFINAL ANSWER:\n{final[:3000]}")
     level = dl_profile.env("DL_REVIEW_EFFORT") or REVIEW_EFFORT
     # the level needs its token budget too: without one the engine let the "low" review think for 10,000+ tokens
     # (7 minutes and counting, 2026-11-15 10:07)
@@ -334,6 +359,13 @@ def review_changes(messages: list[dict], changes: RequestChanges, final: str, pl
     if not text or text.upper().startswith("NO PROBLEMS"):
         return ""
     return text[:2500]
+
+
+PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".avif")
+
+
+def _is_picture(path) -> bool:
+    return str(path).lower().endswith(PICTURE_SUFFIXES)
 
 
 def finish_checks(state: dict, messages: list[dict], final: str, mode: str, ws: Path, session_context: dict | None,
@@ -412,12 +444,17 @@ def finish_checks(state: dict, messages: list[dict], final: str, mode: str, ws: 
     # builds, which only the checkpoints record.
     cps, start = state.get("cps"), state.get("cp_start")
     via_cps = cps.changed_since(start) if cps is not None else []
-    if (changed or via_cps) and _switch("DL_REVIEW") and not state.get("review"):
+    # 2026-12-07: "status of the 3D printers" copied two camera snapshots into the workspace to look at them (view_file
+    # shows pictures from the workspace only); the copies set off a code review whose findings sent Ray back.  A
+    # reviewer reads no picture, so pictures alone are no reason for a review.
+    rev_cps = [n for n in via_cps if not _is_picture(n)]
+    rev_changed = [p for p in changed if not _is_picture(p)]
+    if (rev_changed or rev_cps) and _switch("DL_REVIEW") and not state.get("review"):
         state["review"] = True
-        n_files = len(set(via_cps) | {str(p.relative_to(ws)) if p.is_relative_to(ws) else str(p) for p in changed})
+        n_files = len(set(rev_cps) | {str(p.relative_to(ws)) if p.is_relative_to(ws) else str(p) for p in rev_changed})
         _note(emit, f"Reviewing the changes to {n_files} file(s) with a fresh context...")
         findings = review_changes(messages, changes, final, section, url, api_key, cancel=cancel, effort=effort,
-                                  diff=cps.diff_since(start, REVIEW_DIFF_MAX) if via_cps else None)
+                                  diff=cps.diff_since(start, REVIEW_DIFF_MAX) if rev_cps else None)
         if findings:
             n = sum(1 for l in findings.splitlines() if l.strip().startswith("-")) or 1
             _note(emit, f"Review: {n} finding(s); sent the agent back to check them.", "warn")
