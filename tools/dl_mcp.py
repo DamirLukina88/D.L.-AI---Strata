@@ -311,10 +311,13 @@ class BuiltinServer:
         return self.handler is not None
 
     def call(self, tool: str, args: dict, timeout: float = 0, cancel=None) -> dict:
+        CALL.cancel = cancel                    # a long built-in (antigravity) stops when the user stops the turn
         try:
             text = str(self.handler(tool, args))
         except Exception as e:  # noqa: BLE001 - a tool error is text for the model
             return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
+        finally:
+            CALL.cancel = None
         return {"content": [{"type": "text", "text": text}], "isError": text.startswith("Error")}
 
     def close(self) -> None:

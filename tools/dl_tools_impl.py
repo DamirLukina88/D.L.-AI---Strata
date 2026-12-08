@@ -721,6 +721,14 @@ if dl_mcp is not None:
         dl_mcp.register_builtin("protondrive", dl_proton_drive.TOOLS, dl_proton_drive.call)
     except ImportError:
         pass
+    try:
+        try:
+            from tools import dl_antigravity
+        except ImportError:
+            import dl_antigravity
+        dl_mcp.register_builtin("antigravity", dl_antigravity.TOOLS, dl_antigravity.call)
+    except ImportError:
+        pass
     # DeepL for whole texts, HTML and files ({"builtin": "deepl"}), standard library only
     try:
         try:

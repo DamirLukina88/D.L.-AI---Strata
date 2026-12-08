@@ -526,7 +526,8 @@ def _final_review(state: dict, final: str, ws: Path, ctx: dict, changed: list, v
     except OSError:
         plan = ""
     adv = state.setdefault("final_advisor", dl_advisor.Advisor(ctx))
-    _note(emit, f"Final review by DeepSeek Pro, round {done + 1} of at most {rounds_max} ({len(files)} file(s))...")
+    who = "Antigravity (Neon)" if dl_advisor.helper() == "antigravity" else "DeepSeek Pro"
+    _note(emit, f"Final review by {who}, round {done + 1} of at most {rounds_max} ({len(files)} file(s))...")
     verdict, note = adv.final_review(ctx.get("mcp"), plan, final or "", files, done + 1,
                                      approve=ctx.get("approve") or terminal_approve, emit=emit)
     if verdict == "skip":
@@ -537,5 +538,7 @@ def _final_review(state: dict, final: str, ws: Path, ctx: dict, changed: list, v
         return None
     _note(emit, f"Final review: problems found in round {done + 1}; sent the agent back to fix them.", "warn")
     if emit:
-        emit({"type": "output", "title": "Final review findings (DeepSeek Pro)", "text": note, "ansi": note})
+        last = adv.consults[-1] if adv.consults else {}
+        emit({"type": "output", "title": f"Final review findings ({last.get('who', 'DeepSeek')}, "
+                                         f"{last.get('model', 'Pro')})", "text": note, "ansi": note})
     return note

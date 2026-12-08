@@ -23,6 +23,13 @@ The question goes through Ray's MCP registry (deepseek__deepseek_reason): its cr
 YOLO the usual DeepSeek approval card is shown.  The brief holds the request, the failing output, the code diff of this
 request and a one-line list of what was tried - never memory-store files.  Every consult is logged to
 ~/.local/state/dl-ai/advisor.jsonl with whether progress followed.  Standard library only.
+
+Antigravity first (the user's choice, 2026-12-08: DeepSeek Pro took 50-187 s a consult): with
+DL_ADVISOR_HELPER=antigravity every consult goes to the antigravity built-in (dl_antigravity.py, Google's `agy`) first:
+the Flash-level consults to ask_easy (Gemini 4 Hydrogen), the Pro-level ones (the follow-up, plan review, final review)
+to ask_hard (Gemini 4 Neon).  Its own card outside YOLO, none in YOLO.  When it is not in the catalogue or the call
+fails, the same consult goes to DeepSeek as before; a refused card is not retried there.  A sign-in or quota failure
+pauses Antigravity for DL_ADVISOR_PAUSE_S, so the next consults go straight to DeepSeek.  Default: deepseek (unchanged).
 """
 from __future__ import annotations
 
@@ -40,6 +47,7 @@ except ImportError:
     import dl_profile
 
 TOOL = "deepseek__deepseek_reason"
+AG_EASY, AG_HARD = "antigravity__ask_easy", "antigravity__ask_hard"
 FLASH = "auto"             # the newest Flash model (deepseek_mcp.model_ladder), stepping down if it is unavailable
 PRO = "deepseek-v4-pro"
 LOG = Path(os.environ.get("DL_ADVISOR_LOG") or Path.home() / ".local" / "state" / "dl-ai" / "advisor.jsonl")
@@ -59,7 +67,7 @@ SYSTEM = ("You are a senior software engineer advising a smaller local coding ag
           "it is needed. Do not rewrite whole files. If the brief lacks what you need, say which file or output to "
           "look at next.")
 
-NOTE = ("[D.L. CLI] You were stuck ({why}), so D.L. CLI asked a stronger model (DeepSeek, {model}) for a second "
+NOTE = ("[D.L. CLI] You were stuck ({why}), so D.L. CLI asked a stronger model ({helper}, {model}) for a second "
         "opinion. Its advice:\n\n{advice}\n\nCheck it against the code before you apply it - you know the files, it "
         "only saw a brief. Then continue the task.")
 
@@ -75,7 +83,7 @@ PATCH_SYSTEM = ("You fix code for a smaller local coding agent that is stuck. Yo
                 "line 'CHECK: <how the agent should verify the fix>' and at most 3 short lines on why. If the files "
                 "shown are not where the problem is, write no blocks and say which file or output to look at.")
 
-PATCH_NOTE = ("[D.L. CLI] You were stuck ({why}), so D.L. CLI asked a stronger model (DeepSeek, {model}) to write the "
+PATCH_NOTE = ("[D.L. CLI] You were stuck ({why}), so D.L. CLI asked a stronger model ({helper}, {model}) to write the "
               "fix. Each OLD block below was checked: it occurs exactly once in its file.\n\n{patch}\n\nApply every "
               "block with replace_file_content (TargetContent = the OLD text, ReplacementContent = the NEW text), "
               "exactly as given, then verify: {check}. If the check fails, say why and fix it yourself.")
@@ -115,7 +123,7 @@ PLAN_SYSTEM = ("You review a software plan written by a smaller local coding age
                "that cannot be verified as planned, and anything far more complex than needed. At most 12 short "
                "bullets, most important first. If the plan is sound, say so in one line. Do not rewrite the plan.")
 
-PLAN_NOTE = ("[D.L. CLI] Before the user approves it, a stronger model (DeepSeek, {model}) reviewed your plan "
+PLAN_NOTE = ("[D.L. CLI] Before the user approves it, a stronger model ({helper}, {model}) reviewed your plan "
              "({why}). Its notes:\n\n{advice}\n\nRevise the plan where the notes are right (you know the workspace; "
              "it only saw the plan), say briefly which notes you did not take and why, and present the final plan.")
 
@@ -124,11 +132,24 @@ PLAN_NOTE = ("[D.L. CLI] Before the user approves it, a stronger model (DeepSeek
 # of failing again on every new problem.  Shared by every request of the daemon; a restart clears it.
 DEAD_END = re.compile(r"\b40[123]\b|insufficient balance|authentication|invalid api key|api key|unauthori[sz]ed", re.I)
 _PAUSE = {"until": 0.0, "why": ""}
+# Antigravity signed out or out of quota: its own pause, the consults go to DeepSeek meanwhile
+AG_DEAD_END = re.compile(r"not signed in|quota|resource.?exhausted|\b429\b|rate.?limit", re.I)
+_AG_PAUSE = {"until": 0.0, "why": ""}
 
 
 def paused() -> str | None:
     """Why the helper is paused, or None."""
     return _PAUSE["why"] if time.time() < _PAUSE["until"] else None
+
+
+def ag_paused() -> str | None:
+    return _AG_PAUSE["why"] if time.time() < _AG_PAUSE["until"] else None
+
+
+def helper() -> str:
+    """Which helper is asked first: "antigravity" or "deepseek" (the default)."""
+    return "antigravity" if dl_profile.env("DL_ADVISOR_HELPER", "deepseek").strip().lower() == "antigravity" \
+        else "deepseek"
 
 
 FINAL_SYSTEM = ("You are the final reviewer of work a smaller local coding agent says it has finished. You get the "
@@ -143,14 +164,15 @@ FINAL_SYSTEM = ("You are the final reviewer of work a smaller local coding agent
                 "important first (at most 10). Then, optionally, under 'Optional:' at most 5 bullets of minor "
                 "suggestions; those never block.")
 
-FINAL_NOTE = ("[D.L. CLI] A final review by a stronger model (DeepSeek, {model}, round {round} of at most {max}) read "
+FINAL_NOTE = ("[D.L. CLI] A final review by a stronger model ({helper}, {model}, round {round} of at most {max}) read "
               "the plan, your report and the changed files, and found problems to fix before this is done:\n\n"
               "{advice}\n\nCheck each point against the code (it could not run anything), fix the real ones, test "
               "them, and say briefly which points you rejected and why. Then report again; the review runs again.")
 
 
 def enabled() -> bool:
-    return dl_profile.env("DL_ADVISOR", "0") == "1" and paused() is None
+    return dl_profile.env("DL_ADVISOR", "0") == "1" and (
+        paused() is None or helper() == "antigravity" and ag_paused() is None)
 
 
 # ------------------------------------------------------------------ health (2026-12-06)
@@ -202,13 +224,23 @@ def health_notice(session: str) -> str | None:
         return None
     _HEALTH_WARNED[session] = HEALTH["since"]
     return (f"DeepSeek helper unavailable since {time.strftime('%H:%M', time.localtime(HEALTH['since']))}: "
-            f"{HEALTH['line']}. Ray goes on without it.")
+            f"{HEALTH['line']}. " + ("Antigravity is still asked first." if helper() == "antigravity"
+                                    else "Ray goes on without it."))
 
 
 def status_line() -> str:
     """/status: off, paused, ready or unavailable."""
     if dl_profile.env("DL_ADVISOR", "0") != "1":
         return "off (DL_ADVISOR=0)"
+    if helper() == "antigravity":
+        why = ag_paused()
+        first = (f"Antigravity paused until {time.strftime('%H:%M', time.localtime(_AG_PAUSE['until']))}: "
+                 f"{why[:120]}" if why else "Antigravity first")
+        return f"{first}; DeepSeek fallback: {_deepseek_status()}"
+    return _deepseek_status()
+
+
+def _deepseek_status() -> str:
     why = paused()
     if why:
         return f"paused until {time.strftime('%H:%M', time.localtime(_PAUSE['until']))}: {why[:160]}"
@@ -428,6 +460,20 @@ class Advisor:
                 emit({"type": "notice", "level": "warn",
                       "text": f"DeepSeek helper unavailable: {reason[:200]}. Ray goes on without it."})
 
+        if helper() == "antigravity" and ag_paused() is None:
+            got = self._ask_antigravity(registry, why, model, entry, approve, emit,
+                                        prompt if prompt is not None else self.brief(why, diff), system or SYSTEM)
+            if got[0] == "ok":
+                return self._advice(got[1], why, entry, system, note, "Antigravity", emit)
+            if got[0] == "stop":                    # refused card or a credential in the brief: DeepSeek is not asked
+                return None
+            entry["fallback_from"] = f"antigravity: {got[1][:160]}"
+            if paused():
+                unavailable(f"Antigravity failed ({got[1][:120]}) and DeepSeek is paused ({paused()[:80]})")
+                return None
+            if emit:
+                emit({"type": "notice", "level": "warn",
+                      "text": f"Antigravity helper failed: {got[1][:160].rstrip('.')}. Asking DeepSeek instead."})
         if registry is None or not getattr(registry, "active", False) or "deepseek" not in registry.catalog:
             unavailable("no deepseek server in the MCP catalogue")
             return None
@@ -473,21 +519,71 @@ class Advisor:
             if emit:
                 emit({"type": "notice", "level": "warn", "text": msg})
             return None
+        return self._advice(text, why, entry, system, note, "DeepSeek", emit)
+
+    def _advice(self, text: str, why: str, entry: dict, system: str | None, note: str | None, who: str,
+                emit=None) -> str:
+        """A helper's answer: logged, kept for the next brief, and turned into the note for the model."""
         m = re.search(r"\[model: ([^\];]+)", text)
-        model = m.group(1) if m else "auto"
-        advice = re.sub(r"\n*\[model: [^\]]*\]\s*$", "", text).strip()
+        model = m.group(1).strip() if m else "auto"
+        advice = re.sub(r"^\s*\[model: [^\]]*\]\s*|\n*\[model: [^\]]*\]\s*$", "", text).strip()
         entry.update(result="ok", model=model, fails_before=self.best_fails)
-        self.consults.append({**entry, "advice": advice[:3000]})    # kept for the next brief, not written to the log
+        if who != "DeepSeek":
+            entry["helper"] = who.lower()
+        self.consults.append({**entry, "advice": advice[:3000], "who": who})  # kept for the next brief, not logged
         self.fails_since_consult = 0
         if model == PRO or entry["model_wanted"] == PRO:
             self.pro_used += 1
         self._log(entry)
         if emit and system != PATCH_SYSTEM:                    # patch() reports what it hands over itself
-            emit({"type": "notice", "level": "info", "text": f"DeepSeek ({model}) answered in {entry['seconds']} s; "
+            emit({"type": "notice", "level": "info", "text": f"{who} ({model}) answered in {entry['seconds']} s; "
                                                              "its advice was handed to Ray."})
         # a patch is parsed by patch(): it gets the whole answer (cut at 8,000 it lost its later blocks)
-        return (note or NOTE).format(why=why[:200], model=model,
+        return (note or NOTE).format(why=why[:200], model=model, helper=who,
                                      advice=advice if system == PATCH_SYSTEM else advice[:8000])
+
+    def _ask_antigravity(self, registry, why: str, model: str, entry: dict, approve, emit, prompt: str,
+                         system: str) -> tuple[str, str]:
+        """("ok", answer), ("stop", why: a refused card or a credential, nothing more is asked) or ("failed", why: the
+        consult goes to DeepSeek)."""
+        tool = AG_HARD if model == PRO else AG_EASY
+        if registry is None or not getattr(registry, "active", False) or "antigravity" not in registry.catalog:
+            return "failed", "no antigravity entry in the MCP catalogue"
+        if not registry.owns(tool):
+            out = registry.enable("antigravity", "the Antigravity helper")
+            if out.startswith("error") or not registry.owns(tool):
+                return "failed", out
+        args = {"prompt": prompt, "instructions": system}
+        if registry.leak(args):
+            entry["result"] = "blocked: the brief held a credential"
+            self._log(entry)
+            return "stop", "credential"
+        ask = registry.approval(tool, args)
+        if ask and not self.ctx.get("yolo") and approve is not None:
+            if not approve("tool", ask[0], "D.L. CLI's Antigravity helper: " + ask[1]):
+                entry.update(result="denied by the user", helper="antigravity")
+                self._log(entry)
+                return "stop", "denied"
+        if emit:
+            emit({"type": "notice", "level": "info",
+                  "text": f"Asking Antigravity for help: {why[:160]} (DL_ADVISOR=0 turns this off)."})
+        t0 = time.time()
+        text = registry.call(tool, args, cancel=self.ctx.get("cancel"))
+        entry.update(seconds=round(time.time() - t0, 1), sent_chars=len(prompt), got_chars=len(text or ""))
+        if not text or text.lstrip().lower().startswith("error:"):
+            reason = (text or "empty").strip()
+            if reason.lower().startswith("error: error:"):
+                reason = reason[7:]
+            if AG_DEAD_END.search(reason):
+                hold = _int("DL_ADVISOR_PAUSE_S", 3600)
+                _AG_PAUSE.update(until=time.time() + hold, why=reason[:160])
+                entry["ag_paused_s"] = hold
+            if self.ctx.get("cancel") is not None and self.ctx["cancel"].is_set():
+                entry.update(result="stopped by the user", helper="antigravity")
+                self._log(entry)
+                return "stop", "stopped"
+            return "failed", reason
+        return "ok", text
 
     def patch(self, registry, why: str, key: str, model: str = FLASH, files: dict[str, str] | None = None,
               diff: str = "", approve=None, emit=None) -> str | None:
@@ -511,14 +607,15 @@ class Advisor:
         if answer is None:
             return None
         got = self.consults[-1].get("model", model) if self.consults else model
+        who = self.consults[-1].get("who", "DeepSeek") if self.consults else "DeepSeek"
         valid, bad, check = parse_patch(answer, Path(self.ctx.get("workspace") or "."))
         if self.consults:
             self.consults[-1].update(patch_blocks=len(valid), patch_rejected=len(bad))
         if not valid:
             if emit:
-                emit({"type": "notice", "level": "warn", "text": f"DeepSeek ({got})'s patch did not match the files ("
+                emit({"type": "notice", "level": "warn", "text": f"{who} ({got})'s patch did not match the files ("
                       + "; ".join(bad[:3] or ["no blocks"]) + "); handed to Ray as advice."})
-            return NOTE.format(why=why[:200], model=got, advice=answer[:8000])
+            return NOTE.format(why=why[:200], model=got, helper=who, advice=answer[:8000])
         ws = Path(self.ctx.get("workspace") or ".").resolve()
         shown = []
         for b in valid:
@@ -527,10 +624,11 @@ class Advisor:
         if bad:
             shown.append("(Dropped, they did not match the file: " + "; ".join(bad[:5]) + ".)")
         if emit:
-            emit({"type": "notice", "level": "info", "text": f"DeepSeek ({got}) wrote a patch in "
+            emit({"type": "notice", "level": "info", "text": f"{who} ({got}) wrote a patch in "
                   f"{self.consults[-1].get('seconds', '?') if self.consults else '?'} s: {len(valid)} block(s)"
                   + (f", {len(bad)} dropped" if bad else "") + "; handed to Ray to apply and test."})
-        return PATCH_NOTE.format(why=why[:200], model=got, patch="\n\n".join(shown)[:16000], check=check[:300])
+        return PATCH_NOTE.format(why=why[:200], model=got, helper=who, patch="\n\n".join(shown)[:16000],
+                                 check=check[:300])
 
     def review_plan(self, registry, plan: str, approve=None, emit=None) -> str | None:
         """Plan Mode: Pro reads Ray's finished plan once and lists gaps and risks; the note asks Ray to revise it before

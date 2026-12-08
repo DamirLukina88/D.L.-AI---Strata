@@ -979,5 +979,133 @@ class StallAsks(Env):
         self.assertTrue(any(t.startswith("Stopped: PLAN.md") for t in notes))
         self.assertEqual(n, 4)
 
+class TwoHelpers:
+    """A registry with the antigravity built-in and the deepseek server (dl_mcp.McpRegistry's parts the helper uses)."""
+
+    def __init__(self, ag="[model: gemini-4-hydrogen-low; 18 s]\n\nRoot cause: the score adds hard drops.",
+                 ds="DeepSeek's advice\n\n[model: deepseek-flash]", catalog=("antigravity", "deepseek")):
+        self.active, self.catalog, self.on = True, {n: object() for n in catalog}, set()
+        self.answers = {"antigravity__ask_easy": ag, "antigravity__ask_hard": ag, A.TOOL: ds}
+        self.calls, self.cards = [], []
+
+    def owns(self, name):
+        return name.split("__")[0] in self.on
+
+    def enable(self, name, why=""):
+        if name not in self.catalog:
+            return f"error: no server {name}"
+        self.on.add(name)
+        return f"{name} is on"
+
+    def leak(self, args):
+        return None
+
+    def approval(self, name, args):
+        return (f"{name}(...)", "sends this text to " + ("Google's" if "antigravity" in name else "DeepSeek's")
+                + " cloud", False)
+
+    def call(self, name, args, mode="act", cancel=None):
+        self.calls.append((name, args))
+        return self.answers[name]
+
+
+class AntigravityFirst(Env):
+    """DL_ADVISOR_HELPER=antigravity: Hydrogen for the first consult, Neon for Pro-level ones, DeepSeek when it
+    fails."""
+
+    def setUp(self):
+        super().setUp()
+        p = patch.dict(os.environ, {"DL_ADVISOR_HELPER": "antigravity"})
+        p.start()
+        self.addCleanup(p.stop)
+        for pause in (A._PAUSE, A._AG_PAUSE):
+            pause.update(until=0.0, why="")
+            self.addCleanup(pause.update, until=0.0, why="")
+
+    def test_default_is_deepseek(self):
+        with patch.dict(os.environ, {"DL_ADVISOR_HELPER": ""}):
+            a, reg = stuck_advisor(yolo=True), TwoHelpers()
+            a.consult(reg, *a.stuck())
+        self.assertEqual([c[0] for c in reg.calls], [A.TOOL])
+
+    def test_first_consult_asks_hydrogen_with_the_brief_and_the_rules(self):
+        a, reg, notes = stuck_advisor(yolo=True), TwoHelpers(), []
+        note = a.consult(reg, *a.stuck(), emit=notes.append)
+        name, args = reg.calls[0]
+        self.assertEqual(name, "antigravity__ask_easy")
+        self.assertEqual(set(args), {"prompt", "instructions"})
+        self.assertIn("## Task\nbuild tetris", args["prompt"])
+        self.assertEqual(args["instructions"], A.SYSTEM)
+        self.assertIn("a stronger model (Antigravity, gemini-4-hydrogen-low)", note)
+        self.assertIn("Root cause: the score adds hard drops.", note)
+        self.assertNotIn("[model:", note)
+        self.assertTrue(notes[0]["text"].startswith("Asking Antigravity for help"))
+        self.assertIn("Antigravity (gemini-4-hydrogen-low) answered", notes[-1]["text"])
+        self.assertEqual((self.log()[0]["helper"], self.log()[0]["model"]), ("antigravity", "gemini-4-hydrogen-low"))
+
+    def test_pro_level_consults_ask_neon(self):
+        reg = TwoHelpers(ag="[model: gemini-4-neon-high; 22 s]\n\nThe plan misses the lock delay.")
+        note = A.Advisor({"yolo": True, "user_text": "x"}).review_plan(reg, "1. build\n2. test")
+        self.assertEqual(reg.calls[0][0], "antigravity__ask_hard")
+        self.assertEqual(reg.calls[0][1]["instructions"], A.PLAN_SYSTEM)
+        self.assertIn("a stronger model (Antigravity, gemini-4-neon-high) reviewed your plan", note)
+        verdict, _ = A.Advisor({"yolo": True}).final_review(
+            TwoHelpers(ag="[model: gemini-4-neon-high; 30 s]\n\nVERDICT: PASS"), "plan", "done", {"a.js": "x"}, 1)
+        self.assertEqual(verdict, "pass")
+
+    def test_a_failed_call_goes_to_deepseek(self):
+        a, notes = stuck_advisor(yolo=True), []
+        reg = TwoHelpers(ag="error: Error: the Antigravity CLI failed: print timeout after 300s")
+        note = a.consult(reg, *a.stuck(), emit=notes.append)
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_easy", A.TOOL])
+        self.assertIn("(DeepSeek, deepseek-flash)", note)
+        self.assertTrue(any(n["text"].startswith("Antigravity helper failed: Error: the Antigravity CLI failed")
+                            for n in notes))
+        self.assertIn("antigravity: Error: the Antigravity CLI failed", self.log()[0]["fallback_from"])
+        self.assertIsNone(A.ag_paused(), "a timeout does not pause Antigravity")
+
+    def test_no_antigravity_entry_goes_to_deepseek(self):
+        a, reg = stuck_advisor(yolo=True), TwoHelpers(catalog=("deepseek",))
+        self.assertIn("(DeepSeek, deepseek-flash)", a.consult(reg, *a.stuck()))
+
+    def test_signed_out_pauses_antigravity_and_deepseek_answers_meanwhile(self):
+        a = stuck_advisor(yolo=True)
+        reg = TwoHelpers(ag="error: Error: the Antigravity CLI is not signed in. Only the user can sign in")
+        a.consult(reg, *a.stuck())
+        self.assertTrue(A.ag_paused())
+        b, reg2 = stuck_advisor(yolo=True), TwoHelpers()
+        self.assertIn("(DeepSeek,", b.consult(reg2, *b.stuck()))
+        self.assertEqual([c[0] for c in reg2.calls], [A.TOOL])
+        self.assertTrue(A.status_line().startswith("Antigravity paused until "))
+
+    def test_deepseek_paused_still_asks_antigravity(self):
+        A._PAUSE.update(until=A.time.time() + 60, why="402 Insufficient Balance")
+        self.assertTrue(A.enabled())
+        a, reg = stuck_advisor(yolo=True), TwoHelpers()
+        self.assertIn("(Antigravity,", a.consult(reg, *a.stuck()))
+        A._AG_PAUSE.update(until=A.time.time() + 60, why="not signed in")
+        self.assertFalse(A.enabled())
+
+    def test_its_own_card_outside_yolo_and_a_no_is_not_retried_on_deepseek(self):
+        a, reg, cards = stuck_advisor(), TwoHelpers(), []
+        self.assertIsNone(a.consult(reg, *a.stuck(), approve=lambda k, s, r: cards.append((s, r)) or False))
+        self.assertEqual(reg.calls, [])
+        self.assertEqual(cards, [("antigravity__ask_easy(...)", "D.L. CLI's Antigravity helper: sends this text to "
+                                                                "Google's cloud")])
+        self.assertEqual(self.log()[0]["result"], "denied by the user")
+
+    def test_a_patch_names_antigravity(self):
+        with tempfile.TemporaryDirectory() as ws:
+            Path(ws, "game.js").write_text("let score = 0;\nscore += drop * 2;\n")
+            a = stuck_advisor(yolo=True, workspace=ws)
+            ans = ("[model: gemini-4-hydrogen-low; 19 s]\n\nFILE: game.js\n<<<OLD\nscore += drop * 2;\n===\n"
+                   "score += drop;\nNEW>>>\nCHECK: node game.test.js")
+            notes = []
+            note = a.patch(TwoHelpers(ag=ans), *a.stuck(), files={"game.js": "x"}, emit=notes.append)
+        self.assertTrue(note.startswith("[D.L. CLI] You were stuck"), note)
+        self.assertIn("(Antigravity, gemini-4-hydrogen-low) to write the fix", note)
+        self.assertIn("Antigravity (gemini-4-hydrogen-low) wrote a patch", notes[-1]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()

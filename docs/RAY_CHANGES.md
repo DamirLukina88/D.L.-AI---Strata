@@ -490,6 +490,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Antigravity as Ray's helper, 2026-12-08
+
+- **Why:** the DeepSeek helper was slow: V4 Pro took 50-187 s a consult (plan reviews, final reviews, the follow-up
+  when Ray stays stuck). The user asked for Google's Antigravity CLI (`agy`, already signed in on this PC) instead,
+  Gemini 4 Hydrogen for quick help and Gemini 4 Neon for hard help, with DeepSeek kept as the fallback.
+- **The tool:** a new built-in server, `antigravity` (`tools/dl_antigravity.py`), with `ask_easy` (Hydrogen, model
+  `gemini-4-hydrogen-low`) and `ask_hard` (Neon, `gemini-4-neon-high`); `DL_AGY_EASY_MODEL`, `DL_AGY_HARD_MODEL` and
+  `DL_AGY_TIMEOUT` (300 s) change them. Each call runs one `agy -p ... --output-format json --sandbox
+  --disable-slash-commands` in a new empty folder with the agent `ray-helper`, whose tool list is empty: the helper
+  cannot read files, run commands or browse, and sees only the text sent. An agent file that gives it tools is
+  refused before anything is sent. Like DeepSeek, every call shows a card with the whole question outside YOLO, and
+  none in YOLO; a stop by the user ends the `agy` process (built-ins now get the turn's stop signal).
+- **The automatic helper:** with `DL_ADVISOR_HELPER=antigravity` (set in `_default.json`; the code's default stays
+  `deepseek`) every consult asks Antigravity first: the first consult on a problem goes to Hydrogen, the Pro-level ones
+  (the follow-up, plan review, final review, patches asked as Pro) to Neon. When Antigravity is missing or the call
+  fails, the same consult goes to DeepSeek; a refused card is not retried there. A sign-in or quota failure pauses
+  Antigravity for an hour, and the consults go straight to DeepSeek meanwhile. The notes to Ray and the notices name
+  which helper answered.
+- **Measured** (one run each, 2026-12-08): on a five-line JavaScript question through the no-tools agent, Hydrogen
+  18.0 and 18.2 s, Neon high 22.2 s, Neon medium 51.1 s; all four named the bug. Through Ray's registry: a stuck
+  consult answered by Hydrogen in 16.4 s, a plan review by Neon in 25.3 s; with `agy` missing, DeepSeek Flash
+  answered the same consult in 6.3 s.
+- **Checks:** 9 tests against a fake `agy` (`tools/test_dl_antigravity.py`) and 9 for the advisor's order and
+  fallback (`tools/test_dl_advisor.py`); Ray's fast tests pass (821). On an isolated daemon with a stub engine, the
+  word "antigravity" turned the server on, the card showed the whole question and Google's name, and the real `agy`
+  answered in 27.5 s; in YOLO there was no card (15.3 s).
+
 ## Proton Drive in, Google services out, 2026-12-08
 
 - **Why:** Ray's Gmail, Google Drive and Google Docs servers share one Google sign-in. On 2026-12-08 Google refused

@@ -51,7 +51,9 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
    mkdir -p ~/.config/dl-ai/models && cp -n tools/model-profiles/*.json ~/.config/dl-ai/models/
    ```
 
-   `_default.json` holds settings for every model (`DL_MCP_ROUTER_MODE=rules`, `DL_ADVISOR=1`);
+   `_default.json` holds settings for every model (`DL_MCP_ROUTER_MODE=rules`, `DL_ADVISOR=1`,
+   `DL_ADVISOR_HELPER=antigravity`: the helper asks Google's `agy` first, signed in by the user, and DeepSeek when it
+   fails);
    `<model name>.json` (the name the server's `/health` reports) goes over it. The Qwen profiles carry the values Ray
    was tuned with: `DL_EFFORT_ROUTER_MODE=hybrid` (rules first, then a Model2Vec classifier; `rules` without it),
    `DL_NUDGE_AT` 12, `DL_PATCH_AT` 18, lean thinking with 2 high rounds, 8000-character reads. Qwen4's adds
