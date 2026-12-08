@@ -260,14 +260,15 @@ So the 40 MCP servers in `~/.config/dl-ai/mcp.json` stay off until a request nee
   file.
 - **Errors reach the thinking level:** every server answers `ping`, and a failed call is marked `isError`, so the
   automatic thinking level sees tool failures.
-- **Four are part of Ray himself, with no separate program:** `exa`, `deepl`, `proton` and `schedule`.
+- **Five are part of Ray himself, with no separate server program:** `exa`, `deepl`, `proton`, `protondrive` and
+  `schedule` (`protondrive` runs Proton's own `proton-drive` program for each call).
 
 | Group | Servers | What they cover |
 | :--- | :--- | :--- |
 | **Ray himself** | `ray_identity` | Who Ray is, plus this PC's hardware, the running engine's address, model and settings, the services and the git status. All of it is read when he is asked, so nothing hardcoded can go stale. Also the MCP catalogue. |
 | **Smart home and jobs** | `homeassistant`, `schedule` | Lights, plugs, the Gree air conditioner, Bambu Lab A1 printer, Xiaomi cameras and air purifier, Zigbee sensors ([section 5](#5-home-assistant-smart-home-mcp-server)). Jobs: a prompt or one exact action at a set time or on repeat (reminders, daily summaries). |
 | **Cloud reasoning** | `deepseek` | DeepSeek for heavy maths and long proofs. Every call shows an approval card with the full prompt that would leave the PC. The key comes only from `DEEPSEEK_API_KEY`. |
-| **Web, mail and documents** | `exa`, `fetch`, `playwright`, `deepl`, `proton`, `gmail`, `drive`, `docs` | Exa web search, reading a page as Markdown, and a real headless browser that can click and fill forms. DeepL translation of texts, HTML emails and workspace files. Proton Mail through Bridge, Gmail, Google Drive and Google Docs: search, read, draft, and send or share after approval. |
+| **Web, mail and files** | `exa`, `fetch`, `playwright`, `deepl`, `proton`, `protondrive` | Exa web search, reading a page as Markdown, and a real headless browser that can click and fill forms. DeepL translation of texts, HTML emails and workspace files. Proton Mail through Bridge: search, read, draft, and send after approval. Proton Drive through Proton's `proton-drive` program: list, details and download into the workspace; upload, new folders and trash (restorable) after approval; sharing with people after a card every time. No permanent delete and no sign-in tool: the user signs it in once (`proton-drive auth login`). The Google servers (Gmail, Drive, Docs) were removed on 2026-12-08: their Google sign-in kept expiring. |
 | **Programming** | `context7`, `modernweb`, `rfc`, `osv`, `devstandards` | Up-to-date library docs (Context7), modern HTML and CSS guidance, IETF RFCs, known vulnerabilities in PyPI, npm, Go and crates.io packages (OSV), game programming patterns and MDN. |
 | **Knowledge and science** | `wikipedia`, `arxiv`, `openalex`, `europepmc`, `pubchem`, `clinicaltrials`, `opentargets`, `reactome` | Wikipedia overviews, arXiv preprints, OpenAlex (250M+ scholarly works), Europe PMC open-access papers, PubChem chemistry, ClinicalTrials.gov studies, Open Targets drug targets, Reactome pathways. |
 | **Phone and PC music** | `phone`, `pc_music` | `phone`: the Android companion (Xiaomi 17 Ultra): flashlight, battery, volume, alarms, launching apps, notifications, 2FA codes, Spotify, the camera and the gallery. Its actions on the phone (camera, media, clipboard) run only when your words ask for them, YOLO included. `pc_music`: YouTube Music in Ray's own Brave window on the PC's speakers (play, pause, skip, what is playing). |

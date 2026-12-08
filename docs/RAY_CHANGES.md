@@ -476,6 +476,23 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Proton Drive in, Google services out, 2026-12-08
+
+- **Why:** Ray's Gmail, Google Drive and Google Docs servers share one Google sign-in. On 2026-12-08 Google refused
+  its refresh token (`invalid_grant`); it had last been renewed on 2026-11-20, so every Google call asked for a new
+  sign-in. The user chose not to keep signing in again: the three servers are gone from Ray's MCP catalogue, and
+  email goes through Proton Mail (its `send_mail` takes workspace files as attachments).
+- **Proton Drive:** a new built-in server, `protondrive` (`tools/dl_proton_drive.py`), runs Proton's own
+  `proton-drive` program (release 0.9.0, checked against the SHA-512 on Proton's download page) with `--json` for each
+  call: `list_files`, `file_info`, `share_status`, `download` (into the workspace), `upload` (from the workspace),
+  `create_folder`, `trash` (restorable) and `share` (invitations). Local files outside the workspace are refused before
+  the program runs. There is no sign-in tool and no permanent delete; the user signs in once in a terminal
+  (`proton-drive auth login`), and the program keeps the session in the system keyring.
+- **Checks:** 12 tests against a fake `proton-drive` (`tools/test_dl_proton_drive.py`); Ray's fast tests pass (803).
+  On an isolated daemon with a stub engine, Ray turned the server on, listed, uploaded a workspace file after a card,
+  was refused an upload from outside the workspace, and a denied `share` card stopped the invitation. Ray's prompt
+  and identity text name Proton Drive instead of Gmail and Google Drive.
+
 ## Community benchmark, 2026-11-01
 
 An official community benchmark was run with `tools/strata_bench.py --long` against the live 64K context server:

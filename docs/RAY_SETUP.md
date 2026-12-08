@@ -151,7 +151,7 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
   commit that contains one. It also blocks added lines that carry this machine's home path, the folder the checkout
   sits in, or the profile's email address; it reads those at run time, so the hook names none of them.
 - **What goes online.** The model and its thinking stay on the PC. Tools that use online services send those services
-  what a task needs: web search, Gmail, Google Drive, Proton Mail, DeepL, DeepSeek, and lookups such as weather or
+  what a task needs: web search, Proton Mail, Proton Drive, DeepL, DeepSeek, and lookups such as weather or
   Wikipedia. DeepSeek, which gets your text for cloud reasoning, asks on a card before every call unless you typed
   `/mcp trust deepseek` for the session.
 - **Browser requests** need a valid Cloudflare Access token (signature, issuer, audience and expiry are checked)

@@ -712,6 +712,15 @@ if dl_mcp is not None:
         dl_mcp.register_builtin("proton", dl_proton.TOOLS, dl_proton.call)
     except ImportError:
         pass
+    # Proton Drive through Proton's own proton-drive program ({"builtin": "protondrive"}), standard library only
+    try:
+        try:
+            from tools import dl_proton_drive
+        except ImportError:
+            import dl_proton_drive
+        dl_mcp.register_builtin("protondrive", dl_proton_drive.TOOLS, dl_proton_drive.call)
+    except ImportError:
+        pass
     # DeepL for whole texts, HTML and files ({"builtin": "deepl"}), standard library only
     try:
         try:

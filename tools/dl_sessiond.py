@@ -325,7 +325,7 @@ class Session:
         self.title: str | None = None            # /rename's title; otherwise the first prompt names it
         self.created: float | None = None
         self.last_used: float | None = None      # when the last turn ended (new_chat_due); None: none ended yet
-        # MCP servers, on while a request needs them; "code": Google (Gmail) is allowed here, not in the REPL
+        # MCP servers, on while a request needs them; "code": the mail and drive servers are allowed here, not in the REPL
         self.mcp = dl_mcp.McpRegistry(surface="code", notify=lambda t, level="info": self.notice(f"MCP {t}", level))
         self.mcp.on_change = self.emit_state
 
@@ -1498,7 +1498,7 @@ HELP = """Modes
 
 Tools and jobs
 /mcp [on|off N]   On-demand tools: Home Assistant, web search (Exa), Context7, Fetch, DeepL, browser,
-                  Proton Mail, Gmail, Drive, Docs, schedule, DeepSeek cloud reasoning, Europe PMC,
+                  Proton Mail, Proton Drive, schedule, DeepSeek cloud reasoning, Europe PMC,
                   arXiv preprints, Wikipedia, OSV vulnerabilities, PubChem, IETF RFC, OpenAlex,
                   OpenStreetMap, ClinicalTrials.gov, Open Targets, Reactome, Modern Web, 3D printing
                   (Klipper & Bambu/Prusa filaments), CAD & materials, Game patterns, Croatian & EU laws,
