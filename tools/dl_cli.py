@@ -552,6 +552,7 @@ except ImportError:
 try:
     from .dl_prompt import (  # noqa: F401
         TOOLS_HEAD,
+        TOOLS_LATE,
         conversation_tools,
         BLOCKED_LINE,
         DONE_ITEM,
@@ -589,6 +590,7 @@ try:
 except ImportError:
     from dl_prompt import (  # noqa: F401
         TOOLS_HEAD,
+        TOOLS_LATE,
         conversation_tools,
         BLOCKED_LINE,
         DONE_ITEM,
@@ -955,6 +957,43 @@ def _noop_round(tool_calls) -> bool:
     return True
 
 
+# The late-tool recovery (2026-12-08): with DL_TOOLS_AT_END a tool turned on mid-conversation is only in a <new_tools>
+# note, not in the tool list at the prompt's start.  On Qwen4, 5 of 48 server cases (bench runs 12-07/08) and a live
+# weather question answered the enable with `true` / `echo placeholder` instead of the new tool, every time in a round
+# with no thinking; the next rounds copied it ("weather__get_weather is not in my function list") until the empty-
+# command guard stopped the request at 8.  At the first such round the tools shown and not called yet move into the
+# header (the next request reads the conversation again once) and a note names them.
+LATE_TOOL_NOTE = ("[D.L. CLI] These tools are in your tool list now: {names}. If the step needs one, call it by its "
+                  "own name, the same way you call run_command. A command that only prints text does nothing.")
+
+
+def uncalled_late_tools(messages: list[dict]) -> list[str]:
+    """The tools shown in a <new_tools> note (DL_TOOLS_AT_END) that no call in the conversation has used yet."""
+    head = messages[0] if messages and isinstance(messages[0], dict) else {}
+    late = head.get(TOOLS_LATE)
+    if not isinstance(late, dict) or not isinstance(head.get(TOOLS_HEAD), list):
+        return []
+    used = {(tc.get("function") or {}).get("name") for m in messages if isinstance(m, dict)
+            and m.get("role") == "assistant" for tc in (m.get("tool_calls") or []) if isinstance(tc, dict)}
+    return [n for n in late if n not in used]
+
+
+def promote_late_tools(messages: list[dict], names: list[str]) -> list[str]:
+    """Move these shown tools into the header (messages[0]'s TOOLS_HEAD), out of TOOLS_LATE; the names moved."""
+    head = messages[0] if messages and isinstance(messages[0], dict) else {}
+    late, header = head.get(TOOLS_LATE), head.get(TOOLS_HEAD)
+    if not isinstance(late, dict) or not isinstance(header, list):
+        return []
+    moved = []
+    for name in names:
+        entry = late.get(name)
+        if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[1], dict):
+            header.append(entry[1])
+            late.pop(name)
+            moved.append(name)
+    return moved
+
+
 def _written_files(tool_calls) -> list[str]:
     """The files this round's write_to_file / replace_file_content calls name."""
     out = []
@@ -1061,6 +1100,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
     high_left = 1                           # lean: rounds left on high (the first one plans)
     quiet = 0                               # watchdog: rounds in a row without a changed workspace file
     noop_rounds = 0                         # empty-command guard: rounds in a row of echo-only commands
+    late_rescued = False                    # the late-tool recovery ran in this request
     nudged = 0
     recent_fail: list[bool] = []            # the last PATCH_RECENT tool results: did each one fail?
     fail_seen: set[tuple[str, str]] = set()
@@ -1462,6 +1502,14 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
                     _note(emit, f"Watchdog: {quiet} rounds without changing a project file; told Ray again.", "warn")
 
         noop_rounds = noop_rounds + 1 if _noop_round(res.get("tool_calls")) else 0    # empty-command guard
+        if noop_rounds and not late_rescued and dl_profile.env("DL_LATE_TOOL_RESCUE", "1") != "0":
+            moved = promote_late_tools(messages, uncalled_late_tools(messages))
+            if moved:                       # the late-tool recovery: once a request, at the first empty round
+                late_rescued = True
+                shown = ", ".join(moved[:6]) + (f" and {len(moved) - 6} more" if len(moved) > 6 else "")
+                messages.append({"role": "user", "content": LATE_TOOL_NOTE.format(names=shown)})
+                _note(emit, f"Watchdog: Ray ran a command that only prints instead of {shown}; they are in his tool "
+                            f"list now.", "warn")
         noop_note_at = dl_profile.tuned("DL_NOOP_NOTE_AT", NOOP_NOTE_AT)
         noop_stop_at = dl_profile.tuned("DL_NOOP_STOP_AT", NOOP_STOP_AT)
         if noop_stop_at > 0 and noop_rounds >= noop_stop_at:

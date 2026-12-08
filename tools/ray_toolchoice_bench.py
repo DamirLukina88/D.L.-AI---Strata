@@ -72,6 +72,9 @@ CASES = [
 ]
 
 ENABLED = re.compile(r"\+([A-Za-z0-9_]+)(?: \(([^)]*)\))?")
+# dl_cli's empty-command watchdog and its stop, and the late-tool recovery (2026-12-08); dl_agent_bench's NOTICE_KINDS
+# do not count them
+PLACEHOLDER_NOTICE = re.compile(r"only printed text|ran only commands that print text|in your tool list now")
 
 
 def one_turn(live, text: str, timeout: float) -> dict:
@@ -149,24 +152,62 @@ def mcp_used(rec: dict) -> set[str]:
     return used
 
 
+PLACEHOLDER = re.compile(r"^\s*(echo|printf|true|:)(\s[^<>|;&`$()]*)?\s*$")   # dl_cli.NOOP_COMMAND
+
+
+def _placeholder(call: dict) -> bool:
+    """A run_command that only prints (echo "placeholder", true): what Qwen4 wrote instead of a tool turned on mid-turn."""
+    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    return call.get("name") == "run_command" and bool(PLACEHOLDER.match(str(args.get("CommandLine") or
+                                                                              args.get("command") or "")))
+
+
+def placeholders_before_use(case: dict, rec: dict) -> int:
+    """Placeholder commands run before the first call of a wanted server's tool (or a wanted built-in tool), all of
+    them when none was called."""
+    want, n = set(case["want"]), 0
+    for c in rec["tool_calls"]:
+        name = c["name"]
+        if name != "mcp" and (name.split("__", 1)[0] if "__" in name else name) in want and not _placeholder(c):
+            break
+        n += _placeholder(c)
+    return n
+
+
+def called(case: dict, rec: dict) -> bool:
+    """A wanted server's tool (or a wanted built-in tool) was called, not only turned on."""
+    want = set(case["want"])
+    return any(c["name"] != "mcp" and (c["name"].split("__", 1)[0] if "__" in c["name"] else c["name"]) in want
+               and not _placeholder(c) for c in rec["tool_calls"])
+
+
+def reached(case: dict, rec: dict) -> bool:
+    """The old server-case rule (until 2026-12-08): one of its servers or tools was reached for, turned on is enough."""
+    return bool(servers_used(rec) & set(case["want"]))
+
+
 def passed(case: dict, rec: dict) -> bool:
     """No-server case: no MCP server turned on, asked for or called, and an answer.  A built-in tool (a shell command
-    to check a prime) is not a miss: that is evidence, and the user accepted it (2026-11-16).  Server case: one of
-    its servers or tools was reached for."""
+    to check a prime) is not a miss: that is evidence, and the user accepted it (2026-11-16).  Server case (since
+    2026-12-08): one of its servers' tools (or a wanted built-in tool) was called, with no placeholder command
+    (`echo ...`, `true`) before it.  Turned on alone passed until then, so a weather case that turned weather on and
+    then ran `true` eight times until the watchdog stopped it counted as a pass (runs of 12-07 and 12-08)."""
     if not case["want"]:
         return not mcp_used(rec) and bool(rec["reply"].strip())
-    return bool(servers_used(rec) & set(case["want"]))
+    return called(case, rec) and placeholders_before_use(case, rec) == 0
 
 
 def report(res: dict) -> str:
     by_id = {c["id"]: c for c in CASES}
-    rows, none_ok, none_n, need_ok, need_n = [], 0, 0, 0, 0
+    rows, none_ok, none_n, need_ok, need_n, need_reached, loops = [], 0, 0, 0, 0, 0, 0
     for cid in dict.fromkeys(r["id"] for r in res["results"]):
         runs = [r for r in res["results"] if r["id"] == cid]
         case = by_id[cid]
         ok = sum(r["ok"] for r in runs)
         if case["want"]:
             need_ok, need_n = need_ok + ok, need_n + len(runs)
+            need_reached += sum(reached(case, r["rec"]) for r in runs)
+            loops += sum(placeholders_before_use(case, r["rec"]) > 0 for r in runs)
         else:
             none_ok, none_n = none_ok + ok, none_n + len(runs)
         used = sorted({s for r in runs for s in servers_used(r["rec"])})
@@ -176,12 +217,16 @@ def report(res: dict) -> str:
         rows.append(f"| {cid} | {case['text'][:60]} | {', '.join(case['want']) or 'none'} | {ok}/{len(runs)} | "
                     f"{', '.join(used) or '-'} | {'; '.join(why) or '-'} | "
                     f"{(sorted(first)[len(first) // 2] if first else '-')} | {sorted(end)[len(end) // 2]} |")
-    stuck = bench.notice_counts([n for r in res["results"] for n in r["rec"].get("notices", [])])
+    notices = [n for r in res["results"] for n in r["rec"].get("notices", [])]
+    stuck = bench.notice_counts(notices)
     head = (f"# Ray tool choice: {res['label']} ({res['started']}, {res['repeat']} run(s) per case)\n\n"
             + (f"- Chat settings: {res['settings']}\n" if res.get("settings") else "")
             + f"- Needs no server: {none_ok}/{none_n} runs stayed without one.\n"
-            f"- Needs a server: {need_ok}/{need_n} runs reached for a right one.\n"
-            f"- Stuck signs: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in stuck.items()) + "\n\n")
+            f"- Needs a server: {need_ok}/{need_n} runs called a right one's tool with no placeholder command first "
+            f"({need_reached}/{need_n} reached for one, the rule until 2026-12-08; {loops} ran placeholder commands "
+            f"before the tool or instead of it).\n"
+            f"- Stuck signs: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in stuck.items())
+            + f", placeholder watchdog {sum(1 for n in notices if PLACEHOLDER_NOTICE.search(n or ''))}\n\n")
     return (head + "| Case | Prompt | Wanted | Passed | Reached for | Why turned on | First text s (median) | "
             "Turn s (median) |\n|---|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n")
 

@@ -529,7 +529,10 @@ class McpRegistry:
         # left only proton on, the next enable of playwright was refused, and the turn looped on echo commands)
         gone_txt = (f" ({', '.join(evicted)} turned off to stay under the tool limit of {self.settings['max_tools']})"
                     if evicted else "")
-        return f"{name} is on{gone_txt}. Its tools are available from your next step: " + ", ".join(
+        # 2026-12-08: "Its tools are available from your next step" made Qwen4 wait for them to appear in the tool list at
+        # the prompt's start, which DL_TOOLS_AT_END never changes: 5 of 48 server cases ran `true` / `echo` instead
+        # (logs/qwen4-placeholder-loops-after-mcp-enable-20261208 in the memory store)
+        return f"{name} is on{gone_txt}. You can call its tools now, the same way you call run_command: " + ", ".join(
             n for n, (s, _) in self.routes.items() if s == name)
 
     def disable(self, name: str, why: str = "") -> str:
@@ -740,7 +743,7 @@ class McpRegistry:
             "name": META_NAME,
             "description": "Turn MCP tool servers on or off, when the user's request needs one (a greeting or a question "
                            "about yourself does not, and neither does one you can answer yourself: arithmetic, general "
-                           "knowledge, wording). Their tools appear from your next step; action \"list\" says what "
+                           "knowledge, wording). Once a server is on, call its tools like run_command; action \"list\" says what "
                            "each server can do. Servers:\n"
                            + "\n".join(lines),
             "parameters": {"type": "object", "properties": {
