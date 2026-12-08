@@ -90,6 +90,27 @@ class ParameterCase(unittest.TestCase):
         self.assertNotIn("CommandLine required", out)
 
 
+class ToolNameAsCommand(unittest.TestCase):
+    """2026-12-08 (tool audit): right after turning solidcraft on, Qwen4 ran `run_command solidcraft_status`, then
+    echoed a made-up status.  A command whose first word is an MCP tool's name is not run; the answer names the tool."""
+
+    class Reg:
+        active = True
+        routes = {"solidcraft__solidcraft_status": ("solidcraft", "solidcraft_status"),
+                  "weather__get_weather": ("weather", "get_weather")}
+
+    def test_tool_names_are_refused_with_the_tool_to_call(self):
+        for cmd in ("solidcraft_status", "solidcraft__solidcraft_status --json", "get_weather; echo ok"):
+            out = cli._tool_as_command({"CommandLine": cmd}, self.Reg())
+            self.assertIn("is not a shell command", out, cmd)
+            self.assertIn("__", out)
+
+    def test_real_commands_and_no_registry_pass(self):
+        for cmd in ("ls -la", "/usr/bin/solidcraft_status", "git status", ""):
+            self.assertEqual(cli._tool_as_command({"CommandLine": cmd}, self.Reg()), "", cmd)
+        self.assertEqual(cli._tool_as_command({"CommandLine": "solidcraft_status"}, None), "")
+
+
 class CutOff(BaseHTTPRequestHandler):
     """First reply: a write_to_file whose arguments stop mid-string (finish_reason length); then plain text."""
 

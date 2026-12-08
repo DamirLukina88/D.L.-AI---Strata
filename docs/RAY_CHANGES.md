@@ -490,6 +490,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Specialist servers used for their topics, 2026-12-08
+
+- **Why:** in the tool audit Ray (Qwen4) answered questions that one of his own servers covers from memory or a web
+  search: 0 of 8 used the server, and four answers were wrong (the DJI Mini 4 Pro "390 g", it is 249 g; STEP "ISO
+  10422", it is ISO 10303; Game Programming Patterns by "Bob Naley", it is Bob Nystrom). Two causes: the `mcp` tool's
+  description told him a question he "can answer yourself: arithmetic, general knowledge, wording" needs no server,
+  and a drone's weight reads like general knowledge; and its server list showed only a category for most of them
+  ("drones: Drones & Regulations"), cut at 48 characters.
+- **Changes:** the `mcp` description now says first that a question whose topic a listed server covers (specs, a
+  code, standard, part, paint, filament or law, live or local data) is answered from that server, not from memory or
+  the web, and then which questions need none (a greeting, a question about himself, arithmetic, a word's meaning,
+  wording). 21 servers got a `short` line in `~/.config/dl-ai/mcp.json` that says what their data is ("drones: DJI
+  drone specs (weight, EASA class, camera) and Croatian/EASA drone rules"); the description grew from 2,118 to about
+  3,400 characters. `weather` and `croatia_live` lines were adjusted once more after the first run: weather's cut line
+  never said "forecast", and a forecast question went to the DHMZ station readings first.
+- **A tool name as a shell command:** in the tool audit, right after turning solidcraft on, Qwen4 ran
+  `run_command solidcraft_status` and then echoed a made-up status line. A `run_command` whose first word is the name
+  of an MCP tool that is on is not run; the answer names the tool to call. The enable message and the late-tool note no
+  longer say "the same way you call run_command"; each tool is "a tool call of its own (not a shell command)".
+- **Bench:** `tools/ray_toolchoice_bench.py` has 10 specialist cases (S1-S10) and reports them on their own line.
+  One run per case on live Qwen4 (2026-12-08): before, no-server 15/15, server 12/12, specialist 2/10, loop guard 3
+  hits; after, 15/15, 12/12, 10/10, 0 hits, and the specialist answers were right (249 g and C0, 4.7 kOhm, ISO 10303).
+  After the weather line, W1 and W7 three times each: 6/6, weather alone 7-21 s (63 s with four servers before).
+- **Checks:** a test for the guard and one for the wording; on an isolated daemon with a stub engine, `get_weather`
+  run as a command was refused with the tool's name and the real `weather__get_weather` call then answered. Ray's fast
+  tests pass (869).
+
 ## Audit of every tool Ray can call, 2026-12-08
 
 - **How:** all 40 MCP servers turned on through Ray's registry (135 tools), one real read-only call of 86 of them
@@ -530,7 +557,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
 - **Checks:** 10 server tests (`tools/test_small_mcp_servers.py`), 2 loop-guard tests, 2 parameter tests; Ray's fast
   tests pass (865). Live, one request per server (Qwen4): 26 of 40 called the right tool with no placeholder, error,
   workaround or loop; Europe PMC was down at the time; the other 13 answered without the server they needed, which
-  is a tool-choice problem (next section).
+  is a tool-choice problem (the section above).
 
 ## Claude as Ray's helper, 2026-12-08
 

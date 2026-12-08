@@ -190,6 +190,18 @@ class Router(unittest.TestCase):
         finally:
             r.close()
 
+    def test_the_meta_tool_sends_topic_questions_to_their_server(self):
+        # 2026-12-08: "neither does one you can answer yourself: ... general knowledge" kept Qwen4 off the specialist
+        # servers (0 of 8 audit questions used them); and "the same way you call run_command" was once read literally
+        meta = self.r.meta_tool()["function"]["description"]
+        self.assertIn("covers the question's topic", meta)
+        self.assertLess(meta.index("covers the question's topic"), meta.index("needs no server"))
+        self.assertNotIn("general knowledge", meta)
+        self.assertIn("never a shell command", meta)
+        said = self.r.handle_meta({"action": "enable", "server": "deepl"})
+        self.assertIn("a tool call of its own (not a shell command)", said)
+        self.assertNotIn("the same way you call run_command", said)
+
     def test_meta_tool_lists_and_enables(self):
         meta = self.r.meta_tool()["function"]
         self.assertEqual(meta["name"], "mcp")

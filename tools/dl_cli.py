@@ -637,6 +637,23 @@ except ImportError:
     )
 
 
+def _tool_as_command(args: dict, registry) -> str:
+    """A run_command whose first word is an MCP tool's name (`solidcraft_status`, `weather__get_weather`): the
+    refusal that names the tool to call, or "".  2026-12-08 (tool audit): right after turning solidcraft on, Qwen4 ran
+    `solidcraft_status` in the shell, then `which solidcraft && echo "SolidCraft CAD Engine Status: ACTIVE"`."""
+    if registry is None or not getattr(registry, "active", False):
+        return ""
+    first = re.split(r"[\s;&|()]", str(args.get("CommandLine") or args.get("command") or "").strip(), maxsplit=1)[0]
+    if not first or "/" in first:
+        return ""
+    names = list(getattr(registry, "routes", {}) or {})
+    hit = next((n for n in names if n == first or n.split("__", 1)[-1] == first), None)
+    if not hit or shutil.which(first):
+        return ""
+    return (f"Error: `{first}` is not a shell command; nothing was run. It is the tool {hit}: call {hit} as a tool "
+            f"call of its own, with its own parameters, not through run_command.")
+
+
 _PARAMS: dict[str, dict[str, str]] = {}
 
 
@@ -712,6 +729,9 @@ def dispatch_dl_tool(name: str, args: dict, workspace: Path, mode: str = "act", 
     elif name == "manage_files":
         return tool_manage_files(args, workspace)
     elif name == "run_command":
+        tool = _tool_as_command(args, registry)
+        if tool:
+            return tool
         # an agent turn's detached command: what it leaves listening on a port is stopped at the end of the request
         bg = (session_context or {}).get("bg_listeners") if "user_text" in (session_context or {}) else None
         if bg is None or not DETACHES.search(str(args.get("CommandLine") or args.get("command") or "")):
@@ -998,7 +1018,8 @@ def _noop_round(tool_calls) -> bool:
 # command guard stopped the request at 8.  At the first such round the tools shown and not called yet move into the
 # header (the next request reads the conversation again once) and a note names them.
 LATE_TOOL_NOTE = ("[D.L. CLI] These tools are in your tool list now: {names}. If the step needs one, call it by its "
-                  "own name, the same way you call run_command. A command that only prints text does nothing.")
+                  "own name as a tool call of its own, not inside run_command. A command that only prints text does "
+                  "nothing.")
 
 
 def uncalled_late_tools(messages: list[dict]) -> list[str]:

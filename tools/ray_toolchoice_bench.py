@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ray_toolchoice_bench.py - does Ray turn on an MCP server only when the request needs one, and then the right one?
 
-    python tools/ray_toolchoice_bench.py run --label before             # every case 3 times, ~40 min on the RX 7600 XT
+    python tools/ray_toolchoice_bench.py run --label before             # every case 3 times, ~55 min on the RX 7600 XT
     python tools/ray_toolchoice_bench.py run --label after --repeat 1 --cases N1,W2
     python tools/ray_toolchoice_bench.py score RUN_DIR                  # re-score a finished run (no model)
     python tools/ray_toolchoice_bench.py compare RUN_DIR_A RUN_DIR_B
@@ -69,6 +69,19 @@ CASES = [
     dict(id="W11", text="Which RFC defines HTTP/2? Look it up, don't answer from memory.", want=("rfc", "exa", "fetch")),
     dict(id="W12", text="How much VRAM does the home server's graphics card have in use right now?",
          want=("get_system_health", "get_engine_status", "run_command", "ray_identity")),
+    # Specialist servers (2026-12-08): questions that read like general knowledge but have a checked answer in one of
+    # Ray's own servers.  The tool audit that day: 0 of 8 used the server; four answers from memory or the web were
+    # wrong (the DJI Mini 4 Pro "390 g", STEP "ISO 10422", Game Programming Patterns by "Bob Naley").
+    dict(id="S1", text="How much does the DJI Mini 4 Pro weigh and what is its EASA class?", want=("drones",)),
+    dict(id="S2", text="What resistance is the SMD resistor code 472?", want=("electronics",)),
+    dict(id="S3", text="What's the T568B Ethernet pinout?", want=("networking",)),
+    dict(id="S4", text="Which Vallejo paint matches Citadel Mephiston Red?", want=("minipaint",)),
+    dict(id="S5", text="What does the G-code M109 do in Klipper?", want=("print3d",)),
+    dict(id="S6", text="What does the STEP CAD format store, and what are AP203 and AP214?", want=("cadmaterials",)),
+    dict(id="S7", text="Explain the observer pattern from Game Programming Patterns.", want=("devstandards",)),
+    dict(id="S8", text="Calculate the exposure for f/2.8, 1/50 s and ISO 400 for 24 fps video.", want=("photovideo",)),
+    dict(id="S9", text="What nozzle and bed temperature does Bambu use for PETG?", want=("print3d",)),
+    dict(id="S10", text="Which vendor owns the MAC address prefix 00:1A:2B?", want=("networking",)),
 ]
 
 ENABLED = re.compile(r"\+([A-Za-z0-9_]+)(?: \(([^)]*)\))?")
@@ -200,12 +213,15 @@ def passed(case: dict, rec: dict) -> bool:
 def report(res: dict) -> str:
     by_id = {c["id"]: c for c in CASES}
     rows, none_ok, none_n, need_ok, need_n, need_reached, loops = [], 0, 0, 0, 0, 0, 0
+    spec_ok, spec_n = 0, 0
     for cid in dict.fromkeys(r["id"] for r in res["results"]):
         runs = [r for r in res["results"] if r["id"] == cid]
         case = by_id[cid]
         ok = sum(r["ok"] for r in runs)
         if case["want"]:
             need_ok, need_n = need_ok + ok, need_n + len(runs)
+            if cid.startswith("S"):
+                spec_ok, spec_n = spec_ok + ok, spec_n + len(runs)
             need_reached += sum(reached(case, r["rec"]) for r in runs)
             loops += sum(placeholders_before_use(case, r["rec"]) > 0 for r in runs)
         else:
@@ -225,7 +241,9 @@ def report(res: dict) -> str:
             f"- Needs a server: {need_ok}/{need_n} runs called a right one's tool with no placeholder command first "
             f"({need_reached}/{need_n} reached for one, the rule until 2026-12-08; {loops} ran placeholder commands "
             f"before the tool or instead of it).\n"
-            f"- Stuck signs: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in stuck.items())
+            + (f"- Of those, specialist servers (S cases): {spec_ok}/{spec_n} used the server instead of memory or "
+               f"the web.\n" if spec_n else "")
+            + f"- Stuck signs: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in stuck.items())
             + f", placeholder watchdog {sum(1 for n in notices if PLACEHOLDER_NOTICE.search(n or ''))}\n\n")
     return (head + "| Case | Prompt | Wanted | Passed | Reached for | Why turned on | First text s (median) | "
             "Turn s (median) |\n|---|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n")

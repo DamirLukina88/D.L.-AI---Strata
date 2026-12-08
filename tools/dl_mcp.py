@@ -532,8 +532,10 @@ class McpRegistry:
         # 2026-12-08: "Its tools are available from your next step" made Qwen4 wait for them to appear in the tool list at
         # the prompt's start, which DL_TOOLS_AT_END never changes: 5 of 48 server cases ran `true` / `echo` instead
         # (logs/qwen4-placeholder-loops-after-mcp-enable-20261208 in the memory store)
-        return f"{name} is on{gone_txt}. You can call its tools now, the same way you call run_command: " + ", ".join(
-            n for n, (s, _) in self.routes.items() if s == name)
+        # 2026-12-08 (tool audit): "the same way you call run_command" was once read literally: Qwen4 ran
+        # `run_command solidcraft_status` and then echoed a made-up status.  Each tool is a call of its own.
+        return (f"{name} is on{gone_txt}. Call its tools now, each as a tool call of its own (not a shell command): "
+                + ", ".join(n for n, (s, _) in self.routes.items() if s == name))
 
     def disable(self, name: str, why: str = "") -> str:
         with self.lock:
@@ -741,10 +743,16 @@ class McpRegistry:
             lines.append(f"- {name}: {entry.short}" + (f" [{bad}]" if bad else ""))
         return {"type": "function", "function": {
             "name": META_NAME,
-            "description": "Turn MCP tool servers on or off, when the user's request needs one (a greeting or a question "
-                           "about yourself does not, and neither does one you can answer yourself: arithmetic, general "
-                           "knowledge, wording). Once a server is on, call its tools like run_command; action \"list\" says what "
-                           "each server can do. Servers:\n"
+            # 2026-12-08: "neither does one you can answer yourself: ... general knowledge" kept Qwen4 off the specialist
+            # servers: 0 of 8 questions their data answers (a drone's weight, a resistor code, a G-code) used them, and
+            # four of the answers from memory or the web were wrong.  Topic first, then the cases that need none.
+            "description": "Turn MCP tool servers on or off. When a server below covers the question's topic (a "
+                           "product's specs, a code, standard, part, paint, filament or law, live or local data), "
+                           "turn it on and answer from it, not from memory or a web search: its data is checked, and "
+                           "remembered specs and codes are often wrong. A greeting, a question about yourself, "
+                           "arithmetic, the meaning of a word or a wording task needs no server. Once a server is on, "
+                           "each of its tools is a tool call of its own (never a shell command); action \"list\" says "
+                           "what each server can do. Servers:\n"
                            + "\n".join(lines),
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["list", "enable", "disable"]},
