@@ -490,6 +490,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Qwen4: a tool turned on mid-conversation goes in the tool list at once, 2026-12-08
+
+- **Why:** asked for tomorrow's weather, Ray turned the weather server on and then ran `true` and `echo ok` eight
+  times until the empty-command guard stopped him, twice in a row. His thinking said "call weather__get_weather"
+  each round; the call he wrote was `run_command`. With `DL_TOOLS_AT_END` (2026-12-07) a tool turned on later is
+  only shown in a `<new_tools>` note at the prompt's end, not in the tool list at its start. Rescored with the
+  bench's new rule, the four Qwen4 tool-choice runs since then had 5 of 48 server cases like this (pubchem twice,
+  rfc, zagreb, weather), every one starting in a round with no thinking. The coder had 0 of 51.
+- **Measured** on the live Qwen4 (RX 7600 XT), replaying the request right after `mcp enable`, 12 times each:
+  the note alone got the new tool called 9/12 (weather) and 4/12 (zagreb); the tool in the header 12/12 and 12/12;
+  a system turn with the tools at the end 12/12 and 10/12. Moving the tool into the header after one wasted round
+  was too late (3/6): the round in the history keeps pulling him back.
+- **Change:** `DL_NEW_TOOLS_IN_HEADER` (a model's profile, on for Qwen4, off by default): a tool shown in a note joins
+  the header at once, so the conversation is read again once per server turned on (about 13 s at 10K tokens,
+  7 s per 5,500 tokens on this card). The enable result and the `mcp` tool no longer say the tools come "from your
+  next step". At the first empty round after an enable, tools shown and not called yet move into the header and a
+  note names them (`DL_LATE_TOOL_RESCUE=0` turns that off).
+- **Bench:** `tools/ray_toolchoice_bench.py` passed a server case once the server was turned on, so the weather
+  case counted as a pass with eight placeholder commands. A server case now passes when a wanted tool was called
+  with no placeholder command first; the report also gives the old count and the empty-command watchdog's hits.
+- **Result** (3 runs per case, an isolated daemon against the live server): before 29/36 server cases (5 with
+  placeholder commands, weather 0/3); after 35/36 (0 with placeholder commands, weather 3/3), no-server cases 45/45.
+  The one miss after is W3 picking the 3D-printer lookup server instead of Home Assistant, as before.
+- **Checks:** 17 new tests (`test_dl_noop_guard.py`, `test_dl_new_tools_in_header.py`,
+  `test_ray_toolchoice_bench.py`); Ray's fast tests pass (835); on an isolated daemon with a stub engine the recovery
+  moved the tool into the header and the next call used it.
+
 ## Antigravity as Ray's helper, 2026-12-08
 
 - **Why:** the DeepSeek helper was slow: V4 Pro took 50-187 s a consult (plan reviews, final reviews, the follow-up
