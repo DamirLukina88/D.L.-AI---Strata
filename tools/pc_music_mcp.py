@@ -339,8 +339,9 @@ def play_music(args: Dict[str, Any]) -> str:
     if err:
         return err
     if not make_it_play(liked=url == LIKED_PAGE):
+        # "Do not call it again" (2026-12-08): one 12-07 conversation called this 7 times after this error
         return ("Error: YouTube Music opened on the PC but didn't start. If it shows 'Sign in', the user must sign in "
-                "once in Ray's music window on the PC.")
+                "once in Ray's music window on the PC. Do not call it again in this request: tell the user.")
     keep_one_page()
     return f"{said} {SHORT_ANSWER}"
 

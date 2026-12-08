@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """croatia_live_mcp.py - Live Croatian road conditions (HAK), official DHMZ observations, fuel prices, and aviation METAR."""
 import gzip
+import datetime
 import json
+from zoneinfo import ZoneInfo
 import re
 import statistics
 import sys
@@ -146,42 +148,68 @@ def get_fuel_and_aviation(airport_icao: str = "LDZA") -> str:
     
     return f"## Zrakoplovni i Cestovni Podaci RH\n\n{metar_text}\n{fuel_text}"
 
-def get_hnb_fx(currency: str = "", amount: float = 1.0) -> str:
-    """Fetch official exchange rates from Croatian National Bank (HNB) and convert amounts."""
-    url = "https://api.hnb.hr/tecajn-eur/v3"
+def _hnb_list(day: str = "") -> list:
+    url = "https://api.hnb.hr/tecajn-eur/v3" + (f"?datum-primjene={day}" if day else "")
+    req = urllib.request.Request(url, headers={"User-Agent": "Strata-Croatia-Live/1.0"})
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return data if isinstance(data, list) else []
+
+
+def get_hnb_fx(currency: str = "", amount: float = 1.0, date: str = "") -> str:
+    """Fetch official exchange rates from Croatian National Bank (HNB) and convert amounts.  The list that applies
+    on `date` (default today, Zagreb time).  HNB publishes each evening the list that applies the next day, and the bare
+    API answers with that newest one: asked for "today's rate" on 2026-12-08 evening it returned 2026-12-09's, and Ray
+    spent 240 s looking for today's in HNB's API.  Tomorrow's list, when out, is named in one line."""
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Strata-Croatia-Live/1.0"})
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            cur = currency.strip().upper()
-            if cur:
-                for row in data:
-                    if row.get("valuta") == cur:
-                        rate_str = row.get("srednji_tecaj", "1").replace(",", ".")
-                        rate = float(rate_str)
-                        converted = amount * rate
-                        inv = amount / rate if rate else 0
-                        return (
-                            f"## HNB Službeni Tečaj: EUR / {cur}\n"
-                            f"- **Datum primjene:** {row.get('datum_primjene')}\n"
-                            f"- **Srednji tečaj HNB-a:** 1 EUR = **{rate:.4f} {cur}**\n"
-                            f"- **Kupovni tečaj:** {row.get('kupovni_tecaj')} | **Prodajni tečaj:** {row.get('prodajni_tecaj')}\n\n"
-                            f"### Izračun iznosa:\n"
-                            f"- **{amount:.2f} EUR** = **{converted:.2f} {cur}**\n"
-                            f"- **{amount:.2f} {cur}** = **{inv:.2f} EUR**\n\n"
-                            f"*Izvor: Službena tečajna lista Hrvatske narodne banke (api.hnb.hr).*"
-                        )
-                return f"Valuta '{currency}' nije pronađena na HNB listi. Podržane valute: {', '.join(r.get('valuta') for r in data)}."
-            
-            lines = [
-                "## Službena Tečajna Lista Hrvatske Narodne Banke (HNB)",
-                f"**Datum primjene:** {data[0].get('datum_primjene')}\n"
-            ]
-            for r in data:
-                v = r.get("valuta")
-                lines.append(f"- **1 EUR = {r.get('srednji_tecaj')} {v}** (kupovni: {r.get('kupovni_tecaj')}, prodajni: {r.get('prodajni_tecaj')})")
-            lines.append("\n*Savjet: Za konverziju navedite valutu i iznos (npr. `currency='USD', amount=150`).*")
-            return "\n".join(lines)
+        today = datetime.datetime.now(ZoneInfo("Europe/Zagreb")).date().isoformat()
+    except Exception:
+        today = datetime.date.today().isoformat()
+    day = (date or "").strip() or today
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        return "HNB error: `date` must look like 2026-12-08."
+    try:
+        data = _hnb_list(day) or _hnb_list()      # no list for that day (too far ahead): the newest one
+        newer = []
+        if day == today:
+            try:
+                latest = _hnb_list()
+                if latest and latest[0].get("datum_primjene", "") > day:
+                    newer = latest
+            except Exception:
+                pass
+        cur = currency.strip().upper()
+        if cur:
+            for row in data:
+                if row.get("valuta") == cur:
+                    rate_str = row.get("srednji_tecaj", "1").replace(",", ".")
+                    rate = float(rate_str)
+                    converted = amount * rate
+                    inv = amount / rate if rate else 0
+                    return (
+                        f"## HNB Službeni Tečaj: EUR / {cur}\n"
+                        f"- **Datum primjene:** {row.get('datum_primjene')}\n"
+                        f"- **Srednji tečaj HNB-a:** 1 EUR = **{rate:.4f} {cur}**\n"
+                        f"- **Kupovni tečaj:** {row.get('kupovni_tecaj')} | **Prodajni tečaj:** {row.get('prodajni_tecaj')}\n\n"
+                        f"### Izračun iznosa:\n"
+                        f"- **{amount:.2f} EUR** = **{converted:.2f} {cur}**\n"
+                        f"- **{amount:.2f} {cur}** = **{inv:.2f} EUR**\n\n"
+                        + "".join(f"- **Sutrašnja lista ({n.get('datum_primjene')}), već objavljena:** 1 EUR = "
+                                  f"{float(n.get('srednji_tecaj', '0').replace(',', '.')):.4f} {cur}\n\n"
+                                  for n in newer if n.get("valuta") == cur)
+                        + f"*Izvor: Službena tečajna lista Hrvatske narodne banke (api.hnb.hr).*"
+                    )
+            return f"Valuta '{currency}' nije pronađena na HNB listi. Podržane valute: {', '.join(r.get('valuta') for r in data)}."
+        
+        lines = [
+            "## Službena Tečajna Lista Hrvatske Narodne Banke (HNB)",
+            f"**Datum primjene:** {data[0].get('datum_primjene')}\n"
+        ]
+        for r in data:
+            v = r.get("valuta")
+            lines.append(f"- **1 EUR = {r.get('srednji_tecaj')} {v}** (kupovni: {r.get('kupovni_tecaj')}, prodajni: {r.get('prodajni_tecaj')})")
+        lines.append("\n*Savjet: Za konverziju navedite valutu i iznos (npr. `currency='USD', amount=150`).*")
+        return "\n".join(lines)
     except Exception as e:
         return f"Greška pri dohvaćanju HNB tečaja: {e}"
 
@@ -328,7 +356,8 @@ def main():
                         "type": "object",
                         "properties": {
                             "currency": {"type": "string", "description": "Currency code to look up/convert (e.g. 'USD', 'BAM', 'CHF', 'GBP'). Leave empty for full table."},
-                            "amount": {"type": "number", "default": 1.0, "description": "Amount to convert (default 1.0)"}
+                            "amount": {"type": "number", "default": 1.0, "description": "Amount to convert (default 1.0)"},
+                            "date": {"type": "string", "description": "Optional day the rate applies, YYYY-MM-DD (default today)"}
                         },
                         "required": []
                     }
@@ -351,7 +380,7 @@ def main():
             elif name == "croatia_fuel_and_aviation":
                 ans = get_fuel_and_aviation(args.get("airport_icao", "LDZA"))
             elif name == "hnb_exchange_rates":
-                ans = get_hnb_fx(args.get("currency", ""), float(args.get("amount", 1.0)))
+                ans = get_hnb_fx(args.get("currency", ""), float(args.get("amount", 1.0)), str(args.get("date", "") or ""))
             elif name == "croatia_holidays_and_sundays":
                 ans = get_holidays_and_sundays(args.get("query", ""))
             else:

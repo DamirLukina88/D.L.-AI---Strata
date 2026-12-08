@@ -40,9 +40,19 @@ def convert_paint(query: str, target_brand: str = "") -> str:
             if q in p.get("name", "").lower():
                 match = p
                 break
-    
     if not match:
-        return f"Paint '{query}' not found in the 3,340-paint database."
+        # the brand named too ("Citadel Mephiston Red", "Vallejo Model Color Flat Red"), or the words in another
+        # order: every word in the brand, range and name (2026-12-08: "Citadel Mephiston Red" was "not found")
+        words = q.replace("-", " ").split()
+        for p in PAINTS:
+            full = f"{p.get('brand', '')} {p.get('range', '')} {p.get('name', '')}".lower().replace("-", " ")
+            if words and all(w in full.split() or w in full for w in words):
+                match = p
+                break
+
+    if not match:
+        return (f"Paint '{query}' not found in the 3,340-paint database. Try the paint's name alone (e.g. "
+                f"'Mephiston Red') or its code.")
     
     source_brand = match.get("brand")
     source_name = match.get("name")
@@ -121,6 +131,55 @@ def airbrush_guide(paint_type: str = "acrylic") -> str:
     return "Airbrush guide available for: acrylic, contrast, varnish, primer."
 
 TECHNIQUES = {
+    "drybrush": (
+        "## Drybrushing\n"
+        "1. **Brush:** An old or dedicated soft, flat drybrush; it wears out fast.\n"
+        "2. **Load and unload:** Dip only the tip, then wipe almost all of the paint off on a paper towel until the "
+        "strokes leave just a faint dust of colour.\n"
+        "3. **Stroke:** Light, quick strokes across raised detail (fur, chainmail, rocks, edges); the paint catches only "
+        "the high points.\n"
+        "4. **Build up:** Two or three passes, each lighter in colour and lighter in pressure, rather than one heavy one.\n"
+        "- **Best on:** textured surfaces, terrain, bases. On smooth armour panels it leaves a chalky look; edge "
+        "highlight those instead."
+    ),
+    "wash": (
+        "## Washing / Shading\n"
+        "- **What:** A thin, pigment-heavy paint (Citadel Shade, Army Painter Wash, Vallejo Wash) that runs into "
+        "recesses.\n"
+        "- **All-over wash:** Brush it over the whole area, then pull pooling away from flat surfaces so it does not "
+        "dry as tide marks.\n"
+        "- **Recess shade (pin wash):** Only into the lines and creases, for a cleaner look.\n"
+        "- **Dry fully** (about 15-30 min) before layering over it; reapply the base colour on raised areas afterwards "
+        "to restore brightness."
+    ),
+    "layering": (
+        "## Layering\n"
+        "- **Dilution:** Thin paint to milk consistency (about 1:1 paint to water).\n"
+        "- **Method:** Each layer a step lighter, painted on a smaller area than the one before, so the darker layers "
+        "stay visible in the recesses.\n"
+        "- **Coats:** Two thin coats beat one thick coat; thick paint hides detail."
+    ),
+    "edge highlight": (
+        "## Edge Highlighting\n"
+        "- **Brush:** A fine brush with a good point; use the side of the bristles, not the tip, along the edge.\n"
+        "- **Paint:** A clearly lighter tone than the base, thinned a little so it flows but does not run.\n"
+        "- **Where:** Only on edges where light would catch: top edges of armour panels, weapon edges, rims.\n"
+        "- **Second highlight:** An even lighter tone on the sharpest corners and points only."
+    ),
+    "wet blending": (
+        "## Wet Blending\n"
+        "- **Idea:** Two colours mixed on the model while both are still wet, for a smooth transition.\n"
+        "- **Method:** Paint the dark colour, immediately paint the light colour next to it, and work the border "
+        "between them with a clean damp brush.\n"
+        "- **Time:** Acrylics dry fast; add a drop of drying retarder and work small areas."
+    ),
+    "zenithal": (
+        "## Zenithal Priming\n"
+        "1. **Black** primer over the whole model.\n"
+        "2. **Grey** from about 45 degrees above.\n"
+        "3. **White** straight from above, short bursts.\n"
+        "- **Result:** A value map of where light falls; thin or contrast paints over it shade themselves."
+    ),
     "slapchop": (
         "## Slapchop / Underpainting Technique\n"
         "1. **Prime:** Solid Matte Black (rattle can or airbrush).\n"
@@ -152,10 +211,23 @@ TECHNIQUES = {
 
 def technique_guide(name: str) -> str:
     key = name.lower().strip()
-    for k, v in TECHNIQUES.items():
-        if k in key or key in k:
-            return v
-    return f"Technique '{name}' not found. Available: slapchop, glazing, nmm, pin wash."
+    if key in TECHNIQUES:
+        return TECHNIQUES[key]
+    def norm(t: str) -> str:              # "slap chop" = "slapchop", "glaze" = "glazing", "drybrushing" = "drybrush"
+        t = t.replace(" ", "").replace("-", "")
+        for end in ("ing", "es", "e", "s"):
+            if t.endswith(end) and len(t) > len(end) + 3:
+                return t[:-len(end)]
+        return t
+    for k in TECHNIQUES:                 # the same name, spelled another way
+        if norm(k) == norm(key):
+            return TECHNIQUES[k]
+    # the longest name that matches, so "pin wash" is not taken for "wash"
+    for k in sorted(TECHNIQUES, key=len, reverse=True):
+        nk, nq = norm(k), norm(key)
+        if k in key or (key and key in k) or (nq and (nk in nq or nq in nk)):
+            return TECHNIQUES[k]
+    return f"Technique '{name}' not found. Available: {', '.join(TECHNIQUES)}."
 
 FACTION_RECIPES = {
     "ultramarines": "Prime: Macragge Blue spray. Base: Macragge Blue. Shade: Nuln Oil (recess only). Highlight 1: Calgar Blue. Highlight 2: Fenrisian Grey (sharp corners). Gold trim: Retributor Armour shaded with Reikland Fleshshade, highlighted with Liberator Gold.",

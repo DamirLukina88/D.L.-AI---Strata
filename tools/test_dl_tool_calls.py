@@ -67,6 +67,29 @@ class ToolNames(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------------------------------- bad JSON
+class ParameterCase(unittest.TestCase):
+    """2026-12-08: {"commandline": ...} got "Error: CommandLine required"; the name is mapped to the schema's, and
+    before the checks, so a gate that reads args["CommandLine"] still sees the command."""
+
+    def test_names_are_mapped_for_built_ins_only(self):
+        self.assertEqual(cli.canonical_args("run_command", {"commandline": "ls", "cwd": "sub"}),
+                         {"CommandLine": "ls", "Cwd": "sub"})
+        self.assertEqual(cli.canonical_args("run_command", {"command_line": "ls"}), {"CommandLine": "ls"})
+        self.assertEqual(cli.canonical_args("weather__get_weather", {"Location": "x"}), {"Location": "x"})
+        both = {"CommandLine": "ls", "commandline": "rm x"}      # the real name wins; nothing is overwritten
+        self.assertEqual(cli.canonical_args("run_command", both), both)
+
+    def test_a_lowercase_command_still_meets_the_approval_card(self):
+        ws = Path(tempfile.mkdtemp())
+        cards = []
+        ctx = {"approve": lambda kind, summary, reason: cards.append(summary) or False, "yolo": False}
+        out = cli.dispatch_dl_tool("run_command", {"commandline": "rm -rf /etc/dl-ai-test-nothing"}, ws,
+                                   session_context=ctx)
+        self.assertTrue(cards, out)
+        self.assertTrue(out.startswith("Denied by user"), out)
+        self.assertNotIn("CommandLine required", out)
+
+
 class CutOff(BaseHTTPRequestHandler):
     """First reply: a write_to_file whose arguments stop mid-string (finish_reason length); then plain text."""
 

@@ -637,7 +637,39 @@ except ImportError:
     )
 
 
+_PARAMS: dict[str, dict[str, str]] = {}
+
+
+def canonical_args(name: str, args):
+    """A built-in tool's parameter written in another case or with underscores ("commandline", "command_line" for
+    CommandLine; "cwd" for Cwd) under the schema's own name.  Done before any check reads the arguments: Qwen3.8 sent
+    {"commandline": ...} and got "Error: CommandLine required" (4 saved conversations, 2026-12-08), and a gate that
+    read args["CommandLine"] after a later rename would have let the command through unchecked.  MCP tools are left
+    alone: their registry names the right parameters itself."""
+    if not isinstance(args, dict) or not args:
+        return args
+    if not _PARAMS:
+        try:
+            from .dl_tools_schema import DL_TOOLS as _all, DL_PLAN_TOOLS as _plan
+        except ImportError:
+            from dl_tools_schema import DL_TOOLS as _all, DL_PLAN_TOOLS as _plan
+        for t in list(_all) + list(_plan):
+            fn = t.get("function") or {}
+            for prop in (fn.get("parameters") or {}).get("properties") or {}:
+                _PARAMS.setdefault(fn.get("name", ""), {})[prop.lower().replace("_", "")] = prop
+    props = _PARAMS.get(name)
+    if not props:
+        return args
+    out = dict(args)
+    for key in list(args):
+        canon = props.get(str(key).lower().replace("_", ""))
+        if canon and canon != key and canon not in out:
+            out[canon] = out.pop(key)
+    return out
+
+
 def dispatch_dl_tool(name: str, args: dict, workspace: Path, mode: str = "act", session_context: dict | None = None) -> str:
+    args = canonical_args(name, args)          # before every check below reads them
     if mode == "plan" and name in ("write_to_file", "replace_file_content", "manage_files"):
         return "Error: [PLAN MODE] File modifications are disabled. Research the codebase and present your implementation plan for approval before executing."
     refused = agent_boundary(name, args, workspace, session_context)
@@ -1374,6 +1406,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
                 args = json.loads(raw_args or "{}")
                 if not isinstance(args, dict):
                     raise ValueError(f"expected a JSON object, got {type(args).__name__}")
+                args = canonical_args(fn_name, args)
             except Exception as e:
                 args = {}
                 bad_args = (f"Error: the arguments of this {fn_name} call are not valid JSON ({e}); nothing was run. "

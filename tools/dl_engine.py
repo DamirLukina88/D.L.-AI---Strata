@@ -49,6 +49,18 @@ LOOP_CHECK_EVERY = 3000         # chars of new thinking between two checks
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
+# A loop of short sentences, which LOOP_RULES never count (shorter than 30 chars): Qwen4 filled its thinking with
+# "Hmm, hmm, hmm. Hmm, hmm." until the thinking budget, e.g. 40,174 chars in the 2026-12-08 Stackfall bench and the
+# osv case of that day's tool-choice bench (240 s, no answer).  Words of letters only (a 0/1 grid is not a loop) in the
+# latest window: at least LOOP_WORDS_MIN of them and at most LOOP_WORDS_DISTINCT different ones, in at most
+# LOOP_SENTENCES_DISTINCT different sentences (an enumeration such as "Step 7: check item 7." has few words but every
+# sentence differs).  Checked on the 691 saved thinking blocks over 3,000 chars (2026-12-08): flags 8, all loops with
+# 3-8 different sentences (7 "hmm" loops the sentence rules missed); the closest block not flagged that is not a loop
+# has 31 different words.
+LOOP_WORDS_WINDOW, LOOP_WORDS_MIN, LOOP_WORDS_DISTINCT, LOOP_SENTENCES_DISTINCT = 3000, 150, 12, 12
+_WORD = re.compile(r"[^\W\d_]{2,}")
+
+
 def thinking_loops(text: str) -> str | None:
     """The sentence the thinking keeps repeating, or None."""
     for window, shortest, repeats in LOOP_RULES:
@@ -60,6 +72,12 @@ def thinking_loops(text: str) -> str | None:
             counts[sent] = counts.get(sent, 0) + 1
             if counts[sent] >= repeats:
                 return sent
+    tail = text[-LOOP_WORDS_WINDOW:]
+    words = _WORD.findall(tail.lower())
+    if len(words) >= LOOP_WORDS_MIN and len(set(words)) <= LOOP_WORDS_DISTINCT:
+        sentences = [s.strip() for s in _SENTENCE.split(tail) if s.strip()]
+        if sentences and len(set(sentences)) <= LOOP_SENTENCES_DISTINCT:
+            return sentences[-1][:120]
     return None
 
 

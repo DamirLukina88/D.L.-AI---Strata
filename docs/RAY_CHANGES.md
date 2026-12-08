@@ -490,6 +490,48 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Audit of every tool Ray can call, 2026-12-08
+
+- **How:** all 40 MCP servers turned on through Ray's registry (135 tools), one real read-only call of 86 of them
+  (nothing that sends, writes, plays or switches), the failed calls of every saved conversation since 2026-11-25
+  counted per tool, and one live request per server through Ray on Qwen4 (cards refused).
+- **Broken or wrong, fixed:**
+  - `europepmc`: both tools failed on every call ("Failed to spawn"): they ran a script of an Antigravity plugin that
+    was renamed and then uninstalled. The server now calls Europe PMC's REST API itself (standard library), lists
+    which results have open-access full text, and reads the full text from its XML. Europe PMC itself answered 503 or
+    timed out now and then that evening: a 5xx or a timeout is tried once more, then the answer says the service is
+    down and not to retry.
+  - `rfc`: every non-digit was stripped from the number, so "HTTP/2" fetched RFC 2 (a 1969 memo). A number ("9113",
+    "RFC 9113") is fetched; other words search RFC titles in the IETF datatracker ("HTTP/2": RFC 9113 and 7540).
+  - `zagreb` bikes: 3 of 3 real calls failed with "Too Many Requests": `api.nextbike.net/maps/` is a redirect limited
+    to one request a second per address. The tool calls `maps2.nextbike.net` directly; station names match without
+    diacritics, and a place with no station of its name gets the three closest stations with distances.
+  - `croatia_live` exchange rates: asked for today's rate in the evening, the tool gave the next day's list (HNB
+    publishes it the evening before), and Ray spent 240 s looking for today's in HNB's API. It now gives the list that
+    applies today (or on `date`), and names tomorrow's in one line when it is out.
+  - `pubchem`: SMILES was always `N/A` (PubChem renamed the property). `print3d`: the standard G-codes (M104, M109,
+    G28), the examples in its own description, were "not found": they are list lines in Klipper's document, not
+    headings. `minipaint`: "Citadel Mephiston Red" was not found (brand and name together), "pin wash" could match
+    "wash", and the technique guide had no drybrushing, washing, layering, edge highlighting, wet blending or
+    zenithal priming.
+  - Built-in tools: a parameter written in another case (`commandline` for `CommandLine`, 4 saved conversations)
+    was "Error: CommandLine required"; it is now mapped to the schema's name before any check reads the arguments.
+  - `pc_music`: a play that does not start (YouTube Music window not signed in) now tells Ray not to call it again in
+    the request; one conversation had called it 7 times.
+- **Thinking-loop guard:** it never caught loops of short sentences ("Hmm, hmm, hmm. Hmm, hmm."): the sentence rules
+  count only sentences of 30 characters or more. Qwen4 ran such loops until the thinking budget (40,174 characters in
+  the Stackfall bench, 240 s with no answer in the tool-choice bench's osv case). A third rule: in the latest 3,000
+  characters, at least 150 words of letters, at most 12 different ones, in at most 12 different sentences. On the 691
+  saved thinking blocks over 3,000 characters it flags 7 more, all loops (38 with the old rules); a grid of digits or
+  an enumeration ("Item 7: ok.") is not flagged.
+- **Checked and left:** `homeassistant` template errors (4 of 12) are Ray's Jinja mistakes, with clear errors;
+  `zagreb_pharmacies` data is from zagreb.hr as of 2025-10-20 (the page did not answer from here; the answer says the
+  date). The YouTube Music window needs the user's sign-in.
+- **Checks:** 10 server tests (`tools/test_small_mcp_servers.py`), 2 loop-guard tests, 2 parameter tests; Ray's fast
+  tests pass (865). Live, one request per server (Qwen4): 26 of 40 called the right tool with no placeholder, error,
+  workaround or loop; Europe PMC was down at the time; the other 13 answered without the server they needed, which
+  is a tool-choice problem (next section).
+
 ## Claude as Ray's helper, 2026-12-08
 
 - **Why:** the user wanted Anthropic's Claude as a second helper next to Antigravity, through the Claude Code CLI

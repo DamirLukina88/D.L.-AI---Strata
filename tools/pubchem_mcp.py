@@ -8,7 +8,7 @@ import urllib.parse
 def lookup_compound(name: str) -> str:
     try:
         encoded = urllib.parse.quote(name)
-        url = f"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/{encoded}/property/MolecularFormula,MolecularWeight,CanonicalSMILES,IUPACName,InChIKey/JSON"
+        url = f"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/{encoded}/property/MolecularFormula,MolecularWeight,SMILES,ConnectivitySMILES,CanonicalSMILES,IUPACName,InChIKey/JSON"
         req = urllib.request.Request(url, headers={"User-Agent": "DL-AI-Strata/1.0"})
         with urllib.request.urlopen(req, timeout=12) as r:
             data = json.loads(r.read().decode("utf-8"))
@@ -20,7 +20,8 @@ def lookup_compound(name: str) -> str:
         cid = p.get("CID")
         formula = p.get("MolecularFormula", "N/A")
         mw = p.get("MolecularWeight", "N/A")
-        smiles = p.get("CanonicalSMILES", "N/A")
+        # PubChem renamed CanonicalSMILES to SMILES / ConnectivitySMILES (2025); the old name now comes back empty
+        smiles = p.get("SMILES") or p.get("ConnectivitySMILES") or p.get("CanonicalSMILES") or "N/A"
         iupac = p.get("IUPACName", "N/A")
         inchikey = p.get("InChIKey", "N/A")
         pubchem_url = f"https://pubchem.ncbi.nlm.nih.gov/compound/{cid}"

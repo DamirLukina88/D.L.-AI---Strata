@@ -6,6 +6,8 @@ import re
 import html
 import unicodedata
 import urllib.request
+import urllib.parse
+import math
 
 # Endpoints as ZET's GTFS timetable feed names them (routes.txt, feed version 000397, valid from 2026-10-21).
 # 31-34 are the night lines.
@@ -102,9 +104,26 @@ def get_zet_transit(query: str = "") -> str:
         return f"## Rezultati pretrage ZET linija za '{query}':\n" + "\n".join(matches) + "\n" + live_news
     return f"Nije pronađena ZET linija za pojam '{query}'. Linije: {', '.join(ZET_TRAM_LINES)} (31-34 noćne).\n{live_news}"
 
+def _geocode_zagreb(place: str):
+    """(lat, lng, display name) of a place in Zagreb from OpenStreetMap's Nominatim, or None."""
+    try:
+        url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+            {"q": f"{place}, Zagreb", "format": "json", "limit": 1, "countrycodes": "hr"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Strata-Zagreb-MCP/1.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            hits = json.loads(resp.read().decode("utf-8"))
+        if hits:
+            return float(hits[0]["lat"]), float(hits[0]["lon"]), hits[0].get("display_name", place)
+    except Exception:
+        pass
+    return None
+
+
 def get_bajs_bikes(query: str = "") -> str:
     """Fetch real-time bike availability and free racks across all 200 BAJS / Nextbike stations in Zagreb."""
-    url = "https://api.nextbike.net/maps/nextbike-live.json?city=1172"
+    # maps2 directly: api.nextbike.net/maps/... is a redirect limited to 1 request a second per IP, and answers 429 with
+    # "query the /maps redirect target directly" (2026-12-08)
+    url = "https://maps2.nextbike.net/maps/nextbike-live.json?city=1172"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Strata-Zagreb-MCP/1.0"})
         with urllib.request.urlopen(req, timeout=6) as resp:
@@ -116,8 +135,25 @@ def get_bajs_bikes(query: str = "") -> str:
             matches = []
             for p in places:
                 name = p.get("name", "")
-                if not q or q in name.lower():
+                if not q or q in name.lower() or _fold(q) in _fold(name):
                     matches.append(p)
+            similar = False
+            if q and not matches:           # no station by that name: the ones sharing a word with it
+                words = [w for w in re.split(r"[^\w]+", _fold(q)) if len(w) >= 4 and w not in ("trg", "ulica")]
+                matches = [p for p in places if any(w in _fold(p.get("name", "")) for w in words)]
+                similar = bool(matches)
+            near = None
+            if q and not matches:           # a place, not a station: the three closest stations to it
+                near = _geocode_zagreb(query)
+                if near:
+                    lat0, lng0 = near[0], near[1]
+                    def dist_m(p):
+                        dy = (float(p.get("lat", 0)) - lat0) * 111_320
+                        dx = (float(p.get("lng", 0)) - lng0) * 111_320 * math.cos(math.radians(lat0))
+                        return math.hypot(dx, dy)
+                    matches = sorted(places, key=dist_m)[:3]
+                    for p in matches:
+                        p["_dist"] = dist_m(p)
             
             lines = [
                 f"## BAJS Zagreb (Nextbike) Stanje Bicikala uživo",
@@ -125,7 +161,11 @@ def get_bajs_bikes(query: str = "") -> str:
                 f"- **Ukupno raspoloživih bicikala u sustavu:** {total_bikes}\n"
             ]
             
-            if q:
+            if q and near:
+                lines.append(f"### Nema postaje s imenom '{query}'; najbliže postaje ({near[2][:80]}):")
+            elif q and similar:
+                lines.append(f"### Nema postaje s imenom '{query}'; postaje sa sličnim imenom ({len(matches)}):")
+            elif q:
                 lines.append(f"### Pronađene postaje za pojam '{query}' ({len(matches)} postaja):")
             else:
                 lines.append("### Istaknute postaje u središtu grada:")
@@ -137,7 +177,8 @@ def get_bajs_bikes(query: str = "") -> str:
                 name = p.get("name", "")
                 bikes = p.get("bikes", 0)
                 racks = p.get("free_racks", 0)
-                lines.append(f"- **{name}:** {bikes} bicikala slobodno | {racks} slobodnih stalaka")
+                far = f" | {p['_dist']:.0f} m" if "_dist" in p else ""
+                lines.append(f"- **{name}:** {bikes} bicikala slobodno | {racks} slobodnih stalaka{far}")
             
             lines.append("\n*Podaci se osvježavaju u stvarnom vremenu izravno iz službenog Nextbike GBFS sustava za Grad Zagreb.*")
             return "\n".join(lines)

@@ -23,6 +23,18 @@ def lookup_gcode(code: str) -> str:
         if match:
             return f"## G-code / Macro: {c}\n\n{match.group(1)}\n{match.group(2)[:2000]}\n\n**Source:** Klipper G-Codes Official Documentation"
         
+        # The standard G-codes (G0-G92, M104, M109, M140, ...) are bullet lines, not headings:
+        # "- Set extruder temperature: `M104 [T<index>] [S<temperature>]`" plus indented notes.  Until 2026-12-08 only
+        # headings were searched, so M104 and M109, the examples in this tool's own description, were "not found".
+        bullet = re.compile(rf"^- ([^\n]*?):\s*`({re.escape(c)}(?:\s[^`]*)?)`[^\n]*\n((?:[ \t]+[^\n]*\n)*)",
+                            re.MULTILINE | re.IGNORECASE)
+        found = list(bullet.finditer(text))
+        if found:
+            parts = [f"- **{m.group(1)}:** `{m.group(2)}`" + (f"\n{m.group(3).rstrip()}" if m.group(3).strip() else "")
+                     for m in found]
+            return (f"## G-code: {c}\n\n" + "\n".join(parts)[:2000]
+                    + "\n\n**Source:** Klipper G-Codes Official Documentation (standard G-code commands)")
+
         # Fallback to RepRap wiki summary
         return f"G-code `{c}` not found in Klipper primary reference. Standard RepRap reference link: https://reprap.org/wiki/G-code#{c}"
     except Exception as e:

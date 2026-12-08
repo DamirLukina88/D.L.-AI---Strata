@@ -445,6 +445,18 @@ class LoopGuard(unittest.TestCase):
         text = " ".join(f"Step {i}: check the value of item number {i} against the table." for i in range(400))
         self.assertIsNone(cli.thinking_loops(text))
 
+    def test_detects_a_loop_of_short_sentences(self):
+        # 2026-12-08: Qwen4 thought "Hmm, hmm, hmm. Hmm, hmm." until the thinking budget; every sentence is under the
+        # 30 characters LOOP_RULES count
+        loop = "Hmm, hmm, hmm, hmm, hmm. Hmm, hmm. Hmm, hmm, hmm, hmm, hmm, hmm. Hmm. OK. Hmm.\n\n" * 60
+        self.assertIsNotNone(cli.thinking_loops("Let me check the osv result against the version. " + loop))
+
+    def test_a_grid_or_an_enumeration_is_not_a_short_loop(self):
+        grid = "\n".join(" ".join("1" if (r + c) % 3 else "0" for c in range(10)) for r in range(200))
+        self.assertIsNone(cli.thinking_loops("The board after the drop:\n" + grid))
+        items = " ".join(f"Item {i}: ok. Item {i}: next." for i in range(300))
+        self.assertIsNone(cli.thinking_loops(items))
+
     def test_loop_is_dropped_and_retried(self):
         replies = iter([{**reply(""), "finish_reason": "loop", "reasoning": "x" * 50, "loop_sentence": "again."},
                         reply("done")])
