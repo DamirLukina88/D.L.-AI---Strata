@@ -506,6 +506,10 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   On an isolated daemon with a stub engine, Ray turned the server on, listed, uploaded a workspace file after a card,
   was refused an upload from outside the workspace, and a denied `share` card stopped the invitation. Ray's prompt
   and identity text name Proton Drive instead of Gmail and Google Drive.
+- **Live (Qwen4-35B-A3B Compact, RX 7600 XT):** in a new session, "Which folders are at the top of My files in my
+  Proton Drive?" made Ray turn `protondrive` on himself and call `list_files` for folders only; answer after 10.6 s
+  (the listing itself 1.7 s). Tool-choice bench, one run per case: 15/15 cases that need no server stayed without one
+  and 12/12 that need one reached a right one, the same as the last Qwen4 run (2026-12-07); loop guard hits 1 -> 0.
 
 ## Community benchmark, 2026-11-01
 
