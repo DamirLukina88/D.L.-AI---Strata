@@ -484,14 +484,14 @@ GROUPS = {"all": ["tetris", "bugfix", "crc32c"], "quick": ["bugfix", "roman", "i
 
 # ---------------------------------------------------------------------------------------------------- generic metrics
 # The daemon's notices that tell how a turn went when it got stuck (dl_cli.py's loop guard and lean raise, dl_advisor's
-# DeepSeek or Antigravity helper and dl_finish's review).  Counted per run so a sampling or prompt change can be
+# DeepSeek, Antigravity or Claude helper and dl_finish's review).  Counted per run so a sampling or prompt change can be
 # compared on them.
 NOTICE_KINDS = (
     ("loop_guard_hits", re.compile(r"^Loop guard:")),
     ("thinking_raised", re.compile(r"^Thinking on high for the next")),
-    ("deepseek_asked", re.compile(r"^Asking (DeepSeek|Antigravity) for help")),
-    ("deepseek_failed", re.compile(r"^(DeepSeek|Antigravity) helper failed")),
-    ("deepseek_reviews", re.compile(r"^Final review by (DeepSeek|Antigravity)")),
+    ("deepseek_asked", re.compile(r"^Asking (DeepSeek|Antigravity|Claude) for help")),
+    ("deepseek_failed", re.compile(r"^(DeepSeek|Antigravity|Claude) helper failed")),
+    ("deepseek_reviews", re.compile(r"^Final review by (DeepSeek|Antigravity|Claude)")),
 )
 
 

@@ -1499,7 +1499,7 @@ HELP = """Modes
 Tools and jobs
 /mcp [on|off N]   On-demand tools: Home Assistant, web search (Exa), Context7, Fetch, DeepL, browser,
                   Proton Mail, Proton Drive, schedule, DeepSeek cloud reasoning, Antigravity
-                  (Google Gemini helper), Europe PMC,
+                  (Google Gemini helper), Claude (Anthropic helper), Europe PMC,
                   arXiv preprints, Wikipedia, OSV vulnerabilities, PubChem, IETF RFC, OpenAlex,
                   OpenStreetMap, ClinicalTrials.gov, Open Targets, Reactome, Modern Web, 3D printing
                   (Klipper & Bambu/Prusa filaments), CAD & materials, Game patterns, Croatian & EU laws,

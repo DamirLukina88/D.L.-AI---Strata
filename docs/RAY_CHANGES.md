@@ -490,6 +490,37 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Claude as Ray's helper, 2026-12-08
+
+- **Why:** the user wanted Anthropic's Claude as a second helper next to Antigravity, through the Claude Code CLI
+  already signed in on this PC (the user's subscription, no API key): Sonnet for quick help, Opus for hard help and
+  reviews.
+- **The tool:** a new built-in server, `claude` (`tools/dl_claude.py`), with `ask_easy` (`claude-sonnet-5-5`, low
+  effort) and `ask_hard` (`claude-opus-5-5`, high effort); `DL_CLAUDE_EASY_MODEL`, `DL_CLAUDE_EASY_EFFORT`,
+  `DL_CLAUDE_HARD_MODEL`, `DL_CLAUDE_HARD_EFFORT`, `DL_CLAUDE_TIMEOUT` (300 s) and `DL_CLAUDE_BIN` change them. Each
+  call runs one `claude -p` in a new empty folder with every tool off (`--tools ""`), no MCP servers
+  (`--strict-mcp-config`), no user or local settings (so no hooks) and no saved session: Claude cannot read files, run
+  commands or browse, and sees only the text sent. Every call shows a card with the whole question and Anthropic's
+  name outside YOLO, none in YOLO. A signed-out CLI answers with the steps for the user (`claude setup-token`, the
+  token as `CLAUDE_CODE_OAUTH_TOKEN` in `~/.config/dl-ai/secrets.env`); there is no sign-in tool. `mcp.json` entry
+  `claude`, turned on by the words "claude" and "anthropic".
+- **The automatic helper:** `DL_ADVISOR_HELPER` is now an order, `antigravity,claude,deepseek` in `_default.json`
+  (DeepSeek is always last; the code's default stays `deepseek`). Each helper that fails hands the same consult to the
+  next; a refused card is not retried; a sign-in, quota or usage-limit failure pauses that helper for
+  `DL_ADVISOR_PAUSE_S`. With `DL_ADVISOR_AUDITOR=claude`, Plan Mode's reviews have a second stage: Neon's plan review
+  is audited by Claude Opus together with Neon's notes, and Ray gets both in one note; the final review runs with Neon
+  each round until it passes, then Opus reviews too and sends Ray back while it finds problems
+  (`DL_ADVISOR_FINAL_MAX` rounds in all).
+- **Measured** (one run each, 2026-12-08): a five-line JavaScript question, Sonnet low 3.2 s, Sonnet medium 3.0 s,
+  Opus high 4.5 s; all three named the bug. Through Ray's registry with `agy` missing, the stuck consult went to
+  Claude Sonnet and was answered in 2.6 s; a plan review took Neon 25.1 s and Opus's audit 12.9 s.
+- **Checks:** 7 tests against a fake `claude` (`tools/test_dl_claude.py`) and 10 for the helper order and the
+  two-stage reviews (`tools/test_dl_advisor.py`); Ray's fast tests pass with the placeholder-loop fix (852). On an
+  isolated daemon with a stub engine and the Qwen4 profile, Ray turned `claude` on, the next request had both tools in
+  the prompt's tool list, the card showed the whole question, and the real CLI answered in 2 s; a refused card ended
+  the call, and a CLI with no sign-in returned the sign-in steps. Live tool-choice bench afterwards (Qwen4, one run
+  per case): 15/15 without a server, 12/12 right server with no placeholder command.
+
 ## Qwen4: a tool turned on mid-conversation goes in the tool list at once, 2026-12-08
 
 - **Why:** asked for tomorrow's weather, Ray turned the weather server on and then ran `true` and `echo ok` eight

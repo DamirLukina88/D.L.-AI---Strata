@@ -3,6 +3,7 @@
  "settings": {
   "DL_MCP_ROUTER_MODE": "rules",
   "DL_ADVISOR": 1,
-  "DL_ADVISOR_HELPER": "antigravity"
+  "DL_ADVISOR_HELPER": "antigravity,claude,deepseek",
+  "DL_ADVISOR_AUDITOR": "claude"
  }
 }

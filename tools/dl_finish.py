@@ -526,7 +526,7 @@ def _final_review(state: dict, final: str, ws: Path, ctx: dict, changed: list, v
     except OSError:
         plan = ""
     adv = state.setdefault("final_advisor", dl_advisor.Advisor(ctx))
-    who = "Antigravity (Neon)" if dl_advisor.helper() == "antigravity" else "DeepSeek Pro"
+    who = adv.final_label()
     _note(emit, f"Final review by {who}, round {done + 1} of at most {rounds_max} ({len(files)} file(s))...")
     verdict, note = adv.final_review(ctx.get("mcp"), plan, final or "", files, done + 1,
                                      approve=ctx.get("approve") or terminal_approve, emit=emit)

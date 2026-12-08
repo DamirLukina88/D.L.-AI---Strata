@@ -30,6 +30,14 @@ the Flash-level consults to ask_easy (Gemini 4 Hydrogen), the Pro-level ones (th
 to ask_hard (Gemini 4 Neon).  Its own card outside YOLO, none in YOLO.  When it is not in the catalogue or the call
 fails, the same consult goes to DeepSeek as before; a refused card is not retried there.  A sign-in or quota failure
 pauses Antigravity for DL_ADVISOR_PAUSE_S, so the next consults go straight to DeepSeek.  Default: deepseek (unchanged).
+
+Claude too (the user's choice, 2026-12-08): DL_ADVISOR_HELPER is an order of helpers, e.g. "antigravity,claude,deepseek"
+(Gemini, then Claude through the claude built-in, dl_claude.py, then DeepSeek; DeepSeek is always last).  Each one
+that fails hands the same consult to the next.  With DL_ADVISOR_AUDITOR=claude, Plan Mode's two reviews have a second
+stage: the plan review by the first helper (Neon) is audited by Claude Opus together with the first notes, and Ray
+gets both in one note; the final review runs with the first helper each round until it passes, then Claude Opus
+reviews too and sends Ray back while it finds problems (DL_ADVISOR_FINAL_MAX rounds in all).  An auditor that fails
+hands over to DeepSeek; when the first stage was already answered by the auditor, DeepSeek audits instead.
 """
 from __future__ import annotations
 
@@ -48,6 +56,9 @@ except ImportError:
 
 TOOL = "deepseek__deepseek_reason"
 AG_EASY, AG_HARD = "antigravity__ask_easy", "antigravity__ask_hard"
+BUILTIN_HELPERS = ("antigravity", "claude")              # built-in servers with ask_easy / ask_hard
+WHO = {"antigravity": "Antigravity", "claude": "Claude", "deepseek": "DeepSeek"}
+HARD_NAME = {"antigravity": "Antigravity (Neon)", "claude": "Claude (Opus)", "deepseek": "DeepSeek Pro"}
 FLASH = "auto"             # the newest Flash model (deepseek_mcp.model_ladder), stepping down if it is unavailable
 PRO = "deepseek-v4-pro"
 LOG = Path(os.environ.get("DL_ADVISOR_LOG") or Path.home() / ".local" / "state" / "dl-ai" / "advisor.jsonl")
@@ -123,6 +134,19 @@ PLAN_SYSTEM = ("You review a software plan written by a smaller local coding age
                "that cannot be verified as planned, and anything far more complex than needed. At most 12 short "
                "bullets, most important first. If the plan is sound, say so in one line. Do not rewrite the plan.")
 
+PLAN_AUDIT_SYSTEM = ("You audit a software plan written by a smaller local coding agent, after a first reviewer. You "
+                     "get the user's request, the plan and the first reviewer's notes. Say which of those notes are "
+                     "wrong or unimportant, and add what the first review missed: steps that are missing or in the "
+                     "wrong order, wrong assumptions, risky choices, things that cannot be verified as planned, and "
+                     "anything far more complex than needed. At most 12 short bullets, most important first. If the "
+                     "plan and the notes are sound, say so in one line. Do not rewrite the plan.")
+
+PLAN2_NOTE = ("[D.L. CLI] Before the user approves it, two stronger models reviewed your plan: {who1} ({model1}) "
+              "first, then {who2} ({model2}) audited the plan and those notes.\n\n## {who1}'s notes\n{first}\n\n"
+              "## {who2}'s audit\n{second}\n\nRevise the plan where the notes are right (you know the workspace; "
+              "they only saw the plan; where they disagree, the audit saw both), say briefly which notes you did not "
+              "take and why, and present the final plan.")
+
 PLAN_NOTE = ("[D.L. CLI] Before the user approves it, a stronger model ({helper}, {model}) reviewed your plan "
              "({why}). Its notes:\n\n{advice}\n\nRevise the plan where the notes are right (you know the workspace; "
              "it only saw the plan), say briefly which notes you did not take and why, and present the final plan.")
@@ -132,9 +156,10 @@ PLAN_NOTE = ("[D.L. CLI] Before the user approves it, a stronger model ({helper}
 # of failing again on every new problem.  Shared by every request of the daemon; a restart clears it.
 DEAD_END = re.compile(r"\b40[123]\b|insufficient balance|authentication|invalid api key|api key|unauthori[sz]ed", re.I)
 _PAUSE = {"until": 0.0, "why": ""}
-# Antigravity signed out or out of quota: its own pause, the consults go to DeepSeek meanwhile
-AG_DEAD_END = re.compile(r"not signed in|quota|resource.?exhausted|\b429\b|rate.?limit", re.I)
+# Antigravity or Claude signed out or out of quota: its own pause, the consults go to the next helper meanwhile
+AG_DEAD_END = re.compile(r"not signed in|quota|resource.?exhausted|\b429\b|rate.?limit|usage limit", re.I)
 _AG_PAUSE = {"until": 0.0, "why": ""}
+_PAUSES = {"antigravity": _AG_PAUSE, "claude": {"until": 0.0, "why": ""}}
 
 
 def paused() -> str | None:
@@ -143,13 +168,35 @@ def paused() -> str | None:
 
 
 def ag_paused() -> str | None:
-    return _AG_PAUSE["why"] if time.time() < _AG_PAUSE["until"] else None
+    return builtin_paused("antigravity")
+
+
+def builtin_paused(name: str) -> str | None:
+    p = _PAUSES.get(name)
+    return p["why"] if p and time.time() < p["until"] else None
+
+
+def helpers() -> list[str]:
+    """The order helpers are asked in (DL_ADVISOR_HELPER, e.g. "antigravity,claude,deepseek"); DeepSeek is always last.
+    The default, "deepseek", is the helper as it was before Antigravity."""
+    raw = re.split(r"[\s,]+", dl_profile.env("DL_ADVISOR_HELPER", "deepseek").strip().lower())
+    order = [h for h in dict.fromkeys(raw) if h in BUILTIN_HELPERS]
+    return order + ["deepseek"]
 
 
 def helper() -> str:
-    """Which helper is asked first: "antigravity" or "deepseek" (the default)."""
-    return "antigravity" if dl_profile.env("DL_ADVISOR_HELPER", "deepseek").strip().lower() == "antigravity" \
-        else "deepseek"
+    """The helper asked first."""
+    return helpers()[0]
+
+
+def auditor() -> str | None:
+    """Plan Mode's second reviewer (DL_ADVISOR_AUDITOR, e.g. "claude"), or None: one review stage, as before."""
+    a = dl_profile.env("DL_ADVISOR_AUDITOR", "").strip().lower()
+    return a if a in BUILTIN_HELPERS + ("deepseek",) else None
+
+
+def _available(name: str) -> bool:
+    return (paused() if name == "deepseek" else builtin_paused(name)) is None
 
 
 FINAL_SYSTEM = ("You are the final reviewer of work a smaller local coding agent says it has finished. You get the "
@@ -171,8 +218,7 @@ FINAL_NOTE = ("[D.L. CLI] A final review by a stronger model ({helper}, {model},
 
 
 def enabled() -> bool:
-    return dl_profile.env("DL_ADVISOR", "0") == "1" and (
-        paused() is None or helper() == "antigravity" and ag_paused() is None)
+    return dl_profile.env("DL_ADVISOR", "0") == "1" and any(_available(h) for h in helpers())
 
 
 # ------------------------------------------------------------------ health (2026-12-06)
@@ -224,7 +270,7 @@ def health_notice(session: str) -> str | None:
         return None
     _HEALTH_WARNED[session] = HEALTH["since"]
     return (f"DeepSeek helper unavailable since {time.strftime('%H:%M', time.localtime(HEALTH['since']))}: "
-            f"{HEALTH['line']}. " + ("Antigravity is still asked first." if helper() == "antigravity"
+            f"{HEALTH['line']}. " + (f"{WHO[helper()]} is still asked first." if helper() != "deepseek"
                                     else "Ray goes on without it."))
 
 
@@ -232,11 +278,15 @@ def status_line() -> str:
     """/status: off, paused, ready or unavailable."""
     if dl_profile.env("DL_ADVISOR", "0") != "1":
         return "off (DL_ADVISOR=0)"
-    if helper() == "antigravity":
-        why = ag_paused()
-        first = (f"Antigravity paused until {time.strftime('%H:%M', time.localtime(_AG_PAUSE['until']))}: "
-                 f"{why[:120]}" if why else "Antigravity first")
-        return f"{first}; DeepSeek fallback: {_deepseek_status()}"
+    order = helpers()
+    if order != ["deepseek"]:
+        parts = []
+        for i, h in enumerate(order[:-1]):
+            why = builtin_paused(h)
+            parts.append(f"{WHO[h]} paused until {time.strftime('%H:%M', time.localtime(_PAUSES[h]['until']))}: "
+                         f"{why[:120]}" if why else f"{WHO[h]} {'first' if i == 0 else 'next'}")
+        audit = f"; Plan Mode audit: {WHO[auditor()]}" if auditor() else ""
+        return f"{'; '.join(parts)}; DeepSeek fallback: {_deepseek_status()}{audit}"
     return _deepseek_status()
 
 
@@ -446,8 +496,9 @@ class Advisor:
     # ------------------------------------------------------------------ asking
     def consult(self, registry, why: str, key: str, model: str = FLASH, diff: str = "", approve=None,
                 emit=None, *, prompt: str | None = None, system: str | None = None, note: str | None = None,
-                max_tokens: int | None = None) -> str | None:
-        """Ask DeepSeek through the registry; the note for the model's messages, or None when nothing came back."""
+                max_tokens: int | None = None, order: list[str] | None = None) -> str | None:
+        """Ask the helpers in order (`order`, default helpers()) through the registry, each failure handing over to the
+        next; the note for the model's messages, or None when nothing came back."""
         self.asked.add(key)
         entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "round": self.round, "why": why, "key": key,
                  "model_wanted": model, "workspace": str(self.ctx.get("workspace") or "")}
@@ -460,20 +511,31 @@ class Advisor:
                 emit({"type": "notice", "level": "warn",
                       "text": f"DeepSeek helper unavailable: {reason[:200]}. Ray goes on without it."})
 
-        if helper() == "antigravity" and ag_paused() is None:
-            got = self._ask_antigravity(registry, why, model, entry, approve, emit,
-                                        prompt if prompt is not None else self.brief(why, diff), system or SYSTEM)
+        order = [h for h in (order if order is not None else helpers()) if h in WHO]
+        text_prompt = prompt if prompt is not None else self.brief(why, diff)
+        failed: list[str] = []
+        for i, name in enumerate(order):
+            if name == "deepseek" or not _available(name):
+                continue
+            got = self._ask_builtin(name, registry, why, model, entry, approve, emit, text_prompt, system or SYSTEM)
             if got[0] == "ok":
-                return self._advice(got[1], why, entry, system, note, "Antigravity", emit)
-            if got[0] == "stop":                    # refused card or a credential in the brief: DeepSeek is not asked
+                return self._advice(got[1], why, entry, system, note, WHO[name], emit)
+            if got[0] == "stop":                    # refused card or a credential in the brief: no one else is asked
                 return None
-            entry["fallback_from"] = f"antigravity: {got[1][:160]}"
-            if paused():
-                unavailable(f"Antigravity failed ({got[1][:120]}) and DeepSeek is paused ({paused()[:80]})")
+            failed.append(f"{name}: {got[1][:160]}")
+            entry["fallback_from"] = "; ".join(failed)
+            nxt = next((h for h in order[i + 1:] if _available(h)), None)
+            if nxt is None:
+                why_ds = f", and DeepSeek is paused ({paused()[:80]})" if "deepseek" in order and paused() else ""
+                unavailable(f"{WHO[name]} failed ({got[1][:120]}){why_ds}")
                 return None
             if emit:
-                emit({"type": "notice", "level": "warn",
-                      "text": f"Antigravity helper failed: {got[1][:160].rstrip('.')}. Asking DeepSeek instead."})
+                emit({"type": "notice", "level": "warn", "text": f"{WHO[name]} helper failed: "
+                      f"{got[1][:160].rstrip('.')}. Asking {WHO[nxt]} instead."})
+        if "deepseek" not in order:
+            if not failed:
+                unavailable("no helper of " + ", ".join(order) + " can be asked now")
+            return None
         if registry is None or not getattr(registry, "active", False) or "deepseek" not in registry.catalog:
             unavailable("no deepseek server in the MCP catalogue")
             return None
@@ -482,7 +544,7 @@ class Advisor:
             if out.startswith("error") or not registry.owns(TOOL):
                 unavailable(out)
                 return None
-        args = {"prompt": prompt if prompt is not None else self.brief(why, diff), "system": system or SYSTEM,
+        args = {"prompt": text_prompt, "system": system or SYSTEM,
                 "include_thinking": False, "model": model,
                 "web": dl_profile.env("DL_ADVISOR_WEB", "0") == "1",
                 # Pro thinks long and its thinking counts against max_tokens: 8192 left it 164 characters of answer
@@ -542,15 +604,16 @@ class Advisor:
         return (note or NOTE).format(why=why[:200], model=model, helper=who,
                                      advice=advice if system == PATCH_SYSTEM else advice[:8000])
 
-    def _ask_antigravity(self, registry, why: str, model: str, entry: dict, approve, emit, prompt: str,
-                         system: str) -> tuple[str, str]:
-        """("ok", answer), ("stop", why: a refused card or a credential, nothing more is asked) or ("failed", why: the
-        consult goes to DeepSeek)."""
-        tool = AG_HARD if model == PRO else AG_EASY
-        if registry is None or not getattr(registry, "active", False) or "antigravity" not in registry.catalog:
-            return "failed", "no antigravity entry in the MCP catalogue"
+    def _ask_builtin(self, name: str, registry, why: str, model: str, entry: dict, approve, emit, prompt: str,
+                     system: str) -> tuple[str, str]:
+        """Ask the antigravity or claude built-in: ("ok", answer), ("stop", why: a refused card or a credential,
+        nothing more is asked) or ("failed", why: the consult goes to the next helper)."""
+        who = WHO[name]
+        tool = f"{name}__ask_hard" if model == PRO else f"{name}__ask_easy"
+        if registry is None or not getattr(registry, "active", False) or name not in registry.catalog:
+            return "failed", f"no {name} entry in the MCP catalogue"
         if not registry.owns(tool):
-            out = registry.enable("antigravity", "the Antigravity helper")
+            out = registry.enable(name, f"the {who} helper")
             if out.startswith("error") or not registry.owns(tool):
                 return "failed", out
         args = {"prompt": prompt, "instructions": system}
@@ -560,13 +623,13 @@ class Advisor:
             return "stop", "credential"
         ask = registry.approval(tool, args)
         if ask and not self.ctx.get("yolo") and approve is not None:
-            if not approve("tool", ask[0], "D.L. CLI's Antigravity helper: " + ask[1]):
-                entry.update(result="denied by the user", helper="antigravity")
+            if not approve("tool", ask[0], f"D.L. CLI's {who} helper: " + ask[1]):
+                entry.update(result="denied by the user", helper=name)
                 self._log(entry)
                 return "stop", "denied"
         if emit:
             emit({"type": "notice", "level": "info",
-                  "text": f"Asking Antigravity for help: {why[:160]} (DL_ADVISOR=0 turns this off)."})
+                  "text": f"Asking {who} for help: {why[:160]} (DL_ADVISOR=0 turns this off)."})
         t0 = time.time()
         text = registry.call(tool, args, cancel=self.ctx.get("cancel"))
         entry.update(seconds=round(time.time() - t0, 1), sent_chars=len(prompt), got_chars=len(text or ""))
@@ -576,10 +639,10 @@ class Advisor:
                 reason = reason[7:]
             if AG_DEAD_END.search(reason):
                 hold = _int("DL_ADVISOR_PAUSE_S", 3600)
-                _AG_PAUSE.update(until=time.time() + hold, why=reason[:160])
-                entry["ag_paused_s"] = hold
+                _PAUSES[name].update(until=time.time() + hold, why=reason[:160])
+                entry[f"{name}_paused_s"] = hold
             if self.ctx.get("cancel") is not None and self.ctx["cancel"].is_set():
-                entry.update(result="stopped by the user", helper="antigravity")
+                entry.update(result="stopped by the user", helper=name)
                 self._log(entry)
                 return "stop", "stopped"
             return "failed", reason
@@ -637,8 +700,38 @@ class Advisor:
             return None
         task = str(self.ctx.get("user_text") or "").strip()
         prompt = (f"## The user's request\n{task[:4000]}\n\n## The agent's plan\n{plan[:16000]}")
-        return self.consult(registry, "plan review", "plan", model=PRO, approve=approve, emit=emit,
-                            prompt=prompt, system=PLAN_SYSTEM, note=PLAN_NOTE)
+        if not auditor():
+            return self.consult(registry, "plan review", "plan", model=PRO, approve=approve, emit=emit,
+                                prompt=prompt, system=PLAN_SYSTEM, note=PLAN_NOTE)
+        first = self.consult(registry, "plan review", "plan", model=PRO, approve=approve, emit=emit,
+                             prompt=prompt, system=PLAN_SYSTEM, note="{advice}")
+        if first is None:
+            return None
+        c1 = self.consults[-1]
+        chain = self._audit_chain(c1["who"])
+        second = self.consult(registry, "plan audit", "plan#audit", model=PRO, approve=approve, emit=emit,
+                              prompt=f"{prompt}\n\n## The first reviewer's notes ({c1['who']}, {c1['model']})\n"
+                                     f"{first[:8000]}", system=PLAN_AUDIT_SYSTEM, note="{advice}", order=chain) \
+            if chain else None
+        if second is None:                     # the audit could not be asked: the first review alone
+            return PLAN_NOTE.format(why="plan review", model=c1["model"], helper=c1["who"], advice=first[:8000])
+        c2 = self.consults[-1]
+        return PLAN2_NOTE.format(who1=c1["who"], model1=c1["model"], who2=c2["who"], model2=c2["model"],
+                                 first=first[:8000], second=second[:8000])
+
+    @staticmethod
+    def _audit_chain(first_who: str) -> list[str]:
+        """Who audits after `first_who` answered the first stage: the auditor, then DeepSeek, never the same one."""
+        a = auditor()
+        return [h for h in dict.fromkeys([a, "deepseek"]) if h and WHO[h] != first_who]
+
+    def final_label(self) -> str:
+        """Who the next final review round asks, for the daemon's notice."""
+        a = auditor()
+        if getattr(self, "final_stage", 1) == 2:
+            return HARD_NAME.get(a or "deepseek", "DeepSeek Pro")
+        first = HARD_NAME[helper()]
+        return f"{first}, then {HARD_NAME[a]} once it passes" if a and a != helper() else first
 
     def final_review(self, registry, plan: str, report: str, files: dict[str, str], round_no: int,
                      approve=None, emit=None) -> tuple[str, str | None]:
@@ -659,11 +752,29 @@ class Advisor:
             if budget <= 0:
                 break
         prompt = "\n\n".join(body)
-        note = self.consult(registry, f"final review round {round_no}", f"final#{round_no}", model=PRO,
-                            approve=approve, emit=emit, prompt=prompt, system=FINAL_SYSTEM,
-                            note=FINAL_NOTE.replace("{round}", str(round_no)).replace("{max}", str(rounds)))
+        template = FINAL_NOTE.replace("{round}", str(round_no)).replace("{max}", str(rounds))
+        passed_first = False
+        if getattr(self, "final_stage", 1) == 1:
+            note = self.consult(registry, f"final review round {round_no}", f"final#{round_no}", model=PRO,
+                                approve=approve, emit=emit, prompt=prompt, system=FINAL_SYSTEM, note=template)
+            if note is None:
+                return "skip", None
+            verdict = re.search(r"VERDICT:\s*(PASS|FIX)", note)
+            if not (verdict and verdict.group(1) == "PASS"):
+                return "fix", note
+            chain = self._audit_chain(self.consults[-1]["who"]) if auditor() else []
+            if not chain:
+                return "pass", None
+            # the first reviewer passed it: from now on the auditor reviews (Plan Mode's second stage)
+            self.final_stage, self.final_chain, passed_first = 2, chain, True
+            if emit:
+                emit({"type": "notice", "level": "info", "text": f"Final review: {self.consults[-1]['who']} passed "
+                      f"it in round {round_no}; {WHO[chain[0]]} audits it now."})
+        note = self.consult(registry, f"final audit round {round_no}", f"final#{round_no}#audit", model=PRO,
+                            approve=approve, emit=emit, prompt=prompt, system=FINAL_SYSTEM, note=template,
+                            order=getattr(self, "final_chain", None) or self._audit_chain(""))
         if note is None:
-            return "skip", None
+            return ("pass" if passed_first else "skip"), None
         verdict = re.search(r"VERDICT:\s*(PASS|FIX)", note)
         if verdict and verdict.group(1) == "PASS":
             return "pass", None

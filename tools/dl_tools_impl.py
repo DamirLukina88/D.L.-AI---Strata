@@ -729,6 +729,14 @@ if dl_mcp is not None:
         dl_mcp.register_builtin("antigravity", dl_antigravity.TOOLS, dl_antigravity.call)
     except ImportError:
         pass
+    try:
+        try:
+            from tools import dl_claude
+        except ImportError:
+            import dl_claude
+        dl_mcp.register_builtin("claude", dl_claude.TOOLS, dl_claude.call)
+    except ImportError:
+        pass
     # DeepL for whole texts, HTML and files ({"builtin": "deepl"}), standard library only
     try:
         try:

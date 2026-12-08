@@ -1107,5 +1107,138 @@ class AntigravityFirst(Env):
         self.assertIn("Antigravity (gemini-4-hydrogen-low) wrote a patch", notes[-1]["text"])
 
 
+class ThreeHelpers(TwoHelpers):
+    """antigravity, claude and deepseek; answers per tool name."""
+
+    def __init__(self, ag=None, cl=None, ds=None, catalog=("antigravity", "claude", "deepseek")):
+        super().__init__(catalog=catalog)
+        ag = ag or "[model: gemini-4-neon-high; 22 s]\n\nNeon's notes."
+        cl = cl or "[model: claude-opus-5-5 high; 5 s]\n\nOpus's notes."
+        self.answers = {"antigravity__ask_easy": ag, "antigravity__ask_hard": ag,
+                        "claude__ask_easy": cl if isinstance(cl, list) else
+                        cl.replace("claude-opus-5-5 high", "claude-sonnet-5-5 low"),
+                        "claude__ask_hard": cl, A.TOOL: ds or "DeepSeek's advice\n\n[model: deepseek-v4-pro]"}
+
+    def approval(self, name, args):
+        return (f"{name}(...)", "sends this text off the PC", False)
+
+    def call(self, name, args, mode="act", cancel=None):
+        self.calls.append((name, args))
+        a = self.answers[name]
+        return a.pop(0) if isinstance(a, list) else a
+
+
+class ClaudeInTheChain(Env):
+    """DL_ADVISOR_HELPER=antigravity,claude,deepseek and DL_ADVISOR_AUDITOR=claude (the user's choice, 2026-12-08)."""
+
+    def setUp(self):
+        super().setUp()
+        p = patch.dict(os.environ, {"DL_ADVISOR_HELPER": "antigravity,claude,deepseek", "DL_ADVISOR_AUDITOR": "claude"})
+        p.start()
+        self.addCleanup(p.stop)
+        for pause in (A._PAUSE, *A._PAUSES.values()):
+            pause.update(until=0.0, why="")
+            self.addCleanup(pause.update, until=0.0, why="")
+
+    def test_order_and_deepseek_always_last(self):
+        self.assertEqual(A.helpers(), ["antigravity", "claude", "deepseek"])
+        with patch.dict(os.environ, {"DL_ADVISOR_HELPER": "claude, nonsense antigravity"}):
+            self.assertEqual(A.helpers(), ["claude", "antigravity", "deepseek"])
+        with patch.dict(os.environ, {"DL_ADVISOR_HELPER": ""}):
+            self.assertEqual(A.helpers(), ["deepseek"])
+
+    def test_stuck_consult_goes_gemini_then_claude_then_deepseek(self):
+        a, notes = stuck_advisor(yolo=True), []
+        reg = ThreeHelpers(ag="error: Error: the Antigravity CLI failed: print timeout")
+        note = a.consult(reg, *a.stuck(), emit=notes.append)
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_easy", "claude__ask_easy"])
+        self.assertIn("(Claude, claude-sonnet-5-5 low)", note)
+        self.assertTrue(any(n["text"].endswith("Asking Claude instead.") for n in notes))
+        b = stuck_advisor(yolo=True)
+        reg = ThreeHelpers(ag="error: Error: x", cl="error: Error: the Claude Code CLI failed: overloaded")
+        note = b.consult(reg, *b.stuck())
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_easy", "claude__ask_easy", A.TOOL])
+        self.assertIn("(DeepSeek,", note)
+        self.assertIn("claude: Error: the Claude Code CLI failed", self.log()[-1]["fallback_from"])
+
+    def test_claude_signed_out_is_paused_and_skipped(self):
+        a = stuck_advisor(yolo=True)
+        reg = ThreeHelpers(ag="error: Error: x", cl="error: Error: the Claude Code CLI is not signed in. Only the user")
+        a.consult(reg, *a.stuck())
+        self.assertTrue(A.builtin_paused("claude"))
+        b, reg2 = stuck_advisor(yolo=True), ThreeHelpers(ag="error: Error: x")
+        b.consult(reg2, *b.stuck())
+        self.assertEqual([c[0] for c in reg2.calls], ["antigravity__ask_easy", A.TOOL])
+        self.assertIn("Claude paused until", A.status_line())
+
+    def test_a_refused_claude_card_asks_no_one_else(self):
+        a, cards = stuck_advisor(), []
+        reg = ThreeHelpers(ag="error: Error: x")
+        approve = lambda k, s, r: cards.append(r) or ("Antigravity" in r)  # noqa: E731
+        self.assertIsNone(a.consult(reg, *a.stuck(), approve=approve))
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_easy"])
+        self.assertEqual(cards[-1], "D.L. CLI's Claude helper: sends this text off the PC")
+
+    def test_plan_review_is_neon_then_an_opus_audit_in_one_note(self):
+        reg = ThreeHelpers()
+        note = A.Advisor({"yolo": True, "user_text": "build it"}).review_plan(reg, "1. build\n2. test")
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_hard", "claude__ask_hard"])
+        audit = reg.calls[1][1]
+        self.assertEqual(audit["instructions"], A.PLAN_AUDIT_SYSTEM)
+        self.assertIn("## The first reviewer's notes (Antigravity, gemini-4-neon-high)\nNeon's notes.", audit["prompt"])
+        self.assertIn("## The agent's plan\n1. build", audit["prompt"])
+        self.assertTrue(note.startswith("[D.L. CLI] Before the user approves it, two stronger models reviewed your "
+                                        "plan: Antigravity (gemini-4-neon-high) first, then Claude (claude-opus-5-5 "
+                                        "high)"), note)
+        self.assertIn("## Antigravity's notes\nNeon's notes.", note)
+        self.assertIn("## Claude's audit\nOpus's notes.", note)
+
+    def test_plan_audit_failing_leaves_the_first_review(self):
+        reg = ThreeHelpers(cl="error: Error: x", ds="error: DeepSeek API Error: every model failed")
+        note = A.Advisor({"yolo": True}).review_plan(reg, "1. x")
+        self.assertIn("a stronger model (Antigravity, gemini-4-neon-high) reviewed your plan", note)
+
+    def test_when_claude_did_the_first_review_deepseek_audits(self):
+        reg = ThreeHelpers(ag="error: Error: x")
+        note = A.Advisor({"yolo": True}).review_plan(reg, "1. x")
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_hard", "claude__ask_hard", A.TOOL])
+        self.assertIn("## DeepSeek's audit", note)
+
+    def test_without_an_auditor_one_review_as_before(self):
+        with patch.dict(os.environ, {"DL_ADVISOR_AUDITOR": ""}):
+            reg = ThreeHelpers()
+            note = A.Advisor({"yolo": True}).review_plan(reg, "1. x")
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_hard"])
+        self.assertIn("a stronger model (Antigravity, gemini-4-neon-high) reviewed your plan", note)
+
+    def test_final_review_neon_until_it_passes_then_opus(self):
+        adv = A.Advisor({"yolo": True, "user_text": "x"})
+        reg = ThreeHelpers(ag=["[model: gemini-4-neon-high; 20 s]\n\nVERDICT: FIX\nMust fix:\n- a.js off by one",
+                               "[model: gemini-4-neon-high; 20 s]\n\nVERDICT: PASS"],
+                           cl=["[model: claude-opus-5-5 high; 6 s]\n\nVERDICT: FIX\nMust fix:\n- b.js never resets",
+                               "[model: claude-opus-5-5 high; 6 s]\n\nVERDICT: PASS"])
+        self.assertIn("Antigravity (Neon), then Claude (Opus) once it passes", adv.final_label())
+        v, note = adv.final_review(reg, "plan", "done", {"a.js": "x"}, 1)
+        self.assertEqual(v, "fix")
+        self.assertIn("(Antigravity, gemini-4-neon-high, round 1 of at most 5)", note)
+        notes = []
+        v, note = adv.final_review(reg, "plan", "done", {"a.js": "x"}, 2, emit=notes.append)
+        self.assertEqual(v, "fix")
+        self.assertIn("(Claude, claude-opus-5-5 high, round 2 of at most 5)", note)
+        self.assertIn("b.js never resets", note)
+        self.assertTrue(any("Antigravity passed it in round 2; Claude audits it now." in n["text"] for n in notes))
+        self.assertEqual(adv.final_label(), "Claude (Opus)")
+        v, _ = adv.final_review(reg, "plan", "done", {"a.js": "x"}, 3)
+        self.assertEqual(v, "pass")
+        self.assertEqual([c[0] for c in reg.calls], ["antigravity__ask_hard", "antigravity__ask_hard",
+                                                     "claude__ask_hard", "claude__ask_hard"])
+
+    def test_final_audit_unreachable_after_a_pass_still_passes(self):
+        reg = ThreeHelpers(ag="[model: gemini-4-neon-high; 20 s]\n\nVERDICT: PASS", cl="error: Error: x",
+                           ds="error: DeepSeek API Error: every model failed")
+        v, _ = A.Advisor({"yolo": True}).final_review(reg, "plan", "done", {"a.js": "x"}, 1)
+        self.assertEqual(v, "pass")
+
+
 if __name__ == "__main__":
     unittest.main()

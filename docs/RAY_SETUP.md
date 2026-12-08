@@ -52,8 +52,9 @@ Installing this fork on your own PC, and how to use it from the browser, the ter
    ```
 
    `_default.json` holds settings for every model (`DL_MCP_ROUTER_MODE=rules`, `DL_ADVISOR=1`,
-   `DL_ADVISOR_HELPER=antigravity`: the helper asks Google's `agy` first, signed in by the user, and DeepSeek when it
-   fails);
+   `DL_ADVISOR_HELPER=antigravity,claude,deepseek`: the helper asks Google's `agy` first, then Anthropic's `claude`,
+   both signed in by the user, and DeepSeek when both fail; `DL_ADVISOR_AUDITOR=claude`: Claude Opus audits Plan
+   Mode's plan review and, once it passes, the final review);
    `<model name>.json` (the name the server's `/health` reports) goes over it. The Qwen profiles carry the values Ray
    was tuned with: `DL_EFFORT_ROUTER_MODE=hybrid` (rules first, then a Model2Vec classifier; `rules` without it),
    `DL_NUDGE_AT` 12, `DL_PATCH_AT` 18, lean thinking with 2 high rounds, 8000-character reads. Qwen4's adds
