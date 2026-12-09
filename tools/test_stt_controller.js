@@ -1038,6 +1038,68 @@ assert.strictEqual(bridgeSim.executedTool, "phone_toggle_torch", "Companion brid
 assert.strictEqual(bridgeSim.resultPostedId, "phone_123_abc", "Bridge must preserve callId when posting result");
 assert.strictEqual(bridgeSim.resultPostedVal, "Phone flashlight turned ON.", "Bridge must extract clean result string");
 
-console.log("All STT, TTS Filter, Accessibility, Mobile Keyboard, Speaker Toggle, Cross-Device Audio Gating & Android Companion Bridge Tests Passed Successfully! (67/67)");
+// Test 68: The microphone is Easy Effects' source when it is there, else the default one
+{
+  const src = require("./web_app_source").appJsText();
+  const a = src.indexOf("const EASY_EFFECTS_MIC");
+  const b = src.indexOf("// ------------------------------------------------------------------ Speech-to-Text");
+  assert.ok(a > 0 && b > a, "openRayMic must be found in app-03-stt.js");
+  const ctx = vm.createContext({});
+  vm.runInContext(src.slice(a, b) + "\nthis.openRayMic = openRayMic;", ctx);
+  const stopped = [];
+  function fakeMedia({ labelsAfterPermission = false, eeFails = false, devices }) {
+    let permitted = false;
+    const calls = [];
+    return {
+      calls,
+      async enumerateDevices() {
+        return devices.map((d) => ({ ...d, label: permitted || !labelsAfterPermission ? d.label : "" }));
+      },
+      async getUserMedia(c) {
+        calls.push(c.audio);
+        const id = c.audio.deviceId ? c.audio.deviceId.exact : "default";
+        if (id === "ee" && eeFails) throw new Error("OverconstrainedError");
+        permitted = true;
+        return { id, getTracks: () => [{ stop: () => stopped.push(id) }] };
+      },
+    };
+  }
+  const withEE = [
+    { kind: "audiooutput", deviceId: "out", label: "Easy Effects Sink" },
+    { kind: "audioinput", deviceId: "mon", label: "Monitor of Easy Effects Sink" },
+    { kind: "audioinput", deviceId: "snow", label: "Blue Snowball Mono" },
+    { kind: "audioinput", deviceId: "ee", label: "Easy Effects Source" },
+  ];
+  const noEE = withEE.filter((d) => d.deviceId === "snow");
+  (async () => {
+    let m = fakeMedia({ devices: withEE });
+    let r = await ctx.openRayMic(m);
+    assert.strictEqual(r.stream.id, "ee", "Easy Effects' source must be chosen when it is listed");
+    assert.strictEqual(r.easyEffects, true);
+    assert.deepStrictEqual([m.calls[0].echoCancellation, m.calls[0].noiseSuppression, m.calls[0].autoGainControl],
+      [false, false, false], "the browser's own processing must be off for Easy Effects");
+    assert.strictEqual(m.calls.length, 1);
+
+    m = fakeMedia({ devices: noEE });
+    r = await ctx.openRayMic(m);
+    assert.strictEqual(r.stream.id, "default", "without Easy Effects the default microphone must be used");
+    assert.strictEqual(r.easyEffects, false);
+    assert.strictEqual(m.calls[0].noiseSuppression, true, "the default microphone keeps the browser's noise suppression");
+
+    m = fakeMedia({ devices: withEE, eeFails: true });
+    r = await ctx.openRayMic(m);
+    assert.strictEqual(r.stream.id, "default", "if Easy Effects' source cannot be opened the default must be used");
+    assert.strictEqual(m.calls.length, 2);
+
+    stopped.length = 0;
+    m = fakeMedia({ devices: withEE, labelsAfterPermission: true });
+    r = await ctx.openRayMic(m);
+    assert.strictEqual(r.stream.id, "ee", "names hidden before the permission: Easy Effects must be found after it");
+    assert.deepStrictEqual(stopped, ["default"], "the first default stream must be stopped");
+    console.log("Test 68 (Easy Effects microphone) passed");
+  })().catch((e) => { console.error(e); process.exit(1); });
+}
+
+console.log("All STT, TTS Filter, Accessibility, Mobile Keyboard, Speaker Toggle, Cross-Device Audio Gating & Android Companion Bridge Tests Passed Successfully! (68/68)");
 
 

@@ -2,11 +2,50 @@
 // A classic script, loaded in order by index.html; it shares its globals with the others.
 "use strict";
 
+// ------------------------------------------------------------------ The microphone
+// Easy Effects' source when it is there (its own chain already cleans the voice, so the browser's echo cancelling,
+// noise suppression and gain control are off for it), else the default microphone. Device names stay hidden until
+// the page has the microphone permission, so after a first default opening the list is read once more.
+const EASY_EFFECTS_MIC = /easy\s*effects\s*source/i;
+
+async function findEasyEffectsMic(media) {
+  try {
+    const devices = await media.enumerateDevices();
+    const mic = devices.find((d) => d.kind === "audioinput" && EASY_EFFECTS_MIC.test(d.label || ""));
+    return mic ? mic.deviceId : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+async function openRayMic(media) {
+  const shape = { channelCount: 1, sampleRate: 16000 };
+  const easyEffects = async (deviceId) => media.getUserMedia({
+    audio: { ...shape, deviceId: { exact: deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  let id = await findEasyEffectsMic(media);
+  if (id) {
+    try { return { stream: await easyEffects(id), easyEffects: true }; } catch (_) { /* gone: the default below */ }
+  }
+  const stream = await media.getUserMedia({ audio: { ...shape, echoCancellation: true, noiseSuppression: true } });
+  if (id) return { stream, easyEffects: false };
+  id = await findEasyEffectsMic(media);
+  if (id) {
+    try {
+      const ee = await easyEffects(id);
+      stream.getTracks().forEach((t) => t.stop());
+      return { stream: ee, easyEffects: true };
+    } catch (_) { /* keep the default one */ }
+  }
+  return { stream, easyEffects: false };
+}
+
 // ------------------------------------------------------------------ Speech-to-Text (STT) Native Engine
 const STTController = {
   recognition: null,
   mediaRecorder: null,
   mediaStream: null,
+  micIsEasyEffects: false,
   audioChunks: [],
   vadCleanup: null,
   maxTimer: null,
@@ -239,14 +278,9 @@ const STTController = {
     this.interimText = "";
 
     try {
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          sampleRate: 16000,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-      });
+      const mic = await openRayMic(navigator.mediaDevices);
+      this.mediaStream = mic.stream;
+      this.micIsEasyEffects = mic.easyEffects;
     } catch (err) {
       toast("warn", "Microphone access blocked", "Please allow microphone access in your browser settings to use voice typing.");
       this.cleanup();

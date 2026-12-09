@@ -196,6 +196,10 @@ Dictate prompts privately with 100% offline speech recognition:
 - **Local Whisper Engine:** runs on the PC host via `whisper.cpp` (`ggml-base.bin`) through `POST /v1/audio/transcriptions` with zero cloud leaks.
 - **Real-Time Interim Speech:** progressive interim speech population renders in the composer while walking or talking.
 - **Dual-Mode Voice Typing:** click to toggle recording, or hold-to-talk with visual recording pulse.
+- **Easy Effects microphone:** Whisper recordings use the *Easy Effects Source* when the browser lists it, with the
+  browser's own echo cancelling, noise suppression and gain control off (Easy Effects' chain does that); without Easy
+  Effects, or if its source will not open, the default microphone with the browser's processing. The browser's own
+  speech recognition cannot pick a device and always uses the system default microphone.
 - **Instant Auto-Send (0ms Delay):** hands-free auto-send populates the text field and submits immediately upon speech pause.
 - **Fast spoken responses:** spoken prompts use `/effort auto` by default, answering greetings and home commands instantly while giving complex queries full reasoning room.
 - **Mobile Keyboard Suppression:** taps on voice triggers call `navigator.virtualKeyboard.hide()` and set `inputmode="none"`, preventing smartphone on-screen keyboards from obscuring the screen.
