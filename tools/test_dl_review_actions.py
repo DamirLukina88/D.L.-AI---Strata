@@ -124,5 +124,80 @@ class ReviewOnlyForWhatAReviewerReads(unittest.TestCase):
         self.assertEqual(len(self.run_checks({"top_a1.jpg": b"\xff\xd8a", "notes.py": b"x = 1\n"})), 1)
 
 
+class ReviewBeforeAnEmail(unittest.TestCase):
+    """2026-12-09: Ray mailed weather-hourly.html, the end review then found a mismatch, and a corrected second email
+    followed.  An email that attaches a file changed in this request waits for the review (the user's choice)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = Path(self.tmp.name)
+        (self.ws / "old.txt").write_text("unchanged\n")
+        self.changes = dl_cli.RequestChanges(self.ws)
+        self.changes.before_tool("write_to_file", {"TargetFile": "page.html"})
+        (self.ws / "page.html").write_text("<p>Rain at 19:00</p>\n")
+        self.state = {"changes": self.changes, "pages": {}}
+        self.msgs = [{"role": "user", "content": "[Now: x]\nmake the page and email it to me"}]
+        self.reviews = []
+        self.answer = "NO PROBLEMS"
+        p = mock.patch.object(dl_cli, "stream_chat_turn",
+                              side_effect=lambda *a, **k: self.reviews.append(1) or {"content": self.answer})
+        p.start()
+        self.addCleanup(p.stop)
+        e = mock.patch.dict("os.environ", {"DL_REVIEW": "1", "DL_BROWSER_CHECK": "0", "DL_EVIDENCE": "0"})
+        e.start()
+        self.addCleanup(e.stop)
+
+    def send(self, args, tool="send_mail"):
+        return dl_cli.review_before_send(self.state, self.msgs, self.ws, tool, args, "u", "k")
+
+    def test_findings_hold_the_email(self):
+        self.answer = "- The summary says no rain, the table has rain at 19:00."
+        out = self.send({"to": "me@example.invalid", "attachments": ["page.html"]})
+        self.assertIn("the email was NOT sent", out)
+        self.assertIn("rain at 19:00", out)
+        self.assertEqual(len(self.reviews), 1)
+
+    def test_no_findings_let_it_go_and_the_end_review_does_not_repeat_it(self):
+        self.assertIsNone(self.send({"attachment": "page.html"}))
+        self.assertEqual(len(self.reviews), 1)
+        dl_cli.finish_checks(self.state, self.msgs, "Sent.", "act", self.ws, {"yolo": True}, "u", "k")
+        self.assertEqual(len(self.reviews), 1)               # the same changes are not reviewed twice
+
+    def test_a_fix_after_the_review_is_reviewed_again(self):
+        self.answer = "- wrong summary"
+        self.assertIsNotNone(self.send({"attachments": "page.html"}))
+        (self.ws / "page.html").write_text("<p>Rain at 19:00, summary fixed</p>\n")
+        self.answer = "NO PROBLEMS"
+        self.assertIsNone(self.send({"attachments": "page.html"}))
+        self.assertEqual(len(self.reviews), 2)
+
+    def test_no_review_without_a_changed_attachment(self):
+        self.assertIsNone(self.send({"to": "me@example.invalid", "body": "hi"}))
+        self.assertIsNone(self.send({"attachments": ["old.txt"]}))
+        self.assertIsNone(self.send({"attachments": ["page.html"]}, tool="search_mail"))
+        self.assertEqual(self.reviews, [])
+
+    def test_at_most_presend_max_reviews_per_request(self):
+        self.answer = "- still wrong"
+        for i in range(dl_cli.PRESEND_MAX):
+            (self.ws / "page.html").write_text(f"<p>try {i}</p>\n")
+            self.assertIsNotNone(self.send({"attachments": "page.html"}))
+        (self.ws / "page.html").write_text("<p>try again</p>\n")
+        self.assertIsNone(self.send({"attachments": "page.html"}))
+        self.assertEqual(len(self.reviews), dl_cli.PRESEND_MAX)
+
+    def test_dispatch_holds_the_send_before_the_card(self):
+        registry = mock.Mock(active=True, routes={"proton__send_mail": ("proton", "send_mail")})
+        registry.owns.return_value = True
+        registry.leak.return_value = None
+        registry.words_refusal.return_value = None
+        ctx = {"mcp": registry, "user_text": "email it", "task_text": "", "yolo": True,
+               "presend_review": lambda tool, args: "Error: the email was NOT sent." if tool == "send_mail" else None}
+        out = dl_cli.dispatch_dl_tool("proton__send_mail", {"attachments": "page.html"}, self.ws, session_context=ctx)
+        self.assertIn("NOT sent", out)
+        registry.call.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

@@ -361,6 +361,73 @@ def review_changes(messages: list[dict], changes: RequestChanges, final: str, pl
     return text[:2500]
 
 
+# Review before an email goes out (the user's choice, 2026-12-10): on 2026-12-09 Ray mailed weather-hourly.html, the
+# end-of-turn review then found a mismatch, and a corrected second email followed.  An email that carries a file
+# changed in this request waits for the review; findings hold it until fixed, so it goes out once.
+MAIL_SEND_TOOLS = ("send_mail", "send_gmail_message")
+PRESEND_MAX = 2                         # pre-send reviews per request; after that the email goes out unreviewed again
+PRESEND_NOTE = ("Error: the email was NOT sent. It attaches {files}, which changed in this request, and a reviewer with "
+                "a fresh context read those changes first and reported:\n{findings}\nFix the real problems and check "
+                "again, then send the email once. For a finding you reject, say why.")
+
+
+def _attachments(args: dict) -> list[str]:
+    """The file paths a mail tool's arguments attach (`attachments`: one path or a list; `attachment`: one path)."""
+    out = []
+    for key in ("attachments", "attachment"):
+        v = (args or {}).get(key)
+        for item in (v if isinstance(v, (list, tuple)) else [v]):
+            if isinstance(item, str) and item.strip():
+                out.append(item.strip())
+    return out
+
+
+def _review_material(state: dict, ws: Path) -> tuple[set[Path], str | None, str]:
+    """What a review of this request would read: the changed files (pictures left out), the checkpoints' diff when
+    they saw changes (None: the file tools' own diff), and a signature of that diff, so one state is reviewed once."""
+    changes, cps, start = state.get("changes"), state.get("cps"), state.get("cp_start")
+    via = [n for n in (cps.changed_since(start) if cps is not None else []) if not _is_picture(n)]
+    files = {p.resolve() for p in (changes.changed() if changes is not None else []) if not _is_picture(p)}
+    files |= {(ws / n).resolve() for n in via}
+    diff = cps.diff_since(start, REVIEW_DIFF_MAX) if via else None
+    text = diff if diff is not None else (changes.diff() if changes is not None else "")
+    return files, diff, hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
+def review_before_send(state: dict, messages: list[dict], ws: Path, tool: str | None, args: dict, url: str,
+                       api_key: str, emit=None, cancel=None, effort: str | None = None) -> str | None:
+    """For a mail send (MAIL_SEND_TOOLS) that attaches a file changed in this request: review the request's changes
+    first.  The text to return instead of sending when the reviewer found problems; None lets the email go."""
+    if tool not in MAIL_SEND_TOOLS or not _switch("DL_REVIEW"):
+        return None
+    names = _attachments(args)
+    if not names:
+        return None
+    files, diff, sig = _review_material(state, ws)
+    hit = [n for n in names if ((Path(n).expanduser() if Path(n).expanduser().is_absolute() else ws / n).resolve()
+                                in files)]
+    if not hit or state.get("review_sig") == sig:
+        return None
+    if state.get("presend_reviews", 0) >= PRESEND_MAX:
+        _note(emit, f"Review before sending: already done {PRESEND_MAX} times in this request; sending.", "warn")
+        return None
+    state["presend_reviews"] = state.get("presend_reviews", 0) + 1
+    state["review_sig"] = sig
+    shown = ", ".join(hit[:4]) + (f" and {len(hit) - 4} more" if len(hit) > 4 else "")
+    _note(emit, f"Reviewing the changes before the email with {shown} goes out...")
+    findings = review_changes(messages, state.get("changes") or RequestChanges(ws),
+                              f"(None yet: the agent is about to send an email that attaches {shown}.)", "", url,
+                              api_key, cancel=cancel, effort=effort, diff=diff)
+    if not findings:
+        _note(emit, "Review before sending: no problems found.")
+        return None
+    n = sum(1 for l in findings.splitlines() if l.strip().startswith("-")) or 1
+    _note(emit, f"Review before sending: {n} finding(s); the email is held until they are fixed.", "warn")
+    if emit:
+        emit({"type": "output", "title": "Review findings", "text": findings, "ansi": findings})
+    return PRESEND_NOTE.format(files=shown, findings=findings)
+
+
 PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".avif")
 
 
@@ -449,7 +516,9 @@ def finish_checks(state: dict, messages: list[dict], final: str, mode: str, ws: 
     # reviewer reads no picture, so pictures alone are no reason for a review.
     rev_cps = [n for n in via_cps if not _is_picture(n)]
     rev_changed = [p for p in changed if not _is_picture(p)]
-    if (rev_changed or rev_cps) and _switch("DL_REVIEW") and not state.get("review"):
+    # a review before an email already read exactly these changes: not again (review_before_send)
+    reviewed = bool(state.get("review_sig")) and _review_material(state, ws)[2] == state.get("review_sig")
+    if (rev_changed or rev_cps) and _switch("DL_REVIEW") and not state.get("review") and not reviewed:
         state["review"] = True
         n_files = len(set(rev_cps) | {str(p.relative_to(ws)) if p.is_relative_to(ws) else str(p) for p in rev_changed})
         _note(emit, f"Reviewing the changes to {n_files} file(s) with a fresh context...")

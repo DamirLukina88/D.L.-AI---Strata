@@ -451,11 +451,33 @@ class LoopGuard(unittest.TestCase):
         loop = "Hmm, hmm, hmm, hmm, hmm. Hmm, hmm. Hmm, hmm, hmm, hmm, hmm, hmm. Hmm. OK. Hmm.\n\n" * 60
         self.assertIsNotNone(cli.thinking_loops("Let me check the osv result against the version. " + loop))
 
+    def test_detects_one_word_over_and_over_after_real_thinking(self):
+        # 2026-12-10 replay, penalty 1.0: 40,000 chars of real thinking, then "hmm hmm hmm" with no full stop
+        real = " ".join(f"The hold slot takes piece {c} and the bag deals the next one, then check rotation {i}."
+                        for i, c in enumerate("IOTSZJL" * 10))
+        self.assertIsNone(cli.thinking_loops(real))
+        self.assertIsNotNone(cli.thinking_loops(real + " Hmm " + "hmm " * 45))
+
     def test_a_grid_or_an_enumeration_is_not_a_short_loop(self):
         grid = "\n".join(" ".join("1" if (r + c) % 3 else "0" for c in range(10)) for r in range(200))
         self.assertIsNone(cli.thinking_loops("The board after the drop:\n" + grid))
         items = " ".join(f"Item {i}: ok. Item {i}: next." for i in range(300))
         self.assertIsNone(cli.thinking_loops(items))
+
+    def test_detects_an_answer_going_round(self):
+        # 2026-12-10 Qwen4 Plan Mode replay: the answer, not the thinking, repeated two paragraphs 158 times each
+        para = ("So the only way the x is one more than before is if the piece is stopped at x=0 with a locked block, "
+                "but the test says empty board. Hmm, but the test as given does not set a board. ")
+        other = ("Let me just re-read the test list literally and design the game so the check passes as described. "
+                 "The only way: the shape at the stopped x has a block outside the board. ")
+        self.assertIsNotNone(cli.answer_loops("Start time noted. " + (para + other) * 12))
+
+    def test_a_plan_or_code_in_an_answer_is_not_a_loop(self):
+        plan = "\n".join(f"{i}. Write the check number {i} for the piece rotation and the wall kick list." for i in range(1, 40))
+        code = "\n".join(f"  ctx.fillRect(x * 24 + {i}, y * 24, 24, 24);  // cell {i}" for i in range(60))
+        grid = "\n".join("0 0 0 0 0 0 0 0 0 0" for _ in range(200))       # short lines are not counted
+        for text in (plan, code, grid):
+            self.assertIsNone(cli.answer_loops(text))
 
     def test_loop_is_dropped_and_retried(self):
         replies = iter([{**reply(""), "finish_reason": "loop", "reasoning": "x" * 50, "loop_sentence": "again."},
@@ -466,10 +488,77 @@ class LoopGuard(unittest.TestCase):
         with patch.object(cli, "chat_turn_in_context", side_effect=lambda *a, **k: next(replies)), \
              patch.dict("os.environ", {"DL_REVIEW": "0"}):
             cli.execute_agent_loop(msgs, "http://127.0.0.1:1", "k", ctx["workspace"], session_context=ctx)
-        self.assertTrue(any(str(m.get("content", "")).startswith("[D.L. CLI] Your thinking went round") for m in msgs))
+        self.assertTrue(any(str(m.get("content", "")).startswith("[D.L. CLI] Your thinking or answer went round") for m in msgs))
         self.assertFalse(any(m.get("reasoning_content") == "x" * 50 for m in msgs))     # the loop is not kept
         self.assertEqual(msgs[-1]["content"], "done")
 
+
+    def test_after_a_loop_the_request_thinks_with_a_raised_presence_penalty(self):
+        # 2026-12-08 tool-choice bench S8: the same request with the same sampling looped again on 2 of 2 retries
+        replies = iter([{**reply(""), "finish_reason": "loop", "reasoning": "hmm", "loop_sentence": "Hmm."},
+                        reply("done")])
+        seen = []
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "[Now: x]\ntask"}]
+        ctx = {"workspace": Path(tempfile.mkdtemp()), "messages": msgs, "mode": "act", "yolo": False,
+               "emit": lambda e: None}
+
+        def turn(*a, **k):
+            seen.append(k.get("presence_penalty"))
+            return next(replies)
+        with patch.object(cli, "chat_turn_in_context", side_effect=turn), \
+             patch.dict("os.environ", {"DL_REVIEW": "0"}):
+            cli.execute_agent_loop(msgs, "http://127.0.0.1:1", "k", ctx["workspace"], session_context=ctx)
+        self.assertEqual(seen, [None, cli.LOOP_RETRY_PRESENCE_PENALTY])
+
+
+class ThinkingPresencePenalty(unittest.TestCase):
+    """DL_THINKING_PRESENCE_PENALTY: sent only while the model thinks; a loop retry raises it, never lowers it."""
+
+    def test_only_while_thinking(self):
+        with patch.dict("os.environ", {"DL_THINKING_PRESENCE_PENALTY": "0.5"}):
+            self.assertEqual(cli.thinking_presence_penalty("high", False), 0.5)
+            self.assertIsNone(cli.thinking_presence_penalty("none", False))
+            self.assertIsNone(cli.thinking_presence_penalty("high", True))       # thinking off at the prompt's end
+            self.assertIsNone(cli.thinking_presence_penalty(None, False))
+            self.assertEqual(cli.thinking_presence_penalty("low", False, 1.5), 1.5)
+        with patch.dict("os.environ", {"DL_THINKING_PRESENCE_PENALTY": "2.0"}):
+            self.assertEqual(cli.thinking_presence_penalty("low", False, 1.5), 2.0)
+        with patch.dict("os.environ", {"DL_THINKING_PRESENCE_PENALTY": ""}):
+            self.assertIsNone(cli.thinking_presence_penalty("high", False))      # unset: the server's card applies
+
+    def test_the_request_body_carries_it(self):
+        bodies = []
+
+        class Resp:
+            def __init__(self):
+                self.lines = iter([b'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n',
+                                   b"data: [DONE]\n"])
+
+            def __iter__(self):
+                return self.lines
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def close(self):
+                pass
+
+        def urlopen(req, *a, **k):
+            bodies.append(json.loads(req.data))
+            return Resp()
+        with patch.dict("os.environ", {"DL_THINKING_PRESENCE_PENALTY": "0.5"}), \
+             patch.object(cli.urllib.request, "urlopen", urlopen):
+            for effort in ("high", "none"):
+                try:
+                    cli.stream_chat_turn([{"role": "user", "content": "x"}], "http://127.0.0.1:1", "k", tools=[],
+                                         effort=effort)
+                except Exception:   # noqa: BLE001 - only the body sent matters here
+                    pass
+        self.assertEqual(bodies[0].get("presence_penalty"), 0.5)
+        self.assertNotIn("presence_penalty", bodies[1])
 
 class StandIn(unittest.TestCase):
     """CONTRA, 2026-10-20: the model copied trim stand-ins out of its own trimmed edit calls into new ones, and

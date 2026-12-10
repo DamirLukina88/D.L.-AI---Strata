@@ -1185,6 +1185,12 @@ class Session:
                 cli.execute_agent_loop(messages=self.messages, url=cli.DEFAULT_URL, api_key=cli.DEFAULT_API_KEY,
                                        workspace=self.workspace, mode=self.mode, session_context=ctx)
         if (self.mode == "plan" and not self.cancel.is_set() and self.messages
+                and self.messages[-1].get("role") == "assistant"
+                and not str(self.messages[-1].get("content") or "").strip()):
+            # 2026-12-10 Qwen4 replay: the thinking ran to its budget and the answer was empty, yet the card asked
+            # "Execute this plan?" for nothing
+            self.notice("Plan Mode ended without a plan (the answer was empty); /continue asks for it again.", "warn")
+        elif (self.mode == "plan" and not self.cancel.is_set() and self.messages
                 and self.messages[-1].get("role") == "assistant"):
             self.plan_offer = uuid.uuid4().hex[:10]
             self.emit({"type": "approval_request", "id": self.plan_offer, "kind": "plan",

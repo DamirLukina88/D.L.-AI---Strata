@@ -490,6 +490,56 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## Qwen4 Plan Mode loops, a review before an email goes out, the coder's 32K recheck, 2026-12-10
+
+- **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
+  hmm". Qwen4's model card thinks with no presence penalty (`serve/config.py`; non-thinking has 1.5). The loop guard
+  for short repeats came the same evening, after those runs; in the tool-choice bench it fired, but the loop came back
+  on 2 of 2 retries, which sent the same request with the same sampling.
+- **Measured:** the Stackfall planning turn replayed on a test server (live Qwen4 config, effort high, stop at the plan
+  card or 10 minutes), 5 runs per presence penalty for thinking. A good plan has all 8 steps and 20 of 20 fixed design
+  details:
+
+  | Penalty | Good plans | Failures | Median minutes, good ones |
+  |---|---|---|---|
+  | 0 (before) | 2 of 5 | 2 stalls, 1 plan with 10 of 20 details | 2.2 |
+  | 0.5 | 4 of 5 | 1 stall | 2.5 |
+  | 1.0 | 4 of 5 | 1 empty plan | 3.6 |
+  | 1.5 | 4 of 5 | 1 empty plan | 2.6 |
+
+  Any penalty doubles the good plans; 5 runs cannot tell 0.5, 1.0 and 1.5 apart, so the Qwen4 profile takes the
+  lowest, `DL_THINKING_PRESENCE_PENALTY` 0.5. Data: `Strata-data/qwen4-loop-20261210/`.
+- **Changes:**
+  - Ray sends a `presence_penalty` while the model thinks when the profile sets `DL_THINKING_PRESENCE_PENALTY`
+    (`thinking_presence_penalty`, `tools/dl_engine.py`); unset, nothing is sent and the server's card applies.
+  - After a loop the rest of the request thinks with at least `DL_LOOP_RETRY_PRESENCE_PENALTY` (1.5, the value the
+    server's own loop recovery uses).
+  - The guard also reads the answer: in one replay the thinking had no loop, but the answer worked through one test in
+    the open and wrote the same two paragraphs 158 times each (120,000 characters). `answer_loops` uses only the
+    long-sentence rules; on the 42 saved answers over 3,000 characters it flags none.
+  - The same word 40 times in a row is a loop (`LOOP_SAME_WORD`): one replay wrote "hmm hmm hmm" with no full stop
+    after 40,000 characters of real thinking, which neither rule counted. Of 9,120 saved thinking blocks, 16 have a
+    word 40 times in a row, all "hmm".
+  - Plan Mode shows no "Execute this plan?" card for an empty answer (two replays ended so); a warning says so.
+- **Review before an email (the user's choice):** on 2026-12-09 Ray mailed `weather-hourly.html`, the end-of-turn
+  review then found a mismatch, and a corrected second email followed. A `send_mail` / `send_gmail_message` that
+  attaches a file changed in this request now waits for the review (`review_before_send`, `tools/dl_finish.py`, called
+  from `dispatch_dl_tool` in YOLO too); findings hold the email until fixed, at most twice per request. The end review
+  skips changes a pre-send review already read. On an isolated daemon with a stub engine: the first send was held with
+  the finding, the fix was reviewed again, and the email went out once.
+- **Coder 32K recheck:** the 12-09 run read 32K prompts at 484 tok/s while the PC swapped (swap 2.7 to 15 GiB). With
+  25 GiB available at start, the same suite read them at 860 tok/s (859.8-863.8, n=3; 11-30: 854.3), and the engine
+  kept all 1,530 lendable slots in RAM (12-09: 825 read from the pack). So it was the swapping. Swap peaked at 7.6 GiB
+  while the model loaded, then stayed about 2.5 GiB. Data: `Strata-data/bench-20261210-coder32k/`.
+- **Live** since the 21:39 `dl-ai-sessiond` restart (Qwen4 profile backup `.bak-20261210-pre-presence-penalty`).
+  Tool-choice bench, 3 runs per case: no-server 45/45, server 66/66, specialist 30/30, as on 12-08; the guard stopped
+  3 real loops (two "Hmm, wait, hmm" circles, one word spelt backwards letter by letter) and those cases then passed.
+- **Stackfall type 1 on Qwen4 (22:14):** the plan card came after 5.0 minutes (one loop stopped while planning; both
+  12-08 runs never reached it). In Act Mode it wrote no game: four thinking loops in 17 minutes, each re-deriving the
+  spec (the T4 wall-kick test, the rotation formula) or "hmm hmm wait hmm"; the guard stopped each, and after its 3
+  retries the turn ended with only PLAN.md. Planning is fixed; building a long spec still talks Qwen4 into circles.
+- **Checks:** Ray's fast tests pass (865 and the new ones).
+
 ## Specialist servers used for their topics, 2026-12-08
 
 - **Why:** in the tool audit Ray (Qwen4) answered questions that one of his own servers covers from memory or a web

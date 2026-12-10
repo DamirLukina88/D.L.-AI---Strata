@@ -984,6 +984,27 @@ class ResumeAfterKill(unittest.TestCase):
             self.wait_idle(s)
         self.assertEqual(seen[1], "algorithm")
 
+    def test_an_empty_plan_gets_no_plan_card(self):
+        # 2026-12-10 Qwen4 replay: the thinking ran to its budget, the answer was empty, and the card still asked
+        # "Execute this plan?"
+        for answer, card in (("", False), ("1. Run date.\n2. Write stackfall.html.", True)):
+            events = []
+            s = self.sd.Session("t", self.tmp)
+            s.save = lambda: None
+            s.emit = lambda e, events=events: events.append(e)
+
+            def loop(answer=answer, s=s, **kw):
+                s.messages.append({"role": "assistant", "content": answer})
+                return kw["workspace"]
+            with self.mock.patch.object(self.sd.cli, "execute_agent_loop", loop), \
+                    self.mock.patch.dict("os.environ", {"DL_ADVISOR": "0"}):
+                s.submit("/plan build the game")
+                self.wait_idle(s)
+            cards = [e for e in events if e.get("type") == "approval_request" and e.get("kind") == "plan"]
+            self.assertEqual(bool(cards), card, answer)
+            if not card:
+                self.assertTrue(any("without a plan" in str(e.get("text")) for e in events if e.get("type") == "notice"))
+
     def test_engine_death_resumes_once(self):
         prompts = []
 

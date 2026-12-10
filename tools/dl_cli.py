@@ -380,7 +380,9 @@ try:
         _keep_socket,
         format_args_preview,
         stream_chat_turn,
+        answer_loops,
         thinking_loops,
+        thinking_presence_penalty,
     )
 except ImportError:
     from dl_engine import (  # noqa: F401
@@ -395,7 +397,9 @@ except ImportError:
         _keep_socket,
         format_args_preview,
         stream_chat_turn,
+        answer_loops,
         thinking_loops,
+        thinking_presence_penalty,
     )
 try:
     from .dl_context import (  # noqa: F401
@@ -520,6 +524,8 @@ try:
         final_review_files,
         finish_checks,
         request_actions,
+        PRESEND_MAX,
+        review_before_send,
         review_changes,
         web_pages,
         workspace_snapshot,
@@ -545,6 +551,8 @@ except ImportError:
         final_review_files,
         finish_checks,
         request_actions,
+        PRESEND_MAX,
+        review_before_send,
         review_changes,
         web_pages,
         workspace_snapshot,
@@ -711,6 +719,11 @@ def dispatch_dl_tool(name: str, args: dict, workspace: Path, mode: str = "act", 
                 refused = registry.words_refusal(name, args, asked_text(session_context))
                 if refused:
                     return refused
+                presend = (session_context or {}).get("presend_review")
+                if callable(presend):                 # an email with a file changed in this request: review first
+                    held = presend(registry.routes.get(name, (None, None))[1], args)
+                    if held:
+                        return held
             ask = registry.approval(name, args)
             # YOLO is fully autonomous (the user's choice, 2026-10-15): nothing asks, sending email included
             if ask and not (session_context or {}).get("yolo"):
@@ -839,7 +852,8 @@ def request_effort(messages: list[dict], effort: str | None, budget: int, tools:
 def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: list[dict], emit=None, cancel=None,
                          measured: tuple[int, int] | None = None, effort: str | None = None,
                          budget: int = 0, on_compact=None, workspace: Path | None = None,
-                         plan_file: Path | str | None = None, on_handoff=None, late_only=None) -> dict:
+                         plan_file: Path | str | None = None, on_handoff=None, late_only=None,
+                         presence_penalty: float | None = None) -> dict:
     """stream_chat_turn after fit_context; if Strata still refuses the prompt as too long, compact/handoff to what it
     reported and try once more.  If the engine stops mid-stream or is restarting, wait briefly and retry so the agent
     does not silently stop mid-work or leave the model unloaded."""
@@ -867,7 +881,8 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
     while True:
         try:
             return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit, cancel=cancel,
-                                    effort=effort, budget=budget, off_at_end=off_at_end, prompt_tools=header)
+                                    effort=effort, budget=budget, off_at_end=off_at_end, prompt_tools=header,
+                                    presence_penalty=presence_penalty)
         except RuntimeError as e:
             m = re.search(r"exceeds the context window: prompt \((\d+) tokens\)", str(e))
             if m:
@@ -886,7 +901,7 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
                 effort, budget, off_at_end, _ = request_effort(messages, asked, asked_budget, tools)
                 return stream_chat_turn(messages=messages, url=url, api_key=api_key, tools=tools, emit=emit,
                                         cancel=cancel, effort=effort, budget=budget, off_at_end=off_at_end,
-                                        prompt_tools=header)
+                                        prompt_tools=header, presence_penalty=presence_penalty)
             if (tries < ENGINE_RETRIES and (cancel is None or not cancel.is_set())
                     and TRANSIENT_ENGINE_ERR.search(str(e))):
                 tries += 1
@@ -904,9 +919,13 @@ def chat_turn_in_context(messages: list[dict], url: str, api_key: str, tools: li
 
 
 LOOP_RETRIES = 3                    # per request
+# After a loop the rest of the request thinks with at least this presence penalty (DL_LOOP_RETRY_PRESENCE_PENALTY;
+# 0 turns it off): the same request with the same sampling looped again on 2 of 2 retries (tool-choice bench S8,
+# 2026-12-08).  1.5 is the value the server's own loop recovery uses (serve/service.py).
+LOOP_RETRY_PRESENCE_PENALTY = 1.5
 
 
-LOOP_NOTE = ("[D.L. CLI] Your thinking went round in circles (it kept repeating: \"{sentence}\"), so D.L. CLI stopped "
+LOOP_NOTE = ("[D.L. CLI] Your thinking or answer went round in circles (it kept repeating: \"{sentence}\"), so D.L. CLI stopped "
              "it. Decide now with what you already know: make the next tool call, or answer. Keep your thinking short.")
 
 
@@ -1238,10 +1257,14 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
     if cps is not None:
         cps.take("request start")
         finish["cps"], finish["cp_start"] = cps, cps.head     # the reviewer's diff: everything since this point
+    if session_context is not None:        # dispatch_dl_tool's review before an email goes out (dl_finish)
+        session_context["presend_review"] = lambda tool, args: review_before_send(
+            finish, messages, current_ws, tool, args, url, api_key, emit=emit, cancel=cancel, effort=effort)
     alarm = dl_profile.env("DL_SHRINK_ALARM", "1") != "0"
     measured = None                         # (messages in the last request, its prompt tokens)
     text_call_retries = 0
     loop_retries = 0
+    loop_penalty = None                 # the raised thinking presence penalty after a loop (LOOP_RETRY_PRESENCE_PENALTY)
     total_rounds = 0                        # model calls in this request, across YOLO's auto-continues
 
     def help_if_stuck(consulted: bool = False) -> None:
@@ -1294,6 +1317,7 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
         # User input sent while the session was busy: pick it up right after a tool round finishes (or before finish
         # checks) so the next model call sees it without losing the cached prompt prefix.
         nonlocal effort, effort_auto, budget, active_tools, small_talk, turn, text_call_retries, loop_retries, high_left
+        nonlocal loop_penalty
         take = (session_context or {}).get("take_queued")
         if not take or (cancel is not None and cancel.is_set()):
             return False
@@ -1307,9 +1331,10 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
         if picked.get("prompts"):
             small_talk = False
             turn = text_call_retries = loop_retries = 0
+            loop_penalty = None
             if lean:
                 high_left = max(high_left, 1)
-            for k in ("browser", "evidence", "review", "stalls"):
+            for k in ("browser", "evidence", "review", "stalls", "presend_reviews"):
                 finish.pop(k, None)
             return True
         return False
@@ -1327,7 +1352,8 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
                                    measured=measured, effort=effort, budget=budget, on_compact=lambda m: refresh_memory(m, force=True),
                                    workspace=current_ws, plan_file=(session_context or {}).get("plan_file"),
                                    on_handoff=(session_context or {}).get("on_handoff"),
-                                   late_only=registry.late_names() if hasattr(registry, "late_names") else None)
+                                   late_only=registry.late_names() if hasattr(registry, "late_names") else None,
+                                   presence_penalty=loop_penalty)
         if res.get("prompt_tokens"):           # messages is now exactly what was sent (after any compaction)
             measured = (len(messages), res["prompt_tokens"])
         total_tokens += res["tokens"]
@@ -1345,6 +1371,11 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
         # The thinking went round in circles: drop it (it is only noise) and ask for the next action instead.
         if res["finish_reason"] == "loop" and loop_retries < LOOP_RETRIES:
             loop_retries += 1
+            try:
+                raised = float(dl_profile.env("DL_LOOP_RETRY_PRESENCE_PENALTY") or LOOP_RETRY_PRESENCE_PENALTY)
+            except ValueError:
+                raised = LOOP_RETRY_PRESENCE_PENALTY
+            loop_penalty = raised if raised > 0 else None
             messages.pop()
             messages.append({"role": "user", "content": LOOP_NOTE.format(sentence=(res.get("loop_sentence") or "")[:200])})
             _note(emit, f"Loop guard: the thinking kept repeating itself; stopped it and asked for the next action "

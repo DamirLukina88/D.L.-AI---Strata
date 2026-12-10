@@ -58,7 +58,29 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 # 3-8 different sentences (7 "hmm" loops the sentence rules missed); the closest block not flagged that is not a loop
 # has 31 different words.
 LOOP_WORDS_WINDOW, LOOP_WORDS_MIN, LOOP_WORDS_DISTINCT, LOOP_SENTENCES_DISTINCT = 3000, 150, 12, 12
+# The same word LOOP_SAME_WORD times in a row: 2026-12-10 Qwen4 replay (penalty 1.0) wrote "hmm hmm hmm ..." with no
+# full stop until the thinking budget, after 40,000 chars of real thinking, so the window still held 88-166 different
+# words and one long sentence; then the answer was empty.  Of the 9,120 saved thinking blocks (2026-12-10), 16 have one
+# word 40 or more times in a row, and that word is "hmm" in all 16.
+LOOP_SAME_WORD = 40
 _WORD = re.compile(r"[^\W\d_]{2,}")
+
+
+def answer_loops(text: str) -> str | None:
+    """The sentence the answer keeps repeating (LOOP_RULES only: an answer's code, tables or lists may use few
+    different words), or None.  2026-12-10 Qwen4 Plan Mode replay: no "hmm" in the thinking, but the answer worked
+    through one test in the open and wrote the same two 300-character paragraphs 158 times each (120,000 chars, 10 min)
+    while the guard watched only the thinking."""
+    for window, shortest, repeats in LOOP_RULES:
+        counts: dict[str, int] = {}
+        for sent in _SENTENCE.split(text[-window:]):
+            sent = sent.strip()
+            if len(sent) < shortest:
+                continue
+            counts[sent] = counts.get(sent, 0) + 1
+            if counts[sent] >= repeats:
+                return sent
+    return None
 
 
 def thinking_loops(text: str) -> str | None:
@@ -74,6 +96,8 @@ def thinking_loops(text: str) -> str | None:
                 return sent
     tail = text[-LOOP_WORDS_WINDOW:]
     words = _WORD.findall(tail.lower())
+    if len(words) >= LOOP_SAME_WORD and len(set(words[-LOOP_SAME_WORD:])) == 1:
+        return " ".join(words[-8:])
     if len(words) >= LOOP_WORDS_MIN and len(set(words)) <= LOOP_WORDS_DISTINCT:
         sentences = [s.strip() for s in _SENTENCE.split(tail) if s.strip()]
         if sentences and len(set(sentences)) <= LOOP_SENTENCES_DISTINCT:
@@ -87,13 +111,29 @@ READING_SHOW_S = float(os.environ.get("DL_READING_SHOW_S") or 20.0)   # a prompt
 READING_SLOW_S = float(os.environ.get("DL_READING_SLOW_S") or 120.0)  # ... and this long adds "unusually slow" (once)
 
 
+def thinking_presence_penalty(effort: str | None, off_at_end: bool, raised: float | None = None) -> float | None:
+    """The presence_penalty a request sends: only when the model thinks (a level other than "none", thinking not
+    turned off at the prompt's end), the model profile's DL_THINKING_PRESENCE_PENALTY, raised to `raised` (the loop
+    guard's retry) when that is higher; None sends nothing and the server's model card applies.  Qwen4's card has no
+    penalty for thinking, and its thinking filled with "Hmm, hmm" in the 2026-12-08 Stackfall runs."""
+    if not effort or effort == "none" or off_at_end:
+        return None
+    try:
+        value = float(dl_profile.env("DL_THINKING_PRESENCE_PENALTY") or 0)
+    except ValueError:
+        value = 0.0
+    if raised is not None and raised > value:
+        value = raised
+    return value if value > 0 else None
+
+
 def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[dict] | None = None,
                      emit=None, cancel=None, effort: str | None = None, budget: int = 0, off_at_end: bool = False,
-                     prompt_tools: list[str] | None = None):
+                     prompt_tools: list[str] | None = None, presence_penalty: float | None = None):
     """One streamed model reply.  `emit(event)` replaces terminal printing (the session daemon); `cancel` is a
-    threading.Event that stops the stream early.  No sampling fields are sent: the server fills in the web app's
-    Chat settings (reasoning effort, temperature, top_p, top_k, seed, max tokens, speed projection), so the CLI
-    follows them."""
+    threading.Event that stops the stream early.  No sampling fields are sent but a thinking presence penalty
+    (thinking_presence_penalty): the server fills in the web app's Chat settings (reasoning effort, temperature, top_p,
+    top_k, seed, max tokens, speed projection), so the CLI follows them."""
     endpoint = f"{url.rstrip('/')}/v1/chat/completions"
     active_tools = DL_TOOLS if tools is None else tools
     payload = {
@@ -109,6 +149,9 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
         payload["reasoning_effort"] = effort
     if budget and budget > 0:
         payload["reasoning_budget_tokens"] = budget
+    penalty = thinking_presence_penalty(effort, off_at_end, presence_penalty)
+    if penalty is not None:        # thinking only (DL_THINKING_PRESENCE_PENALTY; the loop guard's retry raises it)
+        payload["presence_penalty"] = penalty
     if off_at_end:                 # the level stays the prompt's first sentence; only its end turns thinking off
         payload["chat_template_kwargs"] = {"thinking_off_at_end": True}       # (Qwen4: serve/qwen4_dialect.py)
     if prompt_tools is not None:   # DL_TOOLS_AT_END: only these are the prompt's header; the rest are callable too
@@ -133,6 +176,7 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
     usage = {}
     loop_guard = _switch("DL_LOOP_GUARD")
     reasoning_len, next_loop_check, loop_sentence = 0, LOOP_CHECK_EVERY, None
+    content_len, next_content_check = 0, LOOP_CHECK_EVERY
 
     # "Reading the prompt… N s" (audit 2026-11-15: an image prompt read for 339 s with nothing on screen).  The server
     # sends a keep-alive comment every 10 s and, with return_progress, a prompt_progress chunk per chunk it reads.
@@ -254,6 +298,14 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
 
                     # 2. Main content chunk
                     content_chunk = delta.get("content")
+                    if content_chunk and loop_guard:
+                        content_len += len(content_chunk)
+                        if content_len >= next_content_check:
+                            next_content_check = content_len + LOOP_CHECK_EVERY
+                            loop_sentence = answer_loops("".join(full_content) + content_chunk)
+                            if loop_sentence:
+                                finish_reason = "loop"      # as for the thinking: stop it, the CLI asks again
+                                break
                     if content_chunk and emit:
                         tok_count += 1
                         emit({"type": "text", "text": content_chunk})
