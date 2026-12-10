@@ -943,6 +943,47 @@ class ResumeAfterKill(unittest.TestCase):
         self.assertIn("camera", seen[1])
         self.assertEqual(seen[2], "now fix the header")
 
+    def test_a_few_words_right_after_a_turn_keep_its_request_words(self):
+        # live 2026-12-10: "play music", "on YouTube music", then "algorithm" was refused as a request of its own
+        seen, git = [], []
+        s = self.sd.Session("t", self.tmp)
+        s.save = lambda: None
+
+        def loop(**kw):
+            seen.append(kw["session_context"]["task_text"])
+            git.append(kw["session_context"]["git_ok"])
+            return kw["workspace"]
+        with self.mock.patch.object(self.sd.cli, "execute_agent_loop", loop):
+            for text in ("play music", "on YouTube music", "algorithm", "commit it with git", "the second"):
+                s.submit(text)
+                self.wait_idle(s)
+        self.assertEqual(seen[0], "play music")
+        self.assertIn("play music", seen[2])
+        self.assertIn("algorithm", seen[2])
+        self.assertEqual(git, [False, False, False, True, False])     # git's go-ahead is not carried by a few words
+        self.assertEqual(seen[3], "commit it with git")               # a longer prompt is a request of its own
+
+    def test_a_few_words_do_not_carry_after_a_pause_a_question_or_a_new_conversation(self):
+        sd = self.sd
+        self.assertTrue(sd.brief_follow_up("algorithm", 20))
+        self.assertTrue(sd.brief_follow_up("the Muse one", 20))
+        self.assertFalse(sd.brief_follow_up("algorithm", sd.FOLLOW_WORDS_S + 1))
+        self.assertFalse(sd.brief_follow_up("algorithm", None))
+        self.assertFalse(sd.brief_follow_up("what is that?", 20))
+        self.assertFalse(sd.brief_follow_up("/mcp", 20))
+        self.assertFalse(sd.brief_follow_up("please fix the header now", 20))
+        seen = []
+        s = sd.Session("t", self.tmp)
+        s.save = lambda: None
+        with self.mock.patch.object(sd.cli, "execute_agent_loop",
+                                    lambda **kw: (seen.append(kw["session_context"]["task_text"]), kw["workspace"])[1]):
+            s.submit("take a photo with the camera")
+            self.wait_idle(s)
+            s.reset()
+            s.submit("algorithm")
+            self.wait_idle(s)
+        self.assertEqual(seen[1], "algorithm")
+
     def test_engine_death_resumes_once(self):
         prompts = []
 

@@ -172,7 +172,7 @@ class RayMusicActivity : Activity() {
             val title = currentTitle.ifBlank { "YouTube Music" }
             val artistStr = if (currentArtist.isNotBlank()) " by $currentArtist" else ""
             val status = if (isCurrentlyPlaying) "Playing" else "Paused"
-            return "$status: '$title'$artistStr on Ray Music Player."
+            return "$status: '$title'$artistStr on Ray Music Player (Ray's player for YouTube Music)."
         }
 
         fun control(action: String): String {

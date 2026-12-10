@@ -167,7 +167,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "phone_get_now_playing",
-        "description": "Get information about currently playing media (Ray Music Player, Spotify, YouTube, etc.) including title, artist, and playback state. Works while the phone is locked or unlocked. Use it when the message was sent from the phone, or the user names the phone (mobitel); when it was sent from the PC, the pc_ tools are for that, unless the user names the phone.",
+        "description": "Get information about currently playing media (Ray Music Player, Spotify, YouTube, etc.) including title, artist, and playback state. Ray Music Player is Ray's own lock-screen player for YouTube Music: what it plays (phone_play_music, the Liked songs) is YouTube Music. Works while the phone is locked or unlocked. Use it when the message was sent from the phone, or the user names the phone (mobitel); when it was sent from the PC, the pc_ tools are for that, unless the user names the phone.",
         "inputSchema": {
             "type": "object",
             "properties": {}

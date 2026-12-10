@@ -149,6 +149,22 @@ RESUME_DELAY_S = float(os.environ.get("DL_RESUME_DELAY_S") or 20)
 # "hi there" 22 minutes later kept the conversation (the user's report, 2026-12-05).
 NEW_CHAT_IDLE_S = float(os.environ.get("DL_NEW_CHAT_IDLE_S") or 600)
 NEW_CHAT_ASKED_MAX_S = float(os.environ.get("DL_NEW_CHAT_ASKED_MAX_S") or 3600)
+# A reply of at most FOLLOW_WORDS_MAX words, sent within FOLLOW_WORDS_S of the last turn's end, carries on that turn's
+# request for the words-rules (live 2026-12-10: "play music", "on YouTube music", then "algorithm" was refused as a
+# request of its own).  0 turns it off.
+FOLLOW_WORDS_S = float(os.environ.get("DL_FOLLOW_WORDS_S") or 180)
+FOLLOW_WORDS_MAX = 3
+
+
+def brief_follow_up(prompt: str, since_last: float | None) -> bool:
+    """`prompt` reads as a few words added to the request just made: FOLLOW_WORDS_MAX words or fewer, no question
+    mark, no /command or !shell, sent within FOLLOW_WORDS_S of the last turn's end."""
+    text = (prompt or "").strip()
+    if FOLLOW_WORDS_S <= 0 or since_last is None or since_last > FOLLOW_WORDS_S:
+        return False
+    if not text or "?" in text or text.startswith(("/", "!")):
+        return False
+    return 0 < len(re.findall(r"[^\W_]+", text)) <= FOLLOW_WORDS_MAX
 CONTINUE_WORDS = ("/continue", "continue", "keep going", "go on", "proceed")   # carry on the task (cli.CONTINUE_PROMPT)
 ARCHIVE_ID = re.compile(r"^[0-9a-f]{8}$")
 _archive_lock = threading.RLock()
@@ -728,6 +744,7 @@ class Session:
 
     def reset(self, keep_queue: bool = False) -> None:
         self.plan_file = None
+        self.task_text = ""                      # a new conversation carries no earlier request's words
         self.archive_id = self.title = self.created = None
         self.messages = [{"role": "system", "content": cli.build_dl_system_prompt(self.workspace, self.mode)}]
         with self.lock:
@@ -754,6 +771,7 @@ class Session:
             self.messages.insert(0, {"role": "system", "content": ""})
         self._system()
         self.archive_id = aid
+        self.task_text = ""
         self.title = data.get("title") if data.get("renamed") else None
         self.created = data.get("created")
         self.mcp.close()
@@ -1002,8 +1020,11 @@ class Session:
         follow = (queued or prompt == cli.CONTINUE_PROMPT or prompt.startswith(RESUME_TEXT)
                   or prompt == EXECUTE_PLAN or prompt.startswith(EXECUTE_PLAN_FILE.split("{plan}")[0]))
         self.git_ok = bool(cli.ASKS_FOR_GIT.search(prompt)) or (follow and self.git_ok)
-        # the same carry-over for every words-rule: a follow-up keeps the task's words, a new request starts afresh
-        self.task_text = (f"{self.task_text}\n{prompt}" if follow and self.task_text else prompt)[-4000:]
+        # the same carry-over for every words-rule: a follow-up keeps the task's words, a new request starts afresh;
+        # a few words right after a turn ("algorithm" after "play music") keep them too, but not git's permission
+        last = getattr(self, "last_used", None)
+        brief = not queued and brief_follow_up(prompt, None if last is None else time.time() - last)
+        self.task_text = (f"{self.task_text}\n{prompt}" if (follow or brief) and self.task_text else prompt)[-4000:]
         return self.git_ok
 
     def _marker(self) -> Path:
