@@ -347,14 +347,18 @@ def noted_tools(messages: list[dict]) -> dict:
 
 
 def conversation_tools(messages: list[dict], active: list[dict],
-                       late_only=(), note_form: str = "wrapped") -> tuple[list[dict], list[str] | None]:
+                       late_only=(), note_form: str = "wrapped",
+                       note: bool = True) -> tuple[list[dict], list[str] | None]:
     """(the tools to declare, the names the prompt's header lists) for the next model call; (active, None) when the
     conversation has no system prompt to keep them with.  A tool that is on now but neither in the header nor shown
     yet (or whose definition changed) is shown on the newest message when that is a user or tool message (new since
     the previous call, so the cached prompt is still a prefix); otherwise at the next call.  A tool once shown stays
     declared after its server goes off: a call to it starts the server again (McpRegistry.revive).  `late_only`
     (McpRegistry.late_names): names never put in the header, even when on from the conversation's start, so the
-    header is the same whichever servers the router turned on.  `note_form`: new_tools_note's form."""
+    header is the same whichever servers the router turned on.  `note_form`: new_tools_note's form.  `note` False
+    (DL_NEW_TOOLS_IN_HEADER, whose caller moves them into the header in the same request): the new tools are recorded
+    but no note is written, so the prompt does not hold them twice (the phone's first request, with its 19 tools
+    from the app's origin, read 12,954 tokens instead of about 9,400, 2026-12-09)."""
     if not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         return active, None
     head = messages[0]
@@ -372,11 +376,12 @@ def conversation_tools(messages: list[dict], active: list[dict],
            and (late.get(_tool_name(t)) or [None])[0] != _tool_hash(t)]
     last = messages[-1]
     if new and len(messages) > 1 and isinstance(last, dict) and last.get("role") in ("user", "tool"):
-        note = new_tools_note(new, note_form)
-        if isinstance(last.get("content"), list):
-            last["content"] = [*last["content"], {"type": "text", "text": note.lstrip()}]
-        else:
-            last["content"] = str(last.get("content") or "") + note
+        if note:
+            text = new_tools_note(new, note_form)
+            if isinstance(last.get("content"), list):
+                last["content"] = [*last["content"], {"type": "text", "text": text.lstrip()}]
+            else:
+                last["content"] = str(last.get("content") or "") + text
         for t in new:
             late.pop(_tool_name(t), None)                # shown again: its place is now the newest note
             late[_tool_name(t)] = [_tool_hash(t), t]

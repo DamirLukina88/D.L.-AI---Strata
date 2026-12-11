@@ -81,7 +81,8 @@ class Requests(unittest.TestCase):
         self.assertEqual(first["prompt_tools"], names(CORE))
         self.assertEqual(second["prompt_tools"], [*names(CORE), "weather__get_weather"])
         self.assertEqual(names(second["tools"]), [*names(CORE), "weather__get_weather"])
-        self.assertIn("<new_tools>", msgs[-1]["content"])        # the note stays: that is what was replayed
+        # no note: the tool is in the header already, and a note would declare it a second time (2026-12-10)
+        self.assertNotIn("<new_tools>", msgs[-1]["content"])
         self.assertEqual(msgs[0][dl_cli.TOOLS_LATE], {})
         # the next call keeps that header and shows nothing again
         msgs += [{"role": "assistant", "content": "Sunny."}, {"role": "user", "content": "and PubChem?"}]
@@ -92,11 +93,27 @@ class Requests(unittest.TestCase):
         fourth = self.send(msgs, [*CORE, WEATHER, PUBCHEM])
         self.assertEqual(fourth["prompt_tools"], [*names(CORE), "weather__get_weather", "pubchem__pubchem_lookup"])
 
+    def test_a_server_on_from_the_start_is_declared_once(self):
+        """The phone server, turned on by the app's origin before the first request (late_only): its tools are in the
+        header and nowhere in the messages (2026-12-09: 12,954 tokens with them in both, about 9,400 without)."""
+        dl_profile.use_model("head-model")
+        msgs = [{"role": "system", "content": "s", "dl_frozen": True}, {"role": "user", "content": "play music"}]
+        sent = []
+        with mock.patch.object(dl_cli, "fit_context", return_value=False), \
+                mock.patch.object(dl_cli, "stream_chat_turn", side_effect=lambda **k: sent.append(k) or {"ok": True}):
+            dl_cli.chat_turn_in_context(msgs, "http://127.0.0.1:1", "", [*CORE, WEATHER],
+                                        late_only={"weather__get_weather"})
+        self.assertEqual(sent[0]["prompt_tools"], [*names(CORE), "weather__get_weather"])
+        self.assertEqual(names(sent[0]["tools"]), [*names(CORE), "weather__get_weather"])
+        self.assertEqual(msgs[-1]["content"], "play music")
+        self.assertNotIn("weather__get_weather", json.dumps([m["content"] for m in msgs]))   # (dl_* keys are not sent)
+
     def test_without_the_setting_the_tool_stays_in_the_note(self):
         msgs, first, second = self.conversation("note-model")
         self.assertEqual(second["prompt_tools"], names(CORE))
         self.assertIn("weather__get_weather", names(second["tools"]))
         self.assertIn("weather__get_weather", msgs[0][dl_cli.TOOLS_LATE])
+        self.assertIn("<new_tools>", msgs[-1]["content"])        # the note is still how the tool is shown
 
     def test_without_tools_at_end_nothing_changes(self):
         msgs, first, second = self.conversation("plain-model")
