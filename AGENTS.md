@@ -11,8 +11,9 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
   changes on top (docs/RAY_CHANGES.md), installed in the data disk's `engines/ray-0.1.67b/`. `src/`, `include/`
   are the older 0.1.44.1-based engine, kept as the way back. `setup.py`, `setup.sh`, `START-HERE.bat`: the installer.
 - The web app's model menu lists the coder and Qwen4-35B-A3B Compact. Qwen4 runs as upstream's `strata-q4-lite`
-  (the data disk's `engines/q4lite-0.2.28-local/`, built from `wt-qwen4` branch `qwen4-local-fixes-0228`) behind the
-  same server (`serve/qwen4_*.py`).
+  (the data disk's `engines/q4lite-main-ckpt6-hipgrow/`, built from branch `ray-qwen4-engine`: upstream main 209be8e61
+  with this fork's KV room, prompt and disk checkpoints, picture prefix reuse and one upstream HIP fix;
+  docs/RAY_CHANGES.md) behind the same server (`serve/qwen4_*.py`).
 - Hy4-Flash runs as upstream's own engine program (`strata-hy4`) behind the same server (`serve/hy4_*.py`); run it
   only under a memory cap (it reads from the SSD). Its config and Q2_0's left the menu on 2026-12-05 (the data disk's
   `configs-off/`; the models stay). Inkling-2-Mini was removed from this PC on 2026-11-23; its server

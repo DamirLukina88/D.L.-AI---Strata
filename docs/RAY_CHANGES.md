@@ -159,7 +159,8 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     engine's start takes the config's flags as written. Not ported: Qwen4's GGUF route, Loop, parallel requests,
     pictures, and upstream's mapping of a `--kv` word the engine does not take.
   - The engine is `engines/q4lite-0.2.28-local/strata-q4-lite` on the data disk: upstream v0.2.28 with the local fixes
-    of the Qwen4 trial (branch `qwen4-local-fixes-0228` in the data disk's `wt-qwen4`, dff799e2f). The config
+    of the Qwen4 trial (branch `qwen4-local-fixes-0228` in the data disk's `wt-qwen4`, dff799e2f); replaced on
+    2026-12-06 by the checkpoint engines below. The config
     `strata-qwen4-35b-a3b-compact.json` (git-ignored) is the trial's measured setup: MTP, `--kv int8`, `--elastic kv`,
     the int8 and GDN prompt switches, effort high, no loop recovery. That setup scored 34/40 on the 40 problems on
     upstream's server, against the coder's 38/40 (shared memory store, `decisions/qwen4-compact-trial-2026-12-05.md`).
@@ -224,7 +225,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     - First try: a fixed slack on top of the reserve (`STRATA_Q4_KV_SLACK_MIB`, 256; `engines/q4lite-main-ckpt4c-slack`,
       d2925b2fc). With the live flags it cost the copies at 131,072: the eval's load on 2026-12-07 logged "packed S8
       copies 0.00 GiB", so that run decoded about 20% slower.
-    - Now (2026-12-07, `engines/q4lite-main-ckpt4d-giveway`, branch `qwen4-ckpt` 0b065eade; the live config uses it):
+    - Now (2026-12-07, `engines/q4lite-main-ckpt4d-giveway`, branch `qwen4-ckpt` 0b065eade; live until ckpt4e-pics):
       the copies give way. When the KV cannot get a chunk from the driver, the engine drops its captured graphs and the
       MTP drafter's, frees the copies (every kernel falls back to the file form) and tries again, once, with one line
       in the log. Decode is then as without the copies until the engine starts again. The slack defaults to 0.
@@ -281,7 +282,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     positions, and continues the state only when the pictures below the resident position are the same. Applied to
     `qwen4-ckpt` with one addition: a resident state with pictures is not parked as a prompt checkpoint (only a
     picture request could continue it, and a picture request restores none). Branch `qwen4-ckpt-pics` (c6e0cb0a9),
-    installed as `engines/q4lite-main-ckpt4e-pics`; the live config uses it. Measured on the live config with the
+    installed as `engines/q4lite-main-ckpt4e-pics`; live until ckpt5-disk (below). Measured on the live config with the
     note off: text follow-ups in a picture chat reused 1,224-1,307 of 1.2-1.3K tokens and 30,261-30,294 of 30.3K
     (38.5 s -> 0.7-0.9 s); a different picture of the same size was read again and answered from the new picture; a
     text-only chat afterwards saved checkpoints and reused as before. With the note on it gained nothing: the first
@@ -289,6 +290,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     state. The cost of the note off: a conversation with a picture decodes without MTP (about 52 tok/s against
     about 65). Raw data: the data disk's `sagepics-20261207/`, `picslive-20261207/`, `picsnote-20261207/`.
   - Tests: `serve/test_qwen4_vision_demand.py`.
+- **Qwen4 checkpoints on disk (2026-12-07, this fork) and the live engine's branch:**
+  - Engine (branch `qwen4-ckpt-disk`, e29412625, on `qwen4-ckpt-pics`): picture conversations keep checkpoints and are
+    parked too; checkpoints also go to disk (`--ckpt-dir`, `--ckpt-disk-mib` 8192, `--ckpt-disk-idle-ms` 2000,
+    `--ckpt-disk-min` 1024), written on a writer thread after 2 s idle and at exit; with checkpoints on, prompt chunks
+    also end at every `<|im_start|>`, so a restore equals a full read. The engine deletes files of another build,
+    model file or KV format at start. Server: `serve/qwen4_family.py` passes the four flags (13d4dea29); the live
+    config sets `--prompt-cache 64 --ckpt-ram-mib 1024 --ckpt-dir` (a folder on the data disk). Live since
+    2026-12-07 19:04 as `engines/q4lite-main-ckpt5-disk`.
+  - Measured on the RX 7600 XT, Compact, int8 KV, `--elastic kv`, 131,072 context, MTP K=2, greedy 48 tokens (data
+    disk `ckpt-disk-20261207/`), tokens equal to a full read in every case: a 21,678-token text prompt after QUIT and
+    a restart reused 19,505 from disk, first token 3.86 s against 31.73 s; a 7,588-token picture prompt after a
+    restart reused 7,581, 2.20 s against 12.15 s. Files are about 14 KiB per token (149-332 MiB for 7.6-24K tokens).
+    The chunk ends cost full reads 1-3% (21,678 tokens 31.7 s against 30.7 s).
+  - Since 2026-12-10 18:36 the live engine is `engines/q4lite-main-ckpt6-hipgrow`: `qwen4-ckpt-disk` plus upstream
+    5173db096 (on HIP the elastic K/V maps a pool's chunks before it zeroes any; a start race seen on an R9700),
+    picked with `-x`. 30 cold starts with the live flags: 20/20 with it, 10/10 without (the race never showed on
+    this gfx1102), MTP output identical to plain in all 60, the same speed (plain 51.6, MTP 70.7 tok/s median; data
+    disk `hipgrow-20261210/`).
+  - Branch `ray-qwen4-engine` (2026-12-11) names that build's commit, d31201f3f; the steps before it
+    (`qwen4-ckpt`, `qwen4-ckpt-pics`, `qwen4-ckpt-disk`) are in its history. Of the trial's four local fixes on
+    `qwen4-local-fixes-0228`, three are replaced or not needed: the KV room by 8d3f46f1a, `--elastic` reaching the
+    engine by `serve/qwen4_family.py` (the live config passes `--elastic kv`, so the engine's own `auto` does not
+    matter), and loop recovery by the server's port of upstream PR #8215; the `STRATA_Q4_ELASTIC_TRACE` print was
+    for debugging. Not in the live engine nor upstream main (7db50583b): the MTP drafter taking its card memory
+    before the experts are placed (d9d30c13e). It matters only when the experts do not all fit on the card (a card
+    held to 10 GiB, or the Balanced tier on 16 GB); the live Compact puts all of them on the card
+    (its start on 2026-12-11 10:00: "experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory").
 - **The menu's model survives a restart (2026-12-07, this fork):** the server's unit starts the run script's model
   (the coder), so a restart by the watchdog, a test or a reboot dropped the model picked in the web app's menu. With
   `STRATA_REMEMBER_MODEL=1` (`serve/model_pick.py`; set in `tools/systemd/strata-server.service`) a switch that worked
