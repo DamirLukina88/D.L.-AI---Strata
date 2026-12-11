@@ -545,7 +545,9 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   the profile keeps 0.5. Data: `batch2-no-guard/`.
 - **The server's own recovery on Qwen4:** upstream's opt-in `reasoning_loop_recovery: "recover"` looks for Qwen 3.8's
   xhigh sentence, which Qwen4's prompt never has, so it did nothing. `serve/tunables.py` now also lowers Qwen4's
-  `Reasoning effort is set to xhigh.` or `high.` to `low.` (sent upstream as Niko1221/Strata#9316). Same replay,
+  `Reasoning effort is set to xhigh.` or `high.` to `low.`, but only the sentence that opens the system message
+  (upstream PR Niko1221/Strata#8215, 2026-12-05; the looser #9316 opened on 12-11 duplicated it and was closed, and the
+  replays below ran with its looser match). Same replay,
   guard off, penalty 0, recovery on: 8 of 10 good plans and 1 still thinking at 10 minutes (against 6 and 4 without
   it); one answer was a 683-character plan without the design. It fired 11 times, at 2,560 to 15,872 thinking tokens.
   The live config leaves recovery off; Ray's guard covers it. Data: `batch3-recover/`.
