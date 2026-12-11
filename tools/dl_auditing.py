@@ -150,11 +150,17 @@ SECRET_PATTERNS = [
     ("OpenAI API Key", re.compile(r"\b(sk-[a-zA-Z0-9_-]{20,})\b")),
     ("Anthropic API Key", re.compile(r"\b(sk-ant-[a-zA-Z0-9_-]{20,})\b")),
     ("GitHub Personal Access Token", re.compile(r"\b(gh[pousr][_-][a-zA-Z0-9_]{30,})\b")),
-    ("GitHub Fine-Grained Token", re.compile(r"\b(github_pat_[a-zA-Z0-9_]{60,})\b")),
-    ("AWS Access Key ID", re.compile(r"\b(AKIA[0-9A-Z]{16})\b")),
+    ("GitHub Fine-Grained Token", re.compile(r"\b(github_pat_[a-zA-Z0-9_]{22,})\b")),
+    # AKIA = long-term key, ASIA = temporary (STS) key; the other prefixes are AWS's other key ID kinds
+    ("AWS Access Key ID", re.compile(r"\b((?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[0-9A-Z]{16})\b")),
+    # the 40-character secret, next to a name that says it is one (aws_secret_access_key, AWS_SECRET_KEY, ...)
+    ("AWS Secret Access Key", re.compile(r"""(?i)\baws_?secret(?:_?access)?_?key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])""")),
     ("HuggingFace Token", re.compile(r"\b(hf_[a-zA-Z0-9]{34,})\b")),
-    ("Slack API Token", re.compile(r"\b(xox[baprs]-[0-9a-zA-Z]{10,48})\b")),
-    ("Private Key Block", re.compile(r"-----BEGIN (?:[A-Z ]+)?PRIVATE KEY-----")),
+    ("Slack API Token", re.compile(r"\b(xox[abeoprs]-(?:[0-9a-zA-Z]+-)*[0-9a-zA-Z]{10,})\b")),
+    ("Slack App Token", re.compile(r"\b(xapp-\d-[A-Z0-9]+-\d+-[a-f0-9]{20,})\b")),
+    ("Slack Webhook URL", re.compile(r"(hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,})")),
+    # RSA, EC, DSA, OPENSSH, ENCRYPTED, PGP ... (PGP ends in "PRIVATE KEY BLOCK")
+    ("Private Key Block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
     ("Hardcoded Generic Secret", re.compile(r"(?i)\b(?:api_key|apikey|secret_key|auth_token|client_secret)\s*=\s*['\"]([a-zA-Z0-9_\-\.]{24,})['\"]")),
     ("Context7 API Key", re.compile(r"\b(ctx7sk-[a-zA-Z0-9-]{20,})\b")),
     # os.environ.get("SOME_KEY", "<literal>") - the 2026-10-13 leak
@@ -180,6 +186,11 @@ SECRET_PATTERNS = [
     ("Connection String with Password", re.compile(
         r"\b([a-z][a-z0-9+.-]{0,31}://[^\s/:@{}$%<>]{1,256}:(?!(?:password|passw0rd|changeme|secret|example|admin)\d*@)"
         r"(?![^@\s/]*%(?:s|\(|d(?![0-9A-Fa-f])))(?=[^\s/@]*\d)(?:[^\s/@{}$%<>]|%[0-9A-Fa-f]{2}){8,}@[^\s/]+)")),   # %24 (an encoded $) yes, %s no
+    # password = "...", "client_secret": "...", token="..." with a quoted value; kept only if the value looks random
+    # (see _looks_random), so names like "refresh_token" or "changeme" pass. The name is matched from its keyword on
+    # (client_secret, dbPassword): a leading [\w.-]* rescanned every long run to its end, 70 s on 60 KB
+    ("Hardcoded Password/Secret/Token", re.compile(
+        r"""(?i)(?:password|passwd|pwd|secret|token)(?:_?key|_?value)?["']?\s*[:=]\s*(?P<q>["'])(?P<v>[^"'\s]{8,128})(?P=q)""")),
 ]
 
 # The real values on this PC: every value in secrets.env, secret-looking environment variables and the Google sign-in
@@ -277,6 +288,28 @@ SAFE_SECRET_WHITELIST = {
     ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
 }
 
+# patterns whose match is only a name next to a value: the value must also look random to count
+_NEEDS_RANDOM_VALUE = {"Hardcoded Password/Secret/Token"}
+
+
+def _looks_random(val: str) -> bool:
+    """True for a value like a real password or key: 8+ characters, at least 3 of lower case / upper case / digits /
+    symbols, and at least 3 bits of Shannon entropy per character.  Placeholders ($X, ${X}, <x>, %s, {x}) are not."""
+    import math
+    if len(val) < 8 or re.search(r"^\$|\$\{|[{}<>]|%[sd(]", val) or val.lower().startswith(("http", "bearer")):
+        return False
+    if re.match(r"(?:[/~.]|[A-Za-z]:\\)", val):     # a path ("tokenizer": "/models/...") is not a credential
+        return False
+    # a made-up fixture names itself ("custom-token-123", "dummy-password-1", "your_secret_here")
+    if re.search(r"(?i)token|secret|passw|example|dummy|fake|sample|placeholder|changeme|your", val):
+        return False
+    classes = sum(bool(re.search(rx, val)) for rx in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]"))
+    if classes < 3:
+        return False
+    counts = {c: val.count(c) for c in set(val)}
+    entropy = -sum(n / len(val) * math.log2(n / len(val)) for n in counts.values())
+    return entropy >= 3.0
+
 
 def scan_secrets_in_text(content: str, file_path: Path | str = "") -> Tuple[bool, Optional[str]]:
     """Scans content for exposed secrets or credentials.
@@ -290,14 +323,21 @@ def scan_secrets_in_text(content: str, file_path: Path | str = "") -> Tuple[bool
     if p_name.endswith(".env.example") or p_name == ".env.sample":
         return True, None
 
+    seen = set()       # one report per value, though a key in `token = "..."` matches two patterns
     for label, pattern in SECRET_PATTERNS:
-        matches = pattern.findall(content)
-        for m in matches:
-            val = m if isinstance(m, str) else m[0]
+        for m in pattern.finditer(content):
+            val = m.group("v") if "v" in pattern.groupindex else (m.group(1) if pattern.groups else m.group(0))
             val_strip = val.strip()
             if val_strip in SAFE_SECRET_WHITELIST or "test" in val_strip.lower() or "mock" in val_strip.lower():
                 continue
-            masked = val_strip[:6] + "..." + val_strip[-4:] if len(val_strip) > 10 else "******"
+            if label in _NEEDS_RANDOM_VALUE and not _looks_random(val_strip):
+                continue
+            if val_strip in seen:
+                continue
+            seen.add(val_strip)
+            # short values (passwords) show only 2 characters, so the report does not leak most of them
+            masked = (val_strip[:6] + "..." + val_strip[-4:] if len(val_strip) >= 24
+                      else val_strip[:2] + "..." if len(val_strip) > 10 else "******")
             violations.append(f"  • {label}: matched token '{masked}'")
 
     # an env file is where a stored value belongs (the pattern check above still applies there)

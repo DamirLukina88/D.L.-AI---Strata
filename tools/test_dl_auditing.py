@@ -65,6 +65,64 @@ class TestDLAuditingSuite(unittest.TestCase):
         self.assertFalse(clean)
         self.assertIn("GitHub Personal Access Token", err or "")
 
+    # The fake keys below are joined at run time so this file does not hold whole key-shaped strings.
+    def test_scan_secrets_catches_common_formats(self):
+        alnum36 = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ"
+        cases = [
+            ("GitHub Personal Access Token", "tok = '" + "ghp_" + alnum36 + "'\n"),
+            ("GitHub Personal Access Token", "GH=" + "gho_" + alnum36 + "\n"),
+            ("GitHub Personal Access Token", "GH=" + "ghs_" + alnum36 + "\n"),
+            ("GitHub Fine-Grained Token", "GH=" + "github_pat_" + "11ABCDEFG0aBcDeFgHiJkL_" + alnum36 + "abcdefghij" + "\n"),
+            ("AWS Access Key ID", "id = " + "AKIA" + "IOSFODNN7EXAMPLE" + "\n"),
+            ("AWS Access Key ID", "id = " + "ASIA" + "Q3EGHXYZ7EXAMPLE" + "\n"),
+            ("AWS Secret Access Key", "AWS_SECRET_ACCESS_KEY=" + "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY" + "\n"),
+            ("AWS Secret Access Key", 'aws_secret_access_key = "' + "wJalrXUtnFEMI/K7MDENG/" + 'bPxRfiCYEXAMPLEKEY"\n'),
+            ("Google API Key", "key: " + "AIza" + "SyD3x9Kq7Lm2Np4Rt6Vw8Yz0Bc5Fg1Hj3kL" + "\n"),
+            ("Slack API Token", "SLACK=" + "xox" + "b-123456789012-1234567890123-" + "aBcDeFgHiJkLmNoPqRsTuVwX" + "\n"),
+            ("Slack Webhook URL", "url = 'https://" + "hooks.slack.com/services/" + "T01ABCDEF/B02GHIJKL/" + "aBcDeFgHiJkLmNoPqRsTuVwX'\n"),
+            ("Private Key Block", "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIE...\n"),
+            ("Private Key Block", "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nb3Bl...\n"),
+            ("Private Key Block", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----\nlQOY...\n"),
+            ("Hardcoded Password/Secret/Token", 'password = "' + "Zx8!qW3#" + 'rT6uY9pL"\n'),
+            ("Hardcoded Password/Secret/Token", '{"client_secret": "' + "Qm7#vL2p" + 'Rx9$kT4w"}\n'),
+            ("Hardcoded Password/Secret/Token", "db.connect(passwd='" + "h8Kp2Lq9" + "Wz4R')\n"),
+        ]
+        for label, text in cases:
+            with self.subTest(label=label, text=text[:30]):
+                clean, err = scan_secrets_in_text(text, "config.py")
+                self.assertFalse(clean)
+                self.assertIn(label, err or "")
+
+    def test_scan_secrets_password_report_hides_the_value(self):
+        clean, err = scan_secrets_in_text('password = "' + "Zx8!qW3#" + 'rT6uY9pL"\n', "config.py")
+        self.assertFalse(clean)
+        self.assertNotIn("rT6uY9pL", err or "")
+        self.assertNotIn("Zx8!qW", err or "")
+
+    def test_scan_secrets_allows_names_and_placeholders(self):
+        clean_texts = [
+            'password = "changeme"\n',                        # one character class
+            'token_type = "refresh_token"\n',                 # a name, not a value
+            '"tokenizer": "/models/Qwen3/tokenizer.json"\n',  # a path
+            'password = os.environ["DB_PASSWORD"]\n',         # read at run time
+            'password = "${DB_PASSWORD}"\n',                  # a template
+            'password = "$DB_PASSWORD"\n',
+            '{"token": "custom-token-123"}\n',                # a fixture that names itself
+            'api_key="secret-key-123"\n',                     # the phone MCP test fixture
+            'secret = "<your secret here>"\n',
+            "if token == 'Bearer':\n    pass\n",
+            "-----BEGIN CERTIFICATE-----\nMIID...\n",          # a public certificate
+        ]
+        for text in clean_texts:
+            with self.subTest(text=text):
+                clean, err = scan_secrets_in_text(text, "config.py")
+                self.assertTrue(clean, err)
+
+    def test_scan_secrets_reports_a_value_once(self):
+        clean, err = scan_secrets_in_text("token = '" + "ghp_" + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ'\n", "config.py")
+        self.assertFalse(clean)
+        self.assertEqual((err or "").count("matched token"), 1)
+
     def test_write_to_file_guardrails_prevent_broken_write(self):
         bad_code = "def foo():\n    return (\n"
         res = tool_write_to_file({"TargetFile": "bad.py", "CodeContent": bad_code}, self.workspace)
