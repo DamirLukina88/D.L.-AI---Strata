@@ -538,6 +538,17 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   12-08 runs never reached it). In Act Mode it wrote no game: four thinking loops in 17 minutes, each re-deriving the
   spec (the T4 wall-kick test, the rotation formula) or "hmm hmm wait hmm"; the guard stopped each, and after its 3
   retries the turn ended with only PLAN.md. Planning is fixed; building a long spec still talks Qwen4 into circles.
+- **10 more runs per penalty, loop guard off (2026-12-11):** the same replay with `DL_LOOP_GUARD=0`, to see the
+  penalty alone. Good plans: 0: 6 of 10, 0.5: 6 of 10, 1.0: 8 of 10, 1.5: 5 of 10; every other run was still
+  thinking at 10 minutes (one 1.5 plan had 19 of 20 details). Medians of the good ones 5.3, 4.7, 4.8 and 3.2 minutes.
+  Without the guard the penalty helps little and 10 runs cannot rank the values; the guard does most of the work, so
+  the profile keeps 0.5. Data: `batch2-no-guard/`.
+- **The server's own recovery on Qwen4:** upstream's opt-in `reasoning_loop_recovery: "recover"` looks for Qwen 3.8's
+  xhigh sentence, which Qwen4's prompt never has, so it did nothing. `serve/tunables.py` now also lowers Qwen4's
+  `Reasoning effort is set to xhigh.` or `high.` to `low.` (sent upstream as Niko1221/Strata#9316). Same replay,
+  guard off, penalty 0, recovery on: 8 of 10 good plans and 1 still thinking at 10 minutes (against 6 and 4 without
+  it); one answer was a 683-character plan without the design. It fired 11 times, at 2,560 to 15,872 thinking tokens.
+  The live config leaves recovery off; Ray's guard covers it. Data: `batch3-recover/`.
 - **Checks:** Ray's fast tests pass (865 and the new ones).
 
 ## Specialist servers used for their topics, 2026-12-08
