@@ -508,7 +508,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   | 1.5 | 4 of 5 | 1 empty plan | 2.6 |
 
   Any penalty doubles the good plans; 5 runs cannot tell 0.5, 1.0 and 1.5 apart, so the Qwen4 profile takes the
-  lowest, `DL_THINKING_PRESENCE_PENALTY` 0.5. Data: `Strata-data/qwen4-loop-20261210/`.
+  lowest, `DL_THINKING_PRESENCE_PENALTY` 0.5. Data: the data disk's `qwen4-loop-20261210/`.
 - **Changes:**
   - Ray sends a `presence_penalty` while the model thinks when the profile sets `DL_THINKING_PRESENCE_PENALTY`
     (`thinking_presence_penalty`, `tools/dl_engine.py`); unset, nothing is sent and the server's card applies.
@@ -530,7 +530,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
 - **Coder 32K recheck:** the 12-09 run read 32K prompts at 484 tok/s while the PC swapped (swap 2.7 to 15 GiB). With
   25 GiB available at start, the same suite read them at 860 tok/s (859.8-863.8, n=3; 11-30: 854.3), and the engine
   kept all 1,530 lendable slots in RAM (12-09: 825 read from the pack). So it was the swapping. Swap peaked at 7.6 GiB
-  while the model loaded, then stayed about 2.5 GiB. Data: `Strata-data/bench-20261210-coder32k/`.
+  while the model loaded, then stayed about 2.5 GiB. Data: the data disk's `bench-20261210-coder32k/`.
 - **Live** since the 21:39 `dl-ai-sessiond` restart (Qwen4 profile backup `.bak-20261210-pre-presence-penalty`).
   Tool-choice bench, 3 runs per case: no-server 45/45, server 66/66, specialist 30/30, as on 12-08; the guard stopped
   3 real loops (two "Hmm, wait, hmm" circles, one word spelt backwards letter by letter) and those cases then passed.
