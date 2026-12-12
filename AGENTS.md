@@ -14,9 +14,10 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
   (the data disk's `engines/q4lite-main-ckpt6-hipgrow/`, built from branch `ray-qwen4-engine`: upstream main 209be8e61
   with this fork's KV room, prompt and disk checkpoints, picture prefix reuse and one upstream HIP fix;
   docs/RAY_CHANGES.md) behind the same server (`serve/qwen4_*.py`).
-- Hy4-Flash runs as upstream's own engine program (`strata-hy4`) behind the same server (`serve/hy4_*.py`); run it
-  only under a memory cap (it reads from the SSD). Its config and Q2_0's left the menu on 2026-12-05 (the data disk's
-  `configs-off/`; the models stay). Inkling-2-Mini was removed from this PC on 2026-11-23; its server
+- Hy4-Flash ran as upstream's own engine program (`strata-hy4`) behind the same server (`serve/hy4_*.py`), only under
+  a memory cap (it reads from the SSD). Its config and Q2_0's left the menu on 2026-12-05 (the data disk's
+  `configs-off/`); both models, Q2_0's pack and the Hy4 engine were deleted on 2026-12-12, while the server code stays.
+  `mtp/` stays: the coder's MTP files (`mtp/rt`) are built from its `mtp-q2_0.gguf`. Inkling-2-Mini was removed from this PC on 2026-11-23; its server
   code (`serve/inkling_*.py`) stays as upstream wrote it, unused, so later ports still match.
 - `serve/server.py`: the HTTP handler (`make_handler`) and `main`; it re-exports the modules it was split into
   (`engine`, `service`, `vision`, `engine_args`, `textcore`, `request_stats`, `api_formats`, `http_security`, `config`,
