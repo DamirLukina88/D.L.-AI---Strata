@@ -202,6 +202,23 @@ class Store(unittest.TestCase):
         self.assertTrue(any("/Other/b.py" in e for e in broken))
         self.assertTrue(any("gone.py" in e for e in broken))
 
+    def test_lint_skips_broken_links_in_handoffs(self):
+        """2026-12-12: handoffs quote tool output word for word, e.g. Playwright's [Screenshot](./p0-shell.png),
+        whose file lives in Playwright's own folder; a page of this project with the same link is still an error."""
+        page = ("---\ntitle: {t}\ntype: log\ndescription: x\nstatus: active\ntags: [a]\ncreated: 2026-12-12\n"
+                "updated: 2026-12-12\nlast_verified: 2026-12-12\n---\n\n# {t}\n\n"
+                "- shot -> ### Result - [Screenshot of full page](./p0-shell.png)\n\n## Sources\n\n1. test\n")
+        h = self.root / "handoffs" / "ws"
+        h.mkdir(parents=True)
+        (h / "handoff-2026-12-12-part-1.md").write_text(page.format(t="Handoff"))
+        d = self.root / "projects" / "demo" / "logs"
+        d.mkdir(parents=True)
+        (d / "x.md").write_text(page.format(t="Log"))
+        errors, _, _ = M.lint_repo(self.root)
+        broken = [e for e in errors if "broken link" in e]
+        self.assertEqual(len(broken), 1, broken)
+        self.assertTrue(broken[0].startswith("projects/demo/logs/x.md"), broken)
+
     def test_undo_of_global_change_needs_approval(self):
         self.write(scope="global", approved=True)
         self.assertEqual(M.jj_undo(self.root, "@-"), M.GLOBAL_APPROVAL_MSG)
@@ -473,6 +490,23 @@ class VaultWrites(unittest.TestCase):
             self.assertEqual(dl_memory.env_cmd(root, "rm", "KEY_3")[0], 0)
             self.assertNotIn("KEY_3", [line.split()[0] for line in dl_memory.env_cmd(root, "list")[1].splitlines()])
             self.assertEqual([p.name for p in env.parent.iterdir() if ".tmp" in p.name], [])
+
+
+class FindSecrets(unittest.TestCase):
+    """Lint and the write gate use find_secrets: it applies the scanner's filters, so a placeholder next to the word
+    token is not a credential, while a real-looking value still is."""
+
+    def test_placeholders_are_not_credentials(self):
+        for line in ('  "token": "<YOUR_LONG_LIVED_ACCESS_TOKEN>"',
+                     'export ANTHROPIC_AUTH_TOKEN="STRATA_API_KEY"',
+                     'export ANTHROPIC_AUTH_TOKEN="<STRATA_API_KEY>"',
+                     '`ANTHROPIC_AUTH_TOKEN="$STRATA_API_KEY"`, and `--model haiku`'):
+            self.assertEqual(M.find_secrets(line), [], line)
+
+    def test_real_looking_values_are_found(self):
+        pw = 'password = "' + "Zx8!qW3#" + 'rT6uY9pL"'
+        self.assertEqual([n for n, _ in M.find_secrets("ok\n" + pw)], [2])
+        self.assertEqual(len(M.find_secrets("token " + FAKE_TOKEN)), 1)
 
 
 if __name__ == "__main__":

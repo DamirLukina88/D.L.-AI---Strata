@@ -311,18 +311,10 @@ def _looks_random(val: str) -> bool:
     return entropy >= 3.0
 
 
-def scan_secrets_in_text(content: str, file_path: Path | str = "") -> Tuple[bool, Optional[str]]:
-    """Scans content for exposed secrets or credentials.
-
-    Returns (is_clean, violation_details).
-    """
-    violations = []
-    p_name = Path(file_path).name if file_path else "content"
-
-    # Don't flag secrets inside legitimate .env or example template files if user is purposely setting .env
-    if p_name.endswith(".env.example") or p_name == ".env.sample":
-        return True, None
-
+def secret_matches(content: str) -> List[Tuple[str, str]]:
+    """[(label, value)] for each credential-like value in content, after the filters every caller must apply
+    (placeholders, test values, a name next to a non-random value), one entry per value."""
+    found: List[Tuple[str, str]] = []
     seen = set()       # one report per value, though a key in `token = "..."` matches two patterns
     for label, pattern in SECRET_PATTERNS:
         for m in pattern.finditer(content):
@@ -335,10 +327,27 @@ def scan_secrets_in_text(content: str, file_path: Path | str = "") -> Tuple[bool
             if val_strip in seen:
                 continue
             seen.add(val_strip)
-            # short values (passwords) show only 2 characters, so the report does not leak most of them
-            masked = (val_strip[:6] + "..." + val_strip[-4:] if len(val_strip) >= 24
-                      else val_strip[:2] + "..." if len(val_strip) > 10 else "******")
-            violations.append(f"  • {label}: matched token '{masked}'")
+            found.append((label, val_strip))
+    return found
+
+
+def scan_secrets_in_text(content: str, file_path: Path | str = "") -> Tuple[bool, Optional[str]]:
+    """Scans content for exposed secrets or credentials.
+
+    Returns (is_clean, violation_details).
+    """
+    violations = []
+    p_name = Path(file_path).name if file_path else "content"
+
+    # Don't flag secrets inside legitimate .env or example template files if user is purposely setting .env
+    if p_name.endswith(".env.example") or p_name == ".env.sample":
+        return True, None
+
+    for label, val_strip in secret_matches(content):
+        # short values (passwords) show only 2 characters, so the report does not leak most of them
+        masked = (val_strip[:6] + "..." + val_strip[-4:] if len(val_strip) >= 24
+                  else val_strip[:2] + "..." if len(val_strip) > 10 else "******")
+        violations.append(f"  • {label}: matched token '{masked}'")
 
     # an env file is where a stored value belongs (the pattern check above still applies there)
     if not (p_name == "secrets.env" or p_name == ".env" or p_name.endswith(".env")):

@@ -633,11 +633,11 @@ def find_secrets(text: str) -> list[tuple[int, str]]:
     for n, line in enumerate((text or "").splitlines(), start=1):
         matched = False
         if dl_auditing is not None:
-            for label, pat in dl_auditing.SECRET_PATTERNS:
-                if pat.search(line):
-                    hits.append((n, label))
-                    matched = True
-                    break
+            # the scanner's own filters: a placeholder such as token = "<YOUR_TOKEN>" or "$KEY" is not a credential
+            found = dl_auditing.secret_matches(line)
+            if found:
+                hits.append((n, found[0][0]))
+                matched = True
         else:
             for label, pat in FALLBACK_SECRETS:
                 if pat.search(line):
@@ -1620,7 +1620,10 @@ def lint_repo(root: Path, *, stale_days: int = 90, max_lines: int = 250, auto_fi
                     continue                                  # a file on the other machine: not checkable here
                 resolved = (path.parent / plain).resolve()
                 if not resolved.exists():
-                    errors.append(f"{rel}:{n} broken link: {target}")
+                    # a handoff quotes tool output word for word (Playwright's "[Screenshot](./x.png)", a fetched
+                    # page's relative links): those links were never the page's own and cannot be fixed there
+                    if not rel.startswith("handoffs/"):
+                        errors.append(f"{rel}:{n} broken link: {target}")
                 else:
                     try:
                         dst_rel = resolved.relative_to(root.resolve()).as_posix()
