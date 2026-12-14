@@ -160,6 +160,8 @@ class DeviceToolsManager(private val context: Context) {
 
         val commonMap = mapOf(
             "spotify" to "com.spotify.music",
+            "poweramp" to "com.maxmpz.audioplayer",
+            "deezer" to "deezer.android.app",
             "youtube" to "com.google.android.youtube",
             "camera" to "com.android.camera",
             "settings" to "com.android.settings",

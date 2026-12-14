@@ -43,6 +43,8 @@
         <intent>
             <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
         </intent>
+        <package android:name="com.maxmpz.audioplayer" />
+        <package android:name="deezer.android.app" />
     </queries>
 
     <application

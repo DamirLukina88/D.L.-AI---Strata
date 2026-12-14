@@ -165,6 +165,7 @@ from serve.ray_phone import (  # noqa: E402,F401
     take_download_ticket,
 )
 from serve import ray_files  # noqa: E402
+from serve import ray_music  # noqa: E402
 from serve.engine_args import (  # noqa: E402,F401
     PARALLEL_MAX,
     _dir_writable,
@@ -323,9 +324,9 @@ IM_END = "<|im_end|>"
 IMAGE_PAD = "<|image_pad|>"
 
 
-RAY_ROUTES = ("/api/code/session", "/v1/ray/", "/api/workspace", "/api/phone/")   # need a key from off this PC
+RAY_ROUTES = ("/api/code/session", "/v1/ray/", "/api/workspace", "/api/phone/", "/api/music/")   # need a key from off this PC
 RAY_LAN_PROOF_PATH = "/v1/ray/proof"                # the Android app's check that the LAN address is this server
-RAY_GET_GUARDED = ("/v1/ray/", "/api/phone/", "/api/code/session")   # GETs a page on another site never gets
+RAY_GET_GUARDED = ("/v1/ray/", "/api/phone/", "/api/code/session", "/api/music/")   # GETs a page on another site never gets
 
 
 def finite_ms(v) -> int:
@@ -1034,6 +1035,7 @@ def make_handler(svc: Service):
                 if not self._authorized():                   # the key always (see the POST side)
                     return
                 PHONE_BRIDGE.report_heartbeat()
+                ray_music.on_phone_online()
                 # ?wait=N (at most PHONE_LONG_POLL_MAX_S): a long poll, the answer comes when a call is waiting, the
                 # PC's clipboard changed or N s passed; without it the answer is at once, as before
                 try:
@@ -1082,6 +1084,8 @@ def make_handler(svc: Service):
                     self._json(404, {"error": {"message": "file not found in workspace"}})
                     return
                 self._send_file_download(target)
+                return
+            if ray_music.handle_get(self, path):        # D.L. AI: inbuilt FLAC downloader, ~/Music library & stream
                 return
             if ray_files.handle_get(self, path):        # D.L. AI: the file manager's trash
                 return
@@ -1432,6 +1436,8 @@ def make_handler(svc: Service):
                 except Exception as e:
                     self._json(500, {"error": {"message": f"failed to save file: {e}"}})
                 return
+            if ray_music.handle_post(self, path):       # D.L. AI: inbuilt FLAC downloader, ~/Music library & phone sync
+                return
             if ray_files.handle_post(self, path):       # D.L. AI: move, copy, rename, trash, zip, unzip
                 return
             if path in ("/api/workspace/delete", "/api/workspace/remove"):
@@ -1497,6 +1503,7 @@ def make_handler(svc: Service):
                     return
                 if path == "/api/phone/status":
                     PHONE_BRIDGE.report_heartbeat()
+                    ray_music.on_phone_online()
                     self._json(200, {"status": "ok"})
                     return
                 if path in ("/api/phone/sensors/stream", PHONE_SENSORS_STREAM_PATH):

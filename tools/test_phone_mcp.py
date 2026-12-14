@@ -54,10 +54,15 @@ class TestPhoneMcpServer(unittest.TestCase):
             "phone_clipboard",
             "phone_files",
             "phone_calendar",
+            "phone_poweramp_play",
+            "phone_poweramp_control",
+            "phone_poweramp_library",
+            "phone_deezer_play",
+            "phone_music_files",
         }
 
         found_names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 19, f"Expected 19 tools, got {len(tools)}: {found_names}")
+        self.assertEqual(len(tools), 24, f"Expected 24 tools, got {len(tools)}: {found_names}")
         self.assertEqual(found_names, expected_tools, f"Missing tool declarations: {expected_tools - found_names}")
 
         for tool in tools:

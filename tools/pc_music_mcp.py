@@ -39,8 +39,10 @@ WHEN = ("Use it when the message was sent from the PC, or the user names the PC 
 TOOLS_DEFINITIONS = [
     {
         "name": "pc_play_music",
-        "description": f"Find a song (or artist, album) on YouTube Music and play it {WHERE}. Without a query it plays "
-                       f"the user's Liked songs (their default). {WHEN} For pause, skip or back, use pc_control_media.",
+        "description": f"Tier 3 PC playback (YouTube Music in Brave): find a song (or artist, album) on YouTube Music and play it {WHERE}. "
+                       f"Default PC playback priority is: 1) strawberry_play (local ~/Music FLAC library) -> 2) pc_deezer_play (Deezer desktop) -> 3) pc_play_music (YouTube Music). "
+                       f"Use pc_play_music when Strawberry and Deezer cannot play the song, OR when the user explicitly asks for YouTube Music or Liked songs (no query plays Liked songs). "
+                       f"Do NOT use this to download FLAC files (use music_library). {WHEN} For pause, skip or back, use pc_control_media.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -53,7 +55,8 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "pc_control_media",
-        "description": f"Control what plays {WHERE}: play (resume), pause, next song, previous song. {WHEN}",
+        "description": f"Control YouTube Music / active media playback {WHERE}: play (resume), pause, next song, previous song. "
+                       f"For Strawberry-specific controls (seek, volume, shuffle, repeat, playlists), use strawberry_control. {WHEN}",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -65,7 +68,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "pc_get_now_playing",
-        "description": f"What plays {WHERE}: the song, the artist, and whether it plays or is paused. {WHEN}",
+        "description": f"What plays in YouTube Music / active player {WHERE}: the song, the artist, and whether it plays or is paused. {WHEN}",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]

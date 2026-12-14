@@ -20,6 +20,9 @@ class PhoneTools(
     private val cameraVision by lazy { CameraVisionManager(context) }
     private val phoneFiles by lazy { PhoneFilesManager(context) }
     private val phoneCalendar by lazy { PhoneCalendarManager(context) }
+    private val poweramp by lazy { PowerampController(context) }
+    private val deezerPhone by lazy { DeezerPhoneController(context) }
+    private val musicSync by lazy { PhoneMusicSyncManager(context) }
 
     fun execute(name: String, args: JSONObject): String {
         // the voice drawer opens over the lock screen, so whoever holds the locked phone could ask Ray for these
@@ -80,6 +83,31 @@ class PhoneTools(
             args.optInt("reminder_minutes", 15),
             args.optLong("event_id", 0)
         )
+        "phone_poweramp_play" -> poweramp.play(
+            args.optString("query", ""),
+            args.optString("path", ""),
+            args.optString("playlist", ""),
+            args.optBoolean("enqueue", false)
+        )
+        "phone_poweramp_control" -> poweramp.control(
+            args.optString("action", "now_playing"),
+            args.optString("value", "")
+        )
+        "phone_poweramp_library" -> poweramp.library(
+            args.optString("action", "search"),
+            args.optString("query", "")
+        )
+        "phone_deezer_play" -> deezerPhone.playUrl(
+            args.optString("url", "")
+        )
+        "phone_music_files" -> musicSync.execute(
+            args.optString("action", "list"),
+            args.optString("path", ""),
+            args.optString("dest", ""),
+            args.optString("pattern", ""),
+            args.optJSONArray("files"),
+            args.optBoolean("overwrite", false)
+        )
         else -> "Error: Unknown tool '$name'."
     }
 
@@ -95,7 +123,8 @@ class PhoneTools(
             "phone_toggle_torch", "phone_get_battery", "phone_set_volume", "phone_set_alarm", "phone_launch_app",
             "phone_get_recent_notifications", "phone_get_2fa_code", "phone_get_now_playing", "phone_control_media",
             "phone_camera_snap", "phone_get_last_photo", "phone_get_gallery_image", "phone_get_screen", "phone_play_music",
-            "phone_read_sensors", "phone_sensor_stream", "phone_clipboard", "phone_files", "phone_calendar"
+            "phone_read_sensors", "phone_sensor_stream", "phone_clipboard", "phone_files", "phone_calendar",
+            "phone_poweramp_play", "phone_poweramp_control", "phone_poweramp_library", "phone_deezer_play", "phone_music_files"
         )
     }
 }

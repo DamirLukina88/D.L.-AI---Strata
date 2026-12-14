@@ -241,6 +241,8 @@ class RayMediaController(private val context: Context) {
                     val artistStr = if (!artist.isNullOrBlank()) " by $artist" else ""
                     val pkg = controller.packageName
                     val appName = when {
+                        pkg == PowerampController.PKG -> "Poweramp"
+                        pkg == DeezerPhoneController.PKG -> "Deezer"
                         pkg.contains("spotify") -> "Spotify"
                         pkg.contains("youtube") -> "YouTube"
                         pkg == BRAVE -> "YouTube Music in Brave"

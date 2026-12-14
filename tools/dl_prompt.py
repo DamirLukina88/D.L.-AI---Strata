@@ -603,5 +603,6 @@ Active Workspaces:
   * Terminal & Tests: `run_command`
   * Web & Documentation: {web_docs_tools_hint()}
 - When starting work on a project with a wiki, search relevant decisions and preferences first.
+- Music playback priority (unless the user explicitly names a specific app/source such as YouTube Music, Liked songs, Deezer, Strawberry, or Poweramp): on the PC try local Strawberry (`strawberry_play`) first -> Deezer desktop (`pc_deezer_play`) second -> YouTube Music (`pc_play_music`) third; on the phone try local Poweramp (`phone_poweramp_play`) first -> Deezer (`phone_deezer_play`) second -> YouTube Music (`phone_play_music`) third. Downloading FLACs or managing ~/Music always uses `music_library`, never YouTube playback tools.
 - Keep explanations concise, clear, and focused on the results.
 </guidelines>"""
