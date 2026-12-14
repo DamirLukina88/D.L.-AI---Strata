@@ -86,6 +86,8 @@ const loadMusicView = (() => {
     if (accBox) accBox.replaceChildren(mel("span", { class: `st-badge ${a.cls}` }, a.text));
     if (libRoot && s.music) libRoot.textContent = s.music;
     if (autoToggle) autoToggle.setAttribute("aria-checked", String(Boolean((s.settings || {}).auto_sync_phone !== false)));
+    if ($("music-twoway-toggle")) $("music-twoway-toggle").setAttribute("aria-checked", String((s.settings || {}).two_way_auto !== false));
+    renderTwoWay(s.two_way);
 
     if (phoneBadge) {
       const ph = s.phone || {};
@@ -119,6 +121,70 @@ const loadMusicView = (() => {
         row("Strawberry (PC)", s.strawberry),
         row("Music folder", s.music, true)
       );
+    }
+  }
+
+  // ---------------------------------------------------------------- two-way phone sync
+  let syncMsgFromClick = false;
+
+  function renderTwoWay(tw) {
+    if (!tw) return;
+    const msgEl = $("music-sync-msg");
+    if (msgEl && !syncMsgFromClick) {
+      const when = tw.last_at ? new Date(tw.last_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+      msgEl.textContent = tw.running ? "Two-way sync running…"
+        : tw.first_sync ? (tw.needs_confirm ? "First two-way sync: check the lists below, then Confirm."
+          : "Two-way sync: press Sync now to see what the first sync would do.")
+          : when ? `Last sync ${when} · ${tw.message || ""}` : "";
+    }
+    renderSyncPreview(tw.needs_confirm);
+  }
+
+  function renderSyncPreview(p) {
+    const box = $("music-sync-preview");
+    if (!box) return;
+    if (!p) { box.hidden = true; return; }
+    const c = p.counts || {};
+    const title = p.first_sync
+      ? "First two-way sync. Check what it will do, then confirm:"
+      : `Deletions are waiting for your OK${p.hold_reason ? ` (${p.hold_reason})` : ""}:`;
+    $("music-sync-preview-title").textContent = title;
+    const group = (label, items, n) => {
+      if (!n) return null;
+      const more = n > items.length ? mel("li", { class: "muted" }, `… and ${n - items.length} more`) : null;
+      return mel("details", { class: "music-sync-group" },
+        mel("summary", {}, `${label} (${n})`),
+        mel("ul", {}, ...items.slice(0, 200).map((x) => mel("li", {}, typeof x === "string" ? x
+          : `${x.path} — keeps the ${x.winner === "pc" ? "PC" : "phone"} copy (${x.why})`)), more));
+    };
+    $("music-sync-preview-lists").replaceChildren(...[
+      group("Copy to the phone", p.push || [], c.push || 0),
+      group("Copy to the PC", p.pull || [], c.pull || 0),
+      group("Move to the PC's trash (deleted on the phone)", p.delete_pc || [], c.delete_pc || 0),
+      group("Move to the phone's trash (deleted on the PC)", p.delete_phone || [], c.delete_phone || 0),
+      group("Different on both sides", p.conflicts || [], c.conflicts || 0),
+    ].filter(Boolean));
+    box.hidden = false;
+  }
+
+  async function runTwoWay(body) {
+    const b = $("music-sync-all-btn");
+    const msgEl = $("music-sync-msg");
+    if (b) b.disabled = true;
+    syncMsgFromClick = true;
+    if (msgEl) msgEl.textContent = body.confirm ? "Syncing both ways…" : "Comparing the PC and the phone…";
+    try {
+      const r = await mapi("/api/music/library/sync", { two_way: true, ...body });
+      if (msgEl) msgEl.textContent = r.message || "Done";
+      renderSyncPreview(r.needs_confirm);
+      toast(r.ok ? "success" : "warn", "Phone sync", r.message || "Done");
+    } catch (e) {
+      if (msgEl) msgEl.textContent = e.message;
+      toast("error", "Phone sync", e.message);
+    } finally {
+      if (b) b.disabled = false;
+      syncMsgFromClick = false;
+      refreshMusicStatus(false);
     }
   }
 
@@ -541,22 +607,21 @@ const loadMusicView = (() => {
         libSearchTimer = setTimeout(() => loadLibrary(curLibPath, val), 220);
       });
     }
-    if ($("music-sync-all-btn")) {
-      $("music-sync-all-btn").addEventListener("click", async () => {
-        const b = $("music-sync-all-btn");
-        const msgEl = $("music-sync-msg");
-        b.disabled = true;
-        if (msgEl) msgEl.textContent = "Syncing missing music files to phone…";
+    if ($("music-sync-all-btn")) $("music-sync-all-btn").addEventListener("click", () => runTwoWay({}));
+    if ($("music-sync-confirm-btn")) $("music-sync-confirm-btn").addEventListener("click", () => runTwoWay({ confirm: true }));
+    if ($("music-sync-cancel-btn")) {
+      $("music-sync-cancel-btn").addEventListener("click", () => { $("music-sync-preview").hidden = true; });
+    }
+    if ($("music-twoway-toggle")) {
+      $("music-twoway-toggle").addEventListener("click", async () => {
+        const btn = $("music-twoway-toggle");
+        const next = btn.getAttribute("aria-checked") !== "true";
+        btn.setAttribute("aria-checked", String(next));
         try {
-          const r = await mapi("/api/music/library/sync", { all_missing: true });
-          if (msgEl) msgEl.textContent = r.message || "Done";
-          toast(r.ok ? "success" : "warn", "Phone sync", r.message || "Done");
-          refreshMusicStatus(false);
+          renderMusicStatus(await mapi("/api/music/settings", { two_way_auto: next }));
         } catch (e) {
-          if (msgEl) msgEl.textContent = e.message;
-          toast("error", "Phone sync", e.message);
-        } finally {
-          b.disabled = false;
+          btn.setAttribute("aria-checked", String(!next));
+          toast("error", "Settings", e.message);
         }
       });
     }

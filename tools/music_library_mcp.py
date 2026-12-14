@@ -129,7 +129,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "music_sync_phone",
-        "description": "Sync local music files from PC ~/Music to the smartphone's /sdcard/Music folder for Poweramp and trigger a Poweramp library rescan. Can sync one file/album, pending auto-sync items, or all missing tracks across the entire library.",
+        "description": "Sync music between PC ~/Music and the smartphone's /sdcard/Music folder (Poweramp). With no path / pending_only / all_missing it runs a TWO-WAY sync: songs only on one side are copied to the other, a song deleted on one side goes to the other side's trash (kept 30 days), and a song that differs keeps the side that changed (else the bigger file). The first two-way sync and any run that would trash many songs only report what they would do until called again with confirm=true: show the user that report and ask before confirming. path / pending_only / all_missing push one-way from the PC instead.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -137,6 +137,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "pending_only": {"type": "boolean", "default": False, "description": "Flush only the queued auto-sync items."},
                 "all_missing": {"type": "boolean", "default": False, "description": "Diff ~/Music against phone /sdcard/Music and push all missing tracks."},
                 "overwrite": {"type": "boolean", "default": False, "description": "Overwrite existing files on the phone."},
+                "dry_run": {"type": "boolean", "default": False, "description": "Two-way: only report what would change."},
+                "confirm": {"type": "boolean", "default": False, "description": "Two-way: run the first sync or held deletions the user approved."},
             },
         },
     },
@@ -573,6 +575,22 @@ def tool_music_library_delete(args: Dict[str, Any]) -> str:
     return f"Moved '{res.get('deleted')}' to {res.get('trashed_to')}."
 
 
+def _two_way_report(res: Dict[str, Any]) -> str:
+    out = [str(res.get("message") or "Done.")]
+    p = res.get("needs_confirm") or res.get("preview")
+    if p:
+        c = p.get("counts") or {}
+        out.append(f"Plan: {c.get('push', 0)} to phone, {c.get('pull', 0)} to PC, {c.get('delete_pc', 0)} to the PC's "
+                   f"trash, {c.get('delete_phone', 0)} to the phone's trash, {c.get('conflicts', 0)} different on both.")
+        for key, label in (("pull", "to PC"), ("delete_pc", "PC trash"), ("delete_phone", "phone trash")):
+            items = (p.get(key) or [])[:10]
+            if items:
+                out.append(f"{label}: " + "; ".join(items) + (" …" if len(p.get(key) or []) > 10 else ""))
+    if res.get("needs_confirm"):
+        out.append("Waiting for the user's OK: call again with confirm=true only after they agree.")
+    return "\n".join(out)
+
+
 def tool_music_sync_phone(args: Dict[str, Any]) -> str:
     payload = {
         "path": str(args.get("path") or "").strip(),
@@ -581,7 +599,9 @@ def tool_music_sync_phone(args: Dict[str, Any]) -> str:
         "overwrite": bool(args.get("overwrite", False)),
     }
     if not payload["path"] and not payload["pending_only"] and not payload["all_missing"]:
-        payload["pending_only"] = True
+        res = _server_req("/api/music/library/sync", {"two_way": True, "dry_run": bool(args.get("dry_run")),
+                                                      "confirm": bool(args.get("confirm"))}, timeout=900.0)
+        return _two_way_report(res)
     res = _server_req("/api/music/library/sync", payload, timeout=180.0)
     return str(res.get("message") or json.dumps(res))
 

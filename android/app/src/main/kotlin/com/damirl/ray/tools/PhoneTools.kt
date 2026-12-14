@@ -106,7 +106,8 @@ class PhoneTools(
             args.optString("dest", ""),
             args.optString("pattern", ""),
             args.optJSONArray("files"),
-            args.optBoolean("overwrite", false)
+            args.optBoolean("overwrite", false),
+            args.optInt("days", 30)
         )
         else -> "Error: Unknown tool '$name'."
     }

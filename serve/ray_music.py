@@ -27,9 +27,20 @@ from typing import Any
 
 from serve.late import server as _server
 
+try:
+    import dl_files                  # tools/ is on sys.path (server.py)
+except ImportError:
+    from tools import dl_files
+
 AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac"}
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 MUSIC_STREAM_PATH = "/v1/ray/music/stream"
+MUSIC_UPLOAD_PATH = "/v1/ray/music/upload"      # the phone sends a song that is only on the phone (two-way sync)
+UPLOAD_MAX_BYTES = 4 << 30
+TWO_WAY_EVERY_S = 15 * 60                        # automatic two-way sync while the phone is online
+TWO_WAY_MTIME_SLACK_S = 2                        # FAT/FUSE round mtimes; a smaller difference is no change
+HOLD_DELETES_OVER = 25                           # more mirrored deletions than this in one run wait for a confirm
+HOLD_DELETES_SHARE = 0.2                         # ... as do more than 5 that are over this share of the library
 ARL_RE = re.compile(r"^[A-Za-z0-9_-]{60,400}$")
 DEEZER_LINK_RE = re.compile(
     r"^https?://(?:www\.)?deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(track|album|playlist|artist)/(\d+)",
@@ -227,6 +238,74 @@ def _run_cmd(
     return (code, out)
 
 
+def _side_changed(now: dict | None, snap_size, snap_mtime) -> bool:
+    """A file changed on one side since the last sync: another size, or (when both mtimes are known) another mtime."""
+    if now is None:
+        return True
+    if now.get("size") != snap_size:
+        return True
+    m, sm = now.get("mtime"), snap_mtime
+    return m is not None and sm is not None and abs(float(m) - float(sm)) > TWO_WAY_MTIME_SLACK_S
+
+
+def plan_two_way(pc: dict[str, dict], phone: dict[str, dict], snapshot: dict[str, dict] | None) -> dict[str, Any]:
+    """Decide a two-way sync without touching any file.
+
+    pc / phone: {rel_path: {"size": int, "mtime": float | None}}.  snapshot: what both sides had (same size) after the
+    last clean sync, {rel_path: {"size", "pc_mtime", "phone_mtime"}}, or None before the first sync.  A file on one
+    side only is new there when the snapshot does not know it, and was deleted on the other side when it does.  Two
+    different files at one path: the side that changed since the snapshot wins; when both did (or there is no
+    snapshot) the bigger file wins.  The loser is moved to its side's trash before the winner is copied over it."""
+    snap = snapshot or {}
+    plan: dict[str, Any] = {"push": [], "pull": [], "delete_pc": [], "delete_phone": [],
+                            "replace_on_pc": [], "replace_on_phone": [], "conflicts": [], "in_sync": 0}
+    for rel in sorted(set(pc) | set(phone)):
+        a, b, s = pc.get(rel), phone.get(rel), snap.get(rel)
+        if a and b:
+            if a.get("size") == b.get("size"):
+                plan["in_sync"] += 1
+                continue
+            pc_changed = s is None or _side_changed(a, s.get("size"), s.get("pc_mtime"))
+            phone_changed = s is None or _side_changed(b, s.get("size"), s.get("phone_mtime"))
+            if pc_changed and not phone_changed:
+                winner, why = "pc", "changed on the PC"
+            elif phone_changed and not pc_changed:
+                winner, why = "phone", "changed on the phone"
+            else:
+                winner = "pc" if int(a.get("size") or 0) >= int(b.get("size") or 0) else "phone"
+                why = "bigger file"
+            if winner == "pc":
+                plan["push"].append(rel)
+                plan["replace_on_phone"].append(rel)
+            else:
+                plan["pull"].append(rel)
+                plan["replace_on_pc"].append(rel)
+            plan["conflicts"].append({"path": rel, "winner": winner, "why": why,
+                                      "pc_size": a.get("size"), "phone_size": b.get("size")})
+        elif a:
+            (plan["delete_pc"] if s is not None else plan["push"]).append(rel)
+        else:
+            (plan["delete_phone"] if s is not None else plan["pull"]).append(rel)
+    return plan
+
+
+def deletions_to_hold(plan: dict[str, Any], pc: dict, phone: dict, snapshot: dict | None) -> str:
+    """Why this run's mirrored deletions should wait for a confirm ("" when they need not): one side lists no songs
+    while the last sync saw some (a card or folder that is not mounted, a lost permission), or more than
+    HOLD_DELETES_OVER, or more than 5 that are over HOLD_DELETES_SHARE of the library."""
+    n = len(plan["delete_pc"]) + len(plan["delete_phone"])
+    if not n:
+        return ""
+    known = len(snapshot or {})
+    if known and (not pc or not phone):
+        return f"{'The PC' if not pc else 'The phone'} lists no songs at all"
+    if n > HOLD_DELETES_OVER:
+        return f"{n} songs would be moved to the trash"
+    if n > 5 and known and n > HOLD_DELETES_SHARE * known:
+        return f"{n} of {known} songs would be moved to the trash"
+    return ""
+
+
 class MusicManager:
     """Manages local FLAC downloads, ~/Music library browsing/trash, and automatic phone sync."""
 
@@ -253,6 +332,7 @@ class MusicManager:
             or Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state")) / "dl-ai"
         ).expanduser()
         self.pending_sync_file = self.state_dir / "music-sync-pending.json"
+        self.sync_state_file = self.state_dir / "music-sync-state.json"   # two-way sync: what both sides had
 
         self._lock = threading.Lock()
         self._tool_lock = threading.Lock()
@@ -269,6 +349,10 @@ class MusicManager:
         self._sync_status: dict[str, Any] = {"running": False, "last_result": "", "last_at": 0}
         self._settings: dict[str, Any] = self._load_settings()
         self._pending_sync: list[str] = self._load_pending_sync()
+        self._two_way_lock = threading.Lock()          # one two-way sync at a time
+        self._last_two_way = 0.0
+        self._two_way_status: dict[str, Any] = {"running": False, "last_at": 0, "message": "", "counts": {},
+                                                "needs_confirm": None}
 
         # Clean stale staging folder from previous runs
         if self.staging_dir.exists():
@@ -276,7 +360,7 @@ class MusicManager:
 
     # ------------------------------------------------------------ settings & pending sync persistence
     def _load_settings(self) -> dict[str, Any]:
-        defaults = {"auto_sync_phone": True}
+        defaults = {"auto_sync_phone": True, "two_way_auto": True}
         try:
             if self.settings_file.is_file():
                 data = json.loads(self.settings_file.read_text(encoding="utf-8"))
@@ -300,6 +384,8 @@ class MusicManager:
         with self._lock:
             if "auto_sync_phone" in patch:
                 self._settings["auto_sync_phone"] = bool(patch["auto_sync_phone"])
+            if "two_way_auto" in patch:
+                self._settings["two_way_auto"] = bool(patch["two_way_auto"])
             self._save_settings()
             return dict(self._settings)
 
@@ -495,6 +581,7 @@ class MusicManager:
                 "syncing": sync_info.get("running", False),
                 "last_sync_result": sync_info.get("last_result", ""),
             },
+            "two_way": self.two_way_status(),
             "account": {
                 "set": bool(acc.get("set")),
                 "checked": bool(acc.get("checked")),
@@ -651,22 +738,22 @@ class MusicManager:
         }
 
     def trash_library_item(self, rel_path: str) -> dict[str, Any]:
+        """Move a song or folder to ~/Music/.trash in the file manager's format (tools/dl_files.py): restorable from
+        the File Manager's Music trash and removed after 30 days.  (A bare ~/Music/.trash/<stamp>-<name> folder was
+        taken by dl_files for a half-written entry and deleted for good the next time the trash was listed.)"""
         target = self.resolve_music_path(rel_path, allow_root=False)
         if target is None or not target.exists():
             raise ValueError(f"Music item not found: {rel_path}")
-        self.trash_dir.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        dest = self.trash_dir / f"{stamp}-{target.name}"
-        i = 1
-        while dest.exists():
-            dest = self.trash_dir / f"{stamp}-{i}-{target.name}"
-            i += 1
-        shutil.move(str(target), str(dest))
         rel = str(target.relative_to(self.music_dir)).replace("\\", "/")
+        res = dl_files.trash(self.music_dir, [rel])
+        if not res["done"]:
+            err = (res["errors"] or [{}])[0].get("error") or "could not move it to the trash"
+            raise ValueError(err)
         with self._sync_lock:
             self._pending_sync = [x for x in self._pending_sync if x != rel and not x.startswith(rel + "/")]
             self._save_pending_sync_locked()
-        return {"ok": True, "deleted": rel, "trashed_to": _tilde(dest)}
+        return {"ok": True, "deleted": rel, "trash_id": res["done"][0]["id"],
+                "trashed_to": _tilde(self.trash_dir / res["done"][0]["id"])}
 
     def play_in_strawberry(self, rel_path: str, append: bool = False) -> dict[str, Any]:
         target = self.resolve_music_path(rel_path, allow_root=False)
@@ -706,7 +793,8 @@ class MusicManager:
 
     def _flush_pending_sync_bg(self) -> None:
         try:
-            self.sync_to_phone(pending_only=True)
+            with self._two_way_lock:                     # never alongside a two-way sync of the same files
+                self.sync_to_phone(pending_only=True)
         except Exception as e:
             with self._sync_lock:
                 self._sync_status["last_result"] = f"Sync error: {e}"
@@ -818,6 +906,299 @@ class MusicManager:
             self._sync_status["last_result"] = msg
             self._sync_status["last_at"] = int(time.time())
         return {"ok": len(failed) == 0, "synced": len(synced), "failed": len(failed), "files": synced, "message": msg}
+
+    # ------------------------------------------------------------ two-way sync (PC ~/Music <-> phone /sdcard/Music)
+    def _pc_listing(self) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        for f in _audio_files(self.music_dir):
+            rel_parts = f.relative_to(self.music_dir).parts
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            out["/".join(rel_parts)] = {"size": st.st_size, "mtime": int(st.st_mtime)}
+        return out
+
+    def _phone_listing(self, bridge) -> dict[str, dict] | None:
+        """The phone's songs, or None when it did not answer.  An older app sends {rel: size}; a newer one
+        {rel: {"s": size, "m": mtime}}."""
+        raw = bridge.enqueue_call("phone_music_files", {"action": "manifest"}, timeout=40.0)
+        if not raw or raw.startswith("Error"):
+            return None
+        try:
+            m = json.loads(raw)
+        except ValueError:
+            return None
+        files = m.get("files") if isinstance(m, dict) else None
+        if not isinstance(files, dict):
+            return None
+        out: dict[str, dict] = {}
+        for rel, v in files.items():
+            rel = str(rel).replace("\\", "/").strip("/")
+            if not rel or any(part.startswith(".") or part == ".." for part in rel.split("/")):
+                continue
+            if Path(rel).suffix.lower() not in AUDIO_EXTS:
+                continue
+            if isinstance(v, dict):
+                size, mtime = v.get("s", v.get("size")), v.get("m", v.get("mtime"))
+            else:
+                size, mtime = v, None
+            if isinstance(size, int):
+                out[rel] = {"size": size, "mtime": int(mtime) if isinstance(mtime, (int, float)) else None}
+        return out
+
+    def _load_sync_state(self) -> dict[str, dict] | None:
+        try:
+            data = json.loads(self.sync_state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        files = data.get("files") if isinstance(data, dict) else None
+        return files if isinstance(files, dict) else None
+
+    def _save_sync_state(self, files: dict[str, dict]) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.sync_state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"version": 1, "saved": int(time.time()), "files": files}) + "\n", encoding="utf-8")
+        tmp.replace(self.sync_state_file)
+
+    @staticmethod
+    def _snapshot_of(pc: dict, phone: dict) -> dict[str, dict]:
+        return {rel: {"size": a["size"], "pc_mtime": a.get("mtime"), "phone_mtime": phone[rel].get("mtime")}
+                for rel, a in pc.items() if rel in phone and phone[rel].get("size") == a.get("size")}
+
+    def _phone_batches(self, bridge, action: str, paths: list[str], per_file_s: float, extra=None) -> tuple[list, list]:
+        ok: list[str] = []
+        bad: list[str] = []
+        for i in range(0, len(paths), 8):
+            batch = paths[i:i + 8]
+            res = bridge.enqueue_call("phone_music_files", {"action": action, "files": batch, **(extra or {})},
+                                      timeout=max(45.0, per_file_s * len(batch)))
+            failed = set()
+            if not res or res.startswith("Error"):
+                failed = set(batch)
+            else:
+                last = res.rstrip().rsplit("\n", 1)[-1]     # the app ends with a line {"failed": [...]}
+                if last.startswith("{"):
+                    try:
+                        failed = {str(x) for x in (json.loads(last).get("failed") or [])} & set(batch)
+                    except (ValueError, AttributeError):
+                        pass
+            ok.extend(p for p in batch if p not in failed)
+            bad.extend(p for p in batch if p in failed)
+        return ok, bad
+
+    def sync_two_way(self, *, confirm: bool = False, dry_run: bool = False, auto: bool = False) -> dict[str, Any]:
+        """Two-way sync of ~/Music and the phone's /sdcard/Music: new songs are copied across, a song deleted on one
+        side goes to the other side's trash, and a song changed on both sides keeps the bigger file.
+
+        The first sync (no saved state yet) only shows what it would do until it is confirmed.  Deletions that look
+        like an accident (deletions_to_hold) wait for a confirm too, while the copies go ahead."""
+        if not self._two_way_lock.acquire(blocking=False):
+            return {"ok": False, "running": True, "message": "A sync is already running."}
+        try:
+            with self._sync_lock:
+                self._two_way_status["running"] = True
+            return self._sync_two_way_locked(confirm=confirm, dry_run=dry_run, auto=auto)
+        finally:
+            with self._sync_lock:
+                self._two_way_status["running"] = False
+            self._two_way_lock.release()
+
+    def _sync_two_way_locked(self, *, confirm: bool, dry_run: bool, auto: bool) -> dict[str, Any]:
+        bridge = _server().PHONE_BRIDGE
+        if not bridge.get_status().get("connected"):
+            return self._two_way_done({"ok": False, "message": "Phone is offline."}, record=not auto)
+        phone = self._phone_listing(bridge)
+        if phone is None:
+            return self._two_way_done({"ok": False, "message": "The phone did not send its music list."})
+        pc = self._pc_listing()
+        snapshot = self._load_sync_state()
+        plan = plan_two_way(pc, phone, snapshot)
+        first = snapshot is None
+        hold = "" if confirm else deletions_to_hold(plan, pc, phone, snapshot)
+        summary = {k: (len(v) if isinstance(v, list) else v) for k, v in plan.items()}
+        preview = {
+            "first_sync": first,
+            "hold_reason": hold,
+            "counts": summary,
+            "push": plan["push"][:200], "pull": plan["pull"][:200],
+            "delete_pc": plan["delete_pc"][:200], "delete_phone": plan["delete_phone"][:200],
+            "conflicts": plan["conflicts"][:200],
+        }
+        if dry_run or (first and not confirm):
+            todo = summary["push"] + summary["pull"] + summary["delete_pc"] + summary["delete_phone"]
+            msg = ("First two-way sync: check what it will do, then confirm." if first
+                   else f"Preview: {todo} change(s).")
+            needs = preview if (first and todo) else None
+            if first and not todo:                       # both sides already match: nothing to confirm
+                self._save_sync_state(self._snapshot_of(pc, phone))
+                msg, needs = "Both sides already have the same songs.", None
+            return self._two_way_done({"ok": True, "preview": preview, "message": msg}, needs_confirm=needs,
+                                      keep_confirm=dry_run)
+
+        kept: set[str] = set()                           # paths whose old snapshot entry must survive this run
+        held: list[str] = []
+        if hold:
+            held = plan["delete_pc"] + plan["delete_phone"]
+            kept.update(held)
+            plan["delete_pc"], plan["delete_phone"] = [], []
+
+        counts = {"pushed": 0, "pulled": 0, "trashed_pc": 0, "trashed_phone": 0, "conflicts": len(plan["conflicts"]),
+                  "held": len(held), "failed": 0}
+        failed: list[str] = []
+
+        # losers of a conflict and mirrored deletions go to the trash first
+        for rel in plan["replace_on_pc"] + plan["delete_pc"]:
+            try:
+                self.trash_library_item(rel)
+                if rel in plan["delete_pc"]:
+                    counts["trashed_pc"] += 1
+            except (ValueError, OSError):
+                failed.append(rel)
+        bad_pc = set(failed)
+        ok_t, bad_t = self._phone_batches(bridge, "trash", plan["replace_on_phone"] + plan["delete_phone"], 10.0)
+        counts["trashed_phone"] = len([p for p in ok_t if p in set(plan["delete_phone"])])
+        failed.extend(bad_t)
+
+        to_push = [p for p in plan["push"] if p not in set(bad_t)]
+        to_pull = [p for p in plan["pull"] if p not in bad_pc]
+        ok_push, bad_push = self._phone_batches(bridge, "sync_from_pc", to_push, 20.0, {"overwrite": False})
+        ok_pull, bad_pull = self._phone_batches(bridge, "upload_to_pc", to_pull, 30.0)
+        counts["pushed"], counts["pulled"] = len(ok_push), len(ok_pull)
+        failed.extend(bad_push + bad_pull)
+        kept.update(failed)
+        counts["failed"] = len(failed)
+        if ok_push:
+            pushed = set(ok_push)
+            with self._sync_lock:
+                self._pending_sync = [x for x in self._pending_sync if x not in pushed]
+                self._save_pending_sync_locked()
+
+        # the new state: what both sides have now, plus the old entries of whatever did not settle
+        phone_after = self._phone_listing(bridge)
+        if phone_after is not None:
+            snap = self._snapshot_of(self._pc_listing(), phone_after)
+            for rel in kept:
+                if rel in (snapshot or {}) and rel not in snap:
+                    snap[rel] = snapshot[rel]
+            self._save_sync_state(snap)
+
+        parts = []
+        if counts["pushed"]:
+            parts.append(f"↑{counts['pushed']} to phone")
+        if counts["pulled"]:
+            parts.append(f"↓{counts['pulled']} to PC")
+        if counts["trashed_pc"] + counts["trashed_phone"]:
+            parts.append(f"{counts['trashed_pc'] + counts['trashed_phone']} moved to trash")
+        if counts["failed"]:
+            parts.append(f"{counts['failed']} failed")
+        msg = ", ".join(parts) or "Already in sync."
+        needs = None
+        if held:
+            msg += f" · {len(held)} deletion(s) wait for your OK ({hold})."
+            needs = {**preview, "push": [], "pull": [], "conflicts": [],
+                     "counts": {**summary, "push": 0, "pull": 0, "conflicts": 0}}
+        return self._two_way_done({"ok": not failed, "counts": counts, "message": msg, "failed": failed[:50]},
+                                  counts=counts, needs_confirm=needs)
+
+    def _two_way_done(self, res: dict[str, Any], *, counts=None, needs_confirm=None, record: bool = True,
+                      keep_confirm: bool = False) -> dict[str, Any]:
+        if record:
+            with self._sync_lock:
+                self._two_way_status["last_at"] = int(time.time())
+                self._two_way_status["message"] = res.get("message", "")
+                if counts is not None:
+                    self._two_way_status["counts"] = counts
+                if not keep_confirm:
+                    self._two_way_status["needs_confirm"] = needs_confirm
+        res["needs_confirm"] = needs_confirm if not keep_confirm else self._two_way_status.get("needs_confirm")
+        return res
+
+    def two_way_status(self) -> dict[str, Any]:
+        with self._sync_lock:
+            st = dict(self._two_way_status)
+        st["auto"] = bool(self.get_settings().get("two_way_auto", True))
+        st["first_sync"] = not self.sync_state_file.is_file()
+        return st
+
+    def maybe_two_way_auto(self) -> None:
+        """From the phone's heartbeat (a few times a minute while it is online): a two-way sync in the background at most every
+        TWO_WAY_EVERY_S, never before the first one was confirmed by hand, purging old trash on both sides first."""
+        if not self.get_settings().get("two_way_auto", True) or not self.sync_state_file.is_file():
+            return
+        now = time.monotonic()
+        with self._sync_lock:
+            if self._last_two_way and now - self._last_two_way < TWO_WAY_EVERY_S:
+                return
+            self._last_two_way = now
+
+        def run():
+            try:
+                dl_files.purge_old(self.music_dir)
+                bridge = _server().PHONE_BRIDGE
+                bridge.enqueue_call("phone_music_files", {"action": "purge_trash", "days": dl_files.TRASH_DAYS},
+                                    timeout=30.0)
+                self.sync_two_way(auto=True)
+            except Exception as e:                       # a background run must never take the server down
+                with self._sync_lock:
+                    self._two_way_status["message"] = f"Sync error: {e}"
+
+        threading.Thread(target=run, name="ray-music-two-way", daemon=True).start()
+
+    def receive_upload(self, h) -> None:
+        """POST /v1/ray/music/upload?file=<rel>&size=<bytes>: a song from the phone, streamed to ~/Music/.staging and
+        moved into place only when nothing is at that path (a song it replaces went to the trash first)."""
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query)
+        rel = (qs.get("file") or [""])[0]
+        target = self.resolve_music_path(rel)
+        if target is None or target.suffix.lower() not in AUDIO_EXTS:
+            h._json(400, {"error": {"message": "not a song path inside ~/Music"}})
+            return
+        if h._chunked():
+            h._json(411, {"error": {"message": "send a Content-Length"}})
+            return
+        try:
+            length = int(h.headers.get("Content-Length", "-1"))
+            want = int((qs.get("size") or ["-1"])[0])
+        except ValueError:
+            h._json(400, {"error": {"message": "invalid size"}})
+            return
+        if length < 0 or length != want or length > UPLOAD_MAX_BYTES:
+            h._json(400, {"error": {"message": "size and Content-Length must match (at most 4 GiB)"}})
+            return
+        if target.exists():
+            h._json(409, {"error": {"message": "a file is already at that path"}})
+            return
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
+        part = self.staging_dir / f"upload-{uuid.uuid4().hex}.part"
+        h.body_read = True
+        got = 0
+        try:
+            with open(part, "wb") as out:
+                while got < length:
+                    chunk = h.rfile.read(min(1 << 16, length - got))
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    got += len(chunk)
+            if got != length:
+                h.close_connection = True
+                raise ValueError("the upload ended early")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                raise FileExistsError
+            os.replace(part, target)
+        except FileExistsError:
+            part.unlink(missing_ok=True)
+            h._json(409, {"error": {"message": "a file is already at that path"}})
+            return
+        except (OSError, ValueError) as e:
+            part.unlink(missing_ok=True)
+            h._json(400, {"error": {"message": str(e)}})
+            return
+        h._json(200, {"ok": True, "path": str(target.relative_to(self.music_dir)).replace("\\", "/"), "size": got})
 
     # ------------------------------------------------------------ ffmpeg / ffprobe / yt-dlp / streamrip
     def _probe(self, t: dict[str, Any], file_path: Path) -> dict[str, Any]:
@@ -1480,6 +1861,7 @@ MUSIC_MANAGER = MusicManager()
 def on_phone_online() -> None:
     """Called on phone heartbeat/poll to flush any pending auto-sync files in the background."""
     MUSIC_MANAGER.on_phone_online()
+    MUSIC_MANAGER.maybe_two_way_auto()
 
 
 # ---------------------------------------------------------------- HTTP handlers for serve/server.py
@@ -1545,6 +1927,11 @@ def handle_get(h, path: str) -> bool:
 
 
 def handle_post(h, path: str) -> bool:
+    if path == MUSIC_UPLOAD_PATH:                     # the phone's key, checked in server.py (/v1/ray/ is a Ray route)
+        if not h._authorized():
+            return True
+        MUSIC_MANAGER.receive_upload(h)
+        return True
     if not path.startswith("/api/music/"):
         return False
     if not h._authorized():
@@ -1603,6 +1990,10 @@ def handle_post(h, path: str) -> bool:
             return True
         if path == "/api/music/library/play":
             h._json(200, MUSIC_MANAGER.play_in_strawberry(str(req.get("path") or ""), append=bool(req.get("append"))))
+            return True
+        if path == "/api/music/library/sync" and req.get("two_way"):
+            h._json(200, MUSIC_MANAGER.sync_two_way(confirm=bool(req.get("confirm")),
+                                                    dry_run=bool(req.get("dry_run"))))
             return True
         if path == "/api/music/library/sync":
             res = MUSIC_MANAGER.sync_to_phone(

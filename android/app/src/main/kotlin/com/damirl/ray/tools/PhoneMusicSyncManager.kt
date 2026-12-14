@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Environment
 import android.util.Log
 import com.damirl.ray.network.NetworkClient
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -18,6 +20,11 @@ import java.util.Locale
  * `/v1/ray/music/stream?file=...` endpoint to disk in 64 KB chunks (no OOM limit),
  * supports delta manifests, listing/searching/moving/deleting inside /sdcard/Music,
  * and triggers MediaScanner + Poweramp rescan automatically after any change.
+ *
+ * Two-way sync (the PC decides, serve/ray_music.py plan_two_way): `manifest` lists every song with its size and
+ * mtime, `upload_to_pc` sends songs that are only here to the PC's /v1/ray/music/upload, `trash` moves songs to
+ * /sdcard/Music/.trash (with a .nomedia, so Poweramp ignores them) and `purge_trash` empties entries older than N
+ * days.  sync_from_pc, upload_to_pc and trash end their answer with a line {"failed": [...]} for the PC.
  */
 class PhoneMusicSyncManager(private val context: Context) {
 
@@ -25,6 +32,8 @@ class PhoneMusicSyncManager(private val context: Context) {
         private const val TAG = "RayMusicSync"
         private val AUDIO_EXTS = setOf("flac", "mp3", "m4a", "ogg", "opus", "wav", "aac")
         private const val CHUNK_SIZE = 64 * 1024
+        private const val TRASH_DIR = ".trash"
+        private val OCTET = "application/octet-stream".toMediaType()
     }
 
     private val poweramp by lazy { PowerampController(context) }
@@ -66,7 +75,8 @@ class PhoneMusicSyncManager(private val context: Context) {
         dest: String = "",
         pattern: String = "",
         files: JSONArray? = null,
-        overwrite: Boolean = false
+        overwrite: Boolean = false,
+        days: Int = 30
     ): String {
         val act = action.trim().lowercase(Locale.US)
         return when (act) {
@@ -77,7 +87,11 @@ class PhoneMusicSyncManager(private val context: Context) {
             "mkdir" -> makeDir(path)
             "move", "mv", "rename" -> moveItem(path, dest)
             "delete", "rm" -> deleteItem(path)
-            else -> "Error: Unknown phone_music_files action '$action'. Use list, search, sync_from_pc, manifest, move, mkdir, or delete."
+            "trash" -> trashFiles(relList(files, path))
+            "upload_to_pc" -> uploadToPc(relList(files, path))
+            "purge_trash" -> purgeTrash(days)
+            else -> "Error: Unknown phone_music_files action '$action'. Use list, search, sync_from_pc, manifest, move, " +
+                "mkdir, delete, trash, upload_to_pc or purge_trash."
         }
     }
 
@@ -124,17 +138,109 @@ class PhoneMusicSyncManager(private val context: Context) {
         val root = musicRoot().canonicalFile
         root.mkdirs()
         val filesObj = JSONObject()
-        for (f in root.walkTopDown().maxDepth(6)) {
-            if (!f.isFile || f.extension.lowercase(Locale.US) !in AUDIO_EXTS) continue
+        // every depth, but never into a hidden folder (.trash, .thumbnails): {rel: {"s": bytes, "m": mtime seconds}}
+        for (f in root.walkTopDown().onEnter { it == root || !it.name.startsWith(".") }) {
+            if (!f.isFile || f.name.startsWith(".") || f.extension.lowercase(Locale.US) !in AUDIO_EXTS) continue
             val rel = relPath(f)
-            if (rel.isNotEmpty() && !rel.startsWith(".")) {
-                filesObj.put(rel, f.length())
+            if (rel.isNotEmpty()) {
+                filesObj.put(rel, JSONObject().put("s", f.length()).put("m", f.lastModified() / 1000))
             }
         }
         return JSONObject().apply {
             put("root", "/sdcard/Music")
             put("files", filesObj)
         }.toString()
+    }
+
+    private fun relList(filesArr: JSONArray?, singlePath: String): List<String> {
+        val out = mutableListOf<String>()
+        if (filesArr != null) {
+            for (i in 0 until filesArr.length()) {
+                val s = filesArr.optString(i, "").trim()
+                if (s.isNotEmpty()) out.add(s)
+            }
+        }
+        if (out.isEmpty() && singlePath.isNotBlank()) out.add(singlePath.trim())
+        return out
+    }
+
+    private fun failedLine(failed: List<String>): String = "\n" + JSONObject().put("failed", JSONArray(failed)).toString()
+
+    /** Move songs to /sdcard/Music/.trash/<epoch s>-<name>; one already gone counts as done. */
+    private fun trashFiles(rels: List<String>): String {
+        if (rels.isEmpty()) return "Error: 'files' list is required for action='trash'."
+        val trash = File(musicRoot().canonicalFile, TRASH_DIR)
+        trash.mkdirs()
+        File(trash, ".nomedia").let { if (!it.exists()) it.createNewFile() }
+        val failed = mutableListOf<String>()
+        var moved = 0
+        val now = System.currentTimeMillis() / 1000
+        for (rel in rels) {
+            val src = resolveUnderMusic(rel, allowRoot = false)
+            if (src == null) { failed.add(rel); continue }
+            if (!src.exists()) continue
+            var dest = File(trash, "$now-${src.name}")
+            var i = 1
+            while (dest.exists()) dest = File(trash, "$now-${i++}-${src.name}")
+            val ok = src.renameTo(dest) || try {
+                src.copyTo(dest, overwrite = false); src.delete()
+            } catch (e: Exception) {
+                Log.w(TAG, "trash failed for $rel: ${e.message}"); false
+            }
+            if (ok) moved++ else failed.add(rel)
+            // an album folder left empty goes too
+            var dir = src.parentFile
+            val root = musicRoot().canonicalFile
+            while (dir != null && dir != root && (dir.listFiles()?.isEmpty() == true)) {
+                val up = dir.parentFile
+                dir.delete()
+                dir = up
+            }
+        }
+        if (moved > 0) poweramp.triggerRescan(fastScan = true)
+        return "Moved $moved file(s) to /sdcard/Music/.trash" +
+            (if (failed.isNotEmpty()) " (${failed.size} failed)" else "") + "." + failedLine(failed)
+    }
+
+    /** Remove trash entries older than [days] (their name starts with the epoch second they were trashed). */
+    private fun purgeTrash(days: Int): String {
+        val trash = File(musicRoot().canonicalFile, TRASH_DIR)
+        val cutoff = System.currentTimeMillis() / 1000 - days.coerceAtLeast(1) * 86400L
+        var n = 0
+        trash.listFiles()?.forEach { f ->
+            val stamp = f.name.substringBefore('-').toLongOrNull() ?: return@forEach
+            if (stamp < cutoff && (if (f.isDirectory) f.deleteRecursively() else f.delete())) n++
+        }
+        return "Removed $n old item(s) from /sdcard/Music/.trash."
+    }
+
+    /** Stream songs that are only on the phone to the PC's ~/Music (POST /v1/ray/music/upload, never overwrites). */
+    private fun uploadToPc(rels: List<String>): String {
+        if (rels.isEmpty()) return "Error: 'files' list is required for action='upload_to_pc'."
+        val network = NetworkClient.shared
+        val failed = mutableListOf<String>()
+        var sent = 0
+        for (rel in rels) {
+            val src = resolveUnderMusic(rel, allowRoot = false)
+            if (src == null || !src.isFile) { failed.add(rel); continue }
+            try {
+                val q = "file=" + URLEncoder.encode(relPath(src), "UTF-8") + "&size=" + src.length()
+                val req = network.newAuthenticatedRequestBuilder("/v1/ray/music/upload?$q")
+                    .post(src.asRequestBody(OCTET))
+                    .build()
+                network.okHttpClient.newCall(req).execute().use { r ->
+                    if (r.isSuccessful) sent++ else {
+                        Log.w(TAG, "upload of $rel answered HTTP ${r.code}")
+                        failed.add(rel)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "upload failed for $rel: ${e.message}")
+                failed.add(rel)
+            }
+        }
+        return "Sent $sent file(s) to the PC's ~/Music" +
+            (if (failed.isNotEmpty()) " (${failed.size} failed)" else "") + "." + failedLine(failed)
     }
 
     private fun syncFromPc(filesArr: JSONArray?, singlePath: String, overwrite: Boolean): String {
@@ -152,11 +258,13 @@ class PhoneMusicSyncManager(private val context: Context) {
         val syncedPaths = mutableListOf<String>()
         var skipped = 0
         val errors = mutableListOf<String>()
+        val failedRels = mutableListOf<String>()
 
         for (rel in relList) {
             val dest = resolveUnderMusic(rel, allowRoot = false)
             if (dest == null) {
                 errors.add("$rel (invalid path)")
+                failedRels.add(rel)
                 continue
             }
             if (dest.exists() && !overwrite) {
@@ -169,11 +277,13 @@ class PhoneMusicSyncManager(private val context: Context) {
                 network.okHttpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         errors.add("$rel (HTTP ${resp.code})")
+                        failedRels.add(rel)
                         return@use
                     }
                     val body = resp.body
                     if (body == null) {
                         errors.add("$rel (empty body)")
+                        failedRels.add(rel)
                         return@use
                     }
                     dest.parentFile?.mkdirs()
@@ -204,6 +314,7 @@ class PhoneMusicSyncManager(private val context: Context) {
             } catch (e: Exception) {
                 Log.w(TAG, "sync failed for $rel: ${e.message}")
                 errors.add("$rel (${e.message})")
+                failedRels.add(rel)
             }
         }
 
@@ -218,7 +329,7 @@ class PhoneMusicSyncManager(private val context: Context) {
             if (errors.isNotEmpty()) add("${errors.size} failed")
         }.joinToString(", ")
         return "Synced ${syncedPaths.size} file(s) to /sdcard/Music and triggered Poweramp rescan" +
-            (if (extra.isNotEmpty()) " ($extra)" else "") + "."
+            (if (extra.isNotEmpty()) " ($extra)" else "") + "." + failedLine(failedRels)
     }
 
     private fun makeDir(rawPath: String): String {

@@ -477,20 +477,21 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "phone_music_files",
-        "description": "Manage music files inside /sdcard/Music on the smartphone for Poweramp: list, search, sync_from_pc (stream FLAC/MP3 files from PC ~/Music), manifest (size map for delta sync), move, mkdir, or delete (triggers Poweramp rescan; delete requires approval outside YOLO).",
+        "description": "Manage music files inside /sdcard/Music on the smartphone for Poweramp: list, search, sync_from_pc (stream FLAC/MP3 files from PC ~/Music), manifest (size and mtime of every song), move, mkdir, delete (permanent; requires approval outside YOLO), trash (move to /sdcard/Music/.trash, restorable), upload_to_pc (send phone-only songs to PC ~/Music) or purge_trash (empty trash entries older than `days`). For a full two-way sync use music_sync_phone instead (triggers Poweramp rescan).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "search", "sync_from_pc", "manifest", "move", "mkdir", "delete"],
+                    "enum": ["list", "search", "sync_from_pc", "manifest", "move", "mkdir", "delete", "trash", "upload_to_pc", "purge_trash"],
                     "default": "list",
                     "description": "Music file operation inside /sdcard/Music."
                 },
                 "path": {"type": "string", "default": "", "description": "Relative path under /sdcard/Music."},
                 "dest": {"type": "string", "default": "", "description": "Destination relative path under /sdcard/Music for action='move'."},
                 "pattern": {"type": "string", "default": "", "description": "Search query for action='search'."},
-                "files": {"type": "array", "items": {"type": "string"}, "description": "List of relative paths under ~/Music to stream for action='sync_from_pc'."},
+                "files": {"type": "array", "items": {"type": "string"}, "description": "Relative paths for action='sync_from_pc' (under ~/Music), 'trash' or 'upload_to_pc' (under /sdcard/Music)."},
+                "days": {"type": "integer", "default": 30, "description": "For action='purge_trash': remove trash entries older than this."},
                 "overwrite": {"type": "boolean", "description": "Overwrite existing files during sync_from_pc."}
             }
         }

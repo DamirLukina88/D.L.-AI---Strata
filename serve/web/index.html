@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#0b0d10">
 <link rel="stylesheet" href="web/tokens.css?v=20261103">
 <link rel="stylesheet" href="web/components.css?v=20261103">
-<link rel="stylesheet" href="web/app.css?v=20261126-files">
+<link rel="stylesheet" href="web/app.css?v=20261214-sync">
 <script>
   // the theme before the first paint: default dark for D.L. AI
   try {
@@ -308,7 +308,7 @@
             <div class="music-lib-head-actions">
               <span class="st-badge" id="music-phone-badge">Phone: checking…</span>
               <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="music-open-fm-btn" title="Open ~/Music in Ray's File Manager (download, move, rename, upload, trash)">File manager</button>
-              <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="music-sync-all-btn">Sync missing to phone</button>
+              <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="music-sync-all-btn" title="Two-way sync: new songs go both ways, deleted ones go to the other side's trash">Sync now</button>
               <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="music-lib-refresh-btn">Refresh</button>
             </div>
           </div>
@@ -318,6 +318,14 @@
             <input class="st-input music-lib-search" type="search" id="music-lib-search" placeholder="Filter songs, artists or albums…" aria-label="Filter music library">
           </div>
           <p class="muted small" id="music-sync-msg"></p>
+          <div class="music-sync-preview" id="music-sync-preview" hidden>
+            <p class="music-sync-preview__title" id="music-sync-preview-title"></p>
+            <div class="music-sync-preview__lists" id="music-sync-preview-lists"></div>
+            <div class="music-row">
+              <button type="button" class="st-btn st-btn--primary st-btn--sm" id="music-sync-confirm-btn">Confirm</button>
+              <button type="button" class="st-btn st-btn--secondary st-btn--sm" id="music-sync-cancel-btn">Not now</button>
+            </div>
+          </div>
           <div class="music-results" id="music-lib-list"></div>
         </div>
       </div>
@@ -344,6 +352,10 @@
           <div class="toggle-row">
             <span>Auto-sync downloads to phone (Poweramp)<br><span class="muted small">Automatically pushes newly downloaded FLAC/MP3 files to <code>/sdcard/Music</code> when the phone is connected and triggers Poweramp rescan</span></span>
             <button type="button" class="st-toggle" id="music-autosync-toggle" role="switch" aria-checked="true" aria-label="Auto-sync downloads to phone"></button>
+          </div>
+          <div class="toggle-row">
+            <span>Two-way sync with the phone every 15 minutes<br><span class="muted small">While the phone is online: songs that are only on the phone come to <code>~/Music</code>, and a song deleted on one side goes to the other side's trash (kept 30 days). Starts after you confirm the first <b>Sync now</b>.</span></span>
+            <button type="button" class="st-toggle" id="music-twoway-toggle" role="switch" aria-checked="true" aria-label="Two-way sync with the phone"></button>
           </div>
           <ul class="music-tools-grid" id="music-tools-grid"></ul>
           <div class="music-row">
@@ -950,7 +962,7 @@
 <script src="web/app-08-settings.js?v=20261115-split"></script>
 <script src="web/app-09-workspace.js?v=20261126-files"></script>
 <script src="web/app-10-phone.js?v=20261124-longpoll"></script>
-<script src="web/app-11-music.js?v=20261214-music"></script>
+<script src="web/app-11-music.js?v=20261214-sync2"></script>
 <script src="web/app.js?v=20261115-split"></script>
 </body>
 </html>

@@ -17,6 +17,19 @@ import phone_mcp as ph  # noqa: E402
 
 
 class MusicLibraryMcpTests(unittest.TestCase):
+    def test_sync_phone_is_two_way_by_default_and_asks_before_confirming(self):
+        preview = {"message": "First two-way sync: check what it will do, then confirm.",
+                   "needs_confirm": {"counts": {"push": 1, "pull": 2}, "pull": ["A/1.flac", "B/2.mp3"]}}
+        with mock.patch.object(ml, "_server_req", return_value=preview) as req:
+            out = ml.tool_music_sync_phone({})
+        self.assertEqual(req.call_args[0][1], {"two_way": True, "dry_run": False, "confirm": False})
+        self.assertIn("2 to PC", out)
+        self.assertIn("A/1.flac", out)
+        self.assertIn("confirm=true only after they agree", out)
+        with mock.patch.object(ml, "_server_req", return_value={"message": "Synced 1"}) as req:
+            ml.tool_music_sync_phone({"all_missing": True})
+        self.assertNotIn("two_way", req.call_args[0][1])          # the one-way options still push from the PC
+
     def setUp(self):
         self.tmp = TemporaryDirectory()
         root = Path(self.tmp.name)
