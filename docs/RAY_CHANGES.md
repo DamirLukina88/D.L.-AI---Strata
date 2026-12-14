@@ -455,6 +455,17 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     only takes what that cache pushes out. Not measured.
   - In the before run the coder's engine froze reading an 8,726-token prompt (5 tokens from its end, no CPU or disk
     for 180 s); the server's stall check ended it and it started again in about a minute. Cause not known.
+- **0.2.30, 0.2.31 (2026-12-12, 2026-12-13), ported 2026-12-14:** one fix, upstream #8545 (`3da252681`,
+  `f9fe657af`, `c1fb2a037`, same names). The web Monitor took a one-token request's decode rate at face value: its
+  first token comes with the prefill, so the decode time is a few milliseconds of bookkeeping and the rate read
+  thousands of tokens a second (upstream saw 6,666.7 t/s on Compact). The Decode card and the state line now skip a
+  last request of one token (`lastDecode`), and the totals line gives no rate when every request gave one token.
+  This web app has no run average on its cards (upstream's community patch is not here), so the guard went onto
+  `renderTotals` instead; `serve/test_speed_average.py` is upstream's test cut to what applies (3 of its 5 checks fail
+  without the change). Nothing else applies to this PC: the releases are mostly Intel Arc (SYCL), the Qwen4 .strata v3
+  files and their main-engine route (NVIDIA and Intel only; v3 measured slower here on 2026-12-13), and upstream's
+  installer and desktop app. The engine changes since the live engine's base were reviewed on 2026-12-11; none
+  changes the HIP default path.
 - **0.2.29 (2026-12-08), serve part and the Qwen4 draft layer:** one fix, from `a16119dac` (same names and bodies).
   Three or more backticks right before `</think>` are a code fence the model closed, not an inline quote of the tag,
   so the answer after it is no longer kept as reasoning (an empty reply); the quote-span parity is taken from the
