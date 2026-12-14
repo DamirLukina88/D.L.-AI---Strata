@@ -12,6 +12,7 @@ import secrets
 import shutil
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from serve.late import server as _server
 
@@ -23,6 +24,60 @@ except ImportError:
 ZIP_DIR = ".ray-zips"            # in the workspace, so a big zip is written to its disk and not to a RAM /tmp
 ZIP_KEEP_S = 15 * 60             # a zip nobody fetched is removed after this long
 MAX_ITEMS = 10000
+_MUSIC_INTERNAL_DIRS = (".staging", ".ray-zips")
+
+
+def resolve_root(name: str | None = None) -> tuple[str, Path]:
+    """Resolve an allowed file-manager root: 'workspace' (default) or 'music' (~/Music)."""
+    if name is not None and not isinstance(name, str):
+        raise dl_files.FileOpError("root must be a string")
+    key = (name or "").strip().lower()
+    if key in ("", "workspace"):
+        root = _server().WORKSPACE_DIR.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        return "workspace", root
+    if key == "music":
+        from serve import ray_music
+        root = ray_music.MUSIC_MANAGER.music_dir.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        return "music", root
+    raise dl_files.FileOpError(f"unknown root: {name!r}")
+
+
+def safe_root_path(root: Path, rel_path: str, *, allow_hidden: bool = False) -> Path | None:
+    """Resolve `rel_path` strictly inside `root` (blocks traversal, NUL, and hidden segments by default)."""
+    if not rel_path or "\x00" in rel_path:
+        return None
+    try:
+        root_r = Path(root).resolve()
+        clean = str(rel_path).replace("\\", "/").lstrip("/")
+        if not clean:
+            return None
+        target = (root_r / clean).resolve()
+        rel = target.relative_to(root_r)
+        if target == root_r:
+            return None
+        if not allow_hidden and any(part.startswith(".") for part in rel.parts):
+            return None
+        return target
+    except (ValueError, OSError):
+        return None
+
+
+def _reject_music_internal(req: dict) -> None:
+    """Block file ops targeting internal music staging/zip directories."""
+    vals: list[str] = []
+    for k in ("path", "dest"):
+        v = req.get(k)
+        if isinstance(v, str) and v:
+            vals.append(v)
+    paths = req.get("paths")
+    if isinstance(paths, list):
+        vals.extend(p for p in paths if isinstance(p, str))
+    for raw in vals:
+        parts = [p for p in raw.replace("\\", "/").strip().strip("/").split("/") if p not in ("", ".")]
+        if parts and parts[0] in _MUSIC_INTERNAL_DIRS:
+            raise dl_files.FileOpError(f"{raw}: internal directory cannot be changed")
 
 
 def _paths(req, key="paths") -> list[str]:
@@ -99,9 +154,7 @@ POST_ROUTES = {
 
 
 def _root() -> Path:
-    root = _server().WORKSPACE_DIR
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return resolve_root("workspace")[1]
 
 
 def handle_post(h, path: str) -> bool:
@@ -119,7 +172,10 @@ def handle_post(h, path: str) -> bool:
         h._json(400, {"error": {"message": "send a JSON object"}})
         return True
     try:
-        h._json(200, op(_root(), req))
+        root_name, root = resolve_root(req.get("root"))
+        if root_name == "music":
+            _reject_music_internal(req)
+        h._json(200, op(root, req))
     except dl_files.FileOpError as e:
         h._json(400, {"error": {"message": str(e)}})
     except OSError as e:
@@ -132,8 +188,13 @@ def handle_get(h, path: str) -> bool:
         return False
     if not h._authorized():
         return True
+    qs = parse_qs(urlsplit(h.path).query)
+    root_arg = (qs.get("root") or [""])[0]
     try:
-        h._json(200, {"items": dl_files.list_trash(_root()), "days": dl_files.TRASH_DAYS})
+        _, root = resolve_root(root_arg)
+        h._json(200, {"items": dl_files.list_trash(root), "days": dl_files.TRASH_DAYS})
+    except dl_files.FileOpError as e:
+        h._json(400, {"error": {"message": str(e)}})
     except OSError as e:
         h._json(500, {"error": {"message": f"failed to list the trash: {e.strerror or e}"}})
     return True
@@ -156,8 +217,13 @@ def sweep_zips(root: Path, now: float | None = None):
 def after_download(target: Path):
     """A ticket's file was sent: a zip made for it goes now (the ticket was single-use)."""
     try:
-        root = _server().WORKSPACE_DIR
-        if target.parent.parent == root / ZIP_DIR:
-            shutil.rmtree(target.parent, ignore_errors=True)
+        from serve import ray_music
+        resolved = target.resolve()
+        zip_roots = {
+            _server().WORKSPACE_DIR.resolve() / ZIP_DIR,
+            ray_music.MUSIC_MANAGER.music_dir.resolve() / ZIP_DIR,
+        }
+        if resolved.parent.parent in zip_roots:
+            shutil.rmtree(resolved.parent, ignore_errors=True)
     except (OSError, ValueError):
         pass

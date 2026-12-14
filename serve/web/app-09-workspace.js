@@ -7,16 +7,66 @@
 
 // ------------------------------------------------------------------ Server Workspace
 let wsFiles = [];
-let wsRoot = "";                      // the server's workspace folder, for @path references
+let wsRoot = "";                      // the server's active folder, for @path references
+let wsRootKind = "workspace";         // "workspace" or "music" (~/Music)
 let wsLoadPromise = null;             // the listing being fetched; a reload asked for meanwhile runs after it
 let wsLoadAgain = false;
 const wsSelected = new Set();         // paths of the ticked files and folders (a folder stands for all inside it)
 let wsTrashCount = 0;
 
-function openWorkspace(open = true) {
+function wsRootQuery() {
+  return wsRootKind === "workspace" ? "" : `?root=${encodeURIComponent(wsRootKind)}`;
+}
+
+function wsRootLabel() {
+  return wsRootKind === "music" ? "Music" : "workspace";
+}
+
+function updateWorkspaceRootUI() {
+  const isMusic = wsRootKind === "music";
+  for (const btn of document.querySelectorAll("[data-ws-root]")) {
+    btn.setAttribute("aria-selected", String(btn.dataset.wsRoot === wsRootKind));
+  }
+  if ($("ws-title")) $("ws-title").textContent = isMusic ? "Music Library" : "Server Workspace";
+  if ($("ws-dropzone-title")) {
+    $("ws-dropzone-title").textContent = isMusic
+      ? "Tap here or drop files to upload to Music"
+      : "Tap here or drop files to upload to workspace";
+  }
+  if ($("ws-search")) {
+    $("ws-search").placeholder = isMusic ? "Search music files…" : "Search workspace files…";
+  }
+  if ($("ws-root-drop")) {
+    $("ws-root-drop").textContent = isMusic
+      ? "Drop here to move to the Music root"
+      : "Drop here to move to the workspace root";
+  }
+}
+
+function setWorkspaceRoot(kind, reload = true) {
+  const next = kind === "music" ? "music" : "workspace";
+  const changed = next !== wsRootKind;
+  wsRootKind = next;
+  updateWorkspaceRootUI();
+  if (changed) {
+    wsSelected.clear();
+    wsExpandedFolders.clear();
+    wsFiles = [];
+    wsTrashCount = 0;
+    if ($("ws-search")) $("ws-search").value = "";
+    const b = $("ws-trash-count");
+    if (b) { b.textContent = "0"; b.hidden = true; }
+    if ($("ws-path")) $("ws-path").textContent = next === "music" ? "~/Music" : "Workspace";
+  }
+  if (reload) loadWorkspaceFiles();
+}
+
+function openWorkspace(open = true, rootKind = null) {
   const dlg = $("workspace-dialog");
   if (!dlg) return;
   if (open) {
+    if (rootKind) setWorkspaceRoot(rootKind, false);
+    else updateWorkspaceRootUI();
     if (typeof dlg.showModal === "function") {
       try { dlg.showModal(); } catch (e) { dlg.setAttribute("open", ""); }
     } else {
@@ -45,11 +95,14 @@ function loadWorkspaceFiles() {
 
 async function wsLoadOnce() {
   const list = $("ws-file-list");
-  if (list && !wsFiles.length) list.innerHTML = `<tr><td colspan="4" class="muted">Loading workspace files&hellip;</td></tr>`;
+  const fetchedKind = wsRootKind;
+  const label = wsRootLabel();
+  if (list && !wsFiles.length) list.innerHTML = `<tr><td colspan="4" class="muted">Loading ${esc(label)} files&hellip;</td></tr>`;
   try {
-    const r = await fetch("api/workspace/files", { headers: headers() });
+    const r = await fetch(`api/workspace/files${wsRootQuery()}`, { headers: headers() });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
+    if (fetchedKind !== wsRootKind) return;
     wsFiles = data.files || [];
     wsRoot = data.workspace || "";
     const present = new Set(wsFiles.map((f) => f.path));
@@ -57,8 +110,9 @@ async function wsLoadOnce() {
     if (data.workspace && $("ws-path")) $("ws-path").textContent = data.workspace;
     renderWorkspaceFiles();
   } catch (err) {
-    if (list) list.innerHTML = `<tr><td colspan="4" class="muted">Failed to load workspace files: ${esc(err.message)}</td></tr>`;
-    toast("error", "Workspace error", err.message);
+    if (fetchedKind !== wsRootKind) return;
+    if (list) list.innerHTML = `<tr><td colspan="4" class="muted">Failed to load ${esc(label)} files: ${esc(err.message)}</td></tr>`;
+    toast("error", `${wsRootKind === "music" ? "Music" : "Workspace"} error`, err.message);
   }
   refreshTrashCount();
 }
@@ -313,7 +367,7 @@ function renderFileRow(f, depth, list) {
   tdName.className = "ws-file-name-cell";
   tdName.style.paddingLeft = `${indentPx}px`;
 
-  const fileIcon = f.kind === "image" ? "image" : "attach";
+  const fileIcon = f.kind === "image" ? "image" : (f.kind === "audio" ? "music" : "attach");
   const implied = wsImplied(f.path);
   tdName.innerHTML = `
     <input type="checkbox" class="ws-check" aria-label="Select ${esc(f.name)}"${wsIsSelected(f.path) ? " checked" : ""}${implied ? " disabled" : ""}>
@@ -390,7 +444,10 @@ function renderWorkspaceFiles() {
   updateWorkspaceSelection(tree, query);
 
   if (tree.totalFiles === 0 && tree.folders.size === 0) {
-    list.innerHTML = `<tr><td colspan="4" class="muted">${query ? "No matching files" : "Workspace is empty. Drop files or folders above to upload."}</td></tr>`;
+    const emptyMsg = wsRootKind === "music"
+      ? "Music folder is empty. Download tracks in the Music tab or drop files above to upload."
+      : "Workspace is empty. Drop files or folders above to upload.";
+    list.innerHTML = `<tr><td colspan="4" class="muted">${query ? "No matching files" : emptyMsg}</td></tr>`;
     return;
   }
 
@@ -445,7 +502,7 @@ function wsStartDownload(url, name) {
 async function downloadFromWorkspace(f, quiet = false) {
   try {
     const r = await fetch("api/workspace/download-ticket", {
-      method: "POST", headers: headers(true), body: JSON.stringify({ file: f.path }),
+      method: "POST", headers: headers(true), body: JSON.stringify({ file: f.path, root: wsRootKind }),
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const { url } = await r.json();
@@ -478,7 +535,8 @@ async function wsDownload(items) {
 // ------------------------------------------------------------------ operations
 
 async function wsPost(route, body) {
-  const r = await fetch(`api/workspace/${route}`, { method: "POST", headers: headers(true), body: JSON.stringify(body) });
+  const payload = { ...(body || {}), root: wsRootKind };
+  const r = await fetch(`api/workspace/${route}`, { method: "POST", headers: headers(true), body: JSON.stringify(payload) });
   let data = {};
   try { data = await r.json(); } catch (e) { /* not JSON */ }
   if (!r.ok) throw new Error((data.error && data.error.message) || `HTTP ${r.status}`);
@@ -693,7 +751,7 @@ function wsAskConflict(c, left) {
   const kind = c.existing_is_dir ? "A folder" : "A file";
   return wsModal("Name already in use", `
     <p class="ws-confirm-text">${kind} named <strong>${esc(c.target.split("/").pop())}</strong> is already in
-      <span class="ws-mono">${esc(c.target.split("/").slice(0, -1).join("/") || "the workspace root")}</span>.</p>
+      <span class="ws-mono">${esc(c.target.split("/").slice(0, -1).join("/") || `the ${wsRootLabel()} root`)}</span>.</p>
     <p class="muted small">Replace moves the one there now to the trash.</p>
     ${left > 1 ? `<label class="ws-inline-check"><input type="checkbox" class="ws-check ws-for-all"> Do this for the other ${left - 1} clash${left - 1 === 1 ? "" : "es"}</label>` : ""}
     <div class="ws-sub-actions">
@@ -736,7 +794,7 @@ function wsPickFolder(title, okLabel, exclude = []) {
         b.setAttribute("role", "option");
         b.setAttribute("aria-selected", String(f.path === chosen));
         b.innerHTML = `${icon("folder", "st-icon st-icon--sm")}<span></span>`;
-        b.querySelector("span").textContent = f.path ? f.path.split("/").pop() : "Workspace root";
+        b.querySelector("span").textContent = f.path ? f.path.split("/").pop() : (wsRootKind === "music" ? "Music root" : "Workspace root");
         b.title = f.path || "/";
         b.onclick = () => { chosen = f.path; draw(); };
         b.ondblclick = () => done(f.path);
@@ -837,10 +895,13 @@ function wsBatchRename(items) {
 // ------------------------------------------------------------------ the trash
 
 async function refreshTrashCount() {
+  const fetchedKind = wsRootKind;
   try {
-    const r = await fetch("api/workspace/trash", { headers: headers() });
+    const r = await fetch(`api/workspace/trash${wsRootQuery()}`, { headers: headers() });
     if (!r.ok) return;
-    wsTrashCount = ((await r.json()).items || []).length;
+    const count = ((await r.json()).items || []).length;
+    if (fetchedKind !== wsRootKind) return;
+    wsTrashCount = count;
   } catch (e) { return; }
   const b = $("ws-trash-count");
   if (b) { b.textContent = String(wsTrashCount); b.hidden = wsTrashCount === 0; }
@@ -875,7 +936,7 @@ async function wsRenderTrash() {
   if (!list) return;
   let items = [];
   try {
-    const r = await fetch("api/workspace/trash", { headers: headers() });
+    const r = await fetch(`api/workspace/trash${wsRootQuery()}`, { headers: headers() });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     items = (await r.json()).items || [];
   } catch (err) {
@@ -1082,13 +1143,16 @@ async function extractFilesFromDataTransfer(dataTransfer) {
 // files (checkpoints, reviews).  Returns the stored paths, in order, for the @refs.
 async function uploadFilesToWorkspace(fileList, prefix = "") {
   if (!fileList || !fileList.length) return [];
+  const targetRoot = prefix ? "workspace" : wsRootKind;
+  const rootParam = targetRoot !== "workspace" ? `&root=${encodeURIComponent(targetRoot)}` : "";
+  const destLabel = targetRoot === "music" ? "Music" : "workspace";
   let count = 0;
   const stored = [];
   for (const file of fileList) {
     try {
       const uploadPath = prefix + (file.relativePath || file.name);
       toast("info", "Uploading…", uploadPath, 1500);
-      const r = await fetch(`api/workspace/upload?file=${encodeURIComponent(uploadPath)}`, {
+      const r = await fetch(`api/workspace/upload?file=${encodeURIComponent(uploadPath)}${rootParam}`, {
         method: "POST",
         headers: {
           ...headers(),
@@ -1105,7 +1169,7 @@ async function uploadFilesToWorkspace(fileList, prefix = "") {
     }
   }
   if (count > 0) {
-    toast("success", `Uploaded ${count} file${count === 1 ? "" : "s"} to workspace`, "Saved in server workspace");
+    toast("success", `Uploaded ${count} file${count === 1 ? "" : "s"} to ${destLabel}`, targetRoot === "music" ? "Saved in Music library" : "Saved in server workspace");
     loadWorkspaceFiles();
   }
   return stored;
@@ -1115,6 +1179,9 @@ async function uploadFilesToWorkspace(fileList, prefix = "") {
 
 if ($("workspace-btn")) $("workspace-btn").onclick = () => openWorkspace(true);
 if ($("code-workspace-btn")) $("code-workspace-btn").onclick = () => openWorkspace(true);
+for (const btn of document.querySelectorAll("[data-ws-root]")) {
+  btn.onclick = () => setWorkspaceRoot(btn.dataset.wsRoot);
+}
 if ($("ws-close-btn")) $("ws-close-btn").onclick = () => openWorkspace(false);
 if ($("ws-refresh-btn")) $("ws-refresh-btn").onclick = () => loadWorkspaceFiles();
 if ($("ws-search")) $("ws-search").oninput = () => renderWorkspaceFiles();

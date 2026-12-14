@@ -1092,23 +1092,44 @@ def make_handler(svc: Service):
             if path in ("/api/workspace/files", "/api/workspace"):
                 if not self._authorized():
                     return
+                qs = parse_qs(urlsplit(self.path).query)
+                root_arg = (qs.get("root") or [""])[0]
                 try:
-                    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+                    root_name, root_dir = ray_files.resolve_root(root_arg)
+                except ray_files.dl_files.FileOpError as e:
+                    self._json(400, {"error": {"message": str(e)}})
+                    return
+                try:
+                    root_dir.mkdir(parents=True, exist_ok=True)
+                    audio_exts = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".alac"}
                     items = []
-                    for p in sorted(WORKSPACE_DIR.rglob("*")):
-                        if any(part.startswith(".") for part in p.parts):
+                    for p in sorted(root_dir.rglob("*")):
+                        try:
+                            rel_path = p.relative_to(root_dir)
+                        except ValueError:
+                            continue
+                        if any(part.startswith(".") for part in rel_path.parts):
                             continue
                         try:
                             resolved = p.resolve()
-                            if not resolved.is_relative_to(WORKSPACE_DIR):
+                            if not resolved.is_relative_to(root_dir):
                                 continue
                             stat = p.stat()
                         except (OSError, ValueError):
                             continue
-                        rel = str(p.relative_to(WORKSPACE_DIR)).replace("\\", "/")
+                        rel = str(rel_path).replace("\\", "/")
                         is_dir = p.is_dir()
                         ext = p.suffix.lower()
-                        kind = "dir" if is_dir else ("image" if ext in WORKSPACE_IMAGE_EXTS else ("text" if ext in WORKSPACE_TEXT_EXTS else "other"))
+                        if is_dir:
+                            kind = "dir"
+                        elif ext in WORKSPACE_IMAGE_EXTS:
+                            kind = "image"
+                        elif ext in audio_exts:
+                            kind = "audio"
+                        elif ext in WORKSPACE_TEXT_EXTS:
+                            kind = "text"
+                        else:
+                            kind = "other"
                         items.append({
                             "name": p.name,
                             "path": rel,
@@ -1117,9 +1138,9 @@ def make_handler(svc: Service):
                             "mtime": int(stat.st_mtime),
                             "kind": kind
                         })
-                    self._json(200, {"workspace": str(WORKSPACE_DIR), "files": items})
+                    self._json(200, {"workspace": str(root_dir), "root": root_name, "files": items})
                 except Exception as e:
-                    self._json(500, {"error": {"message": f"failed to list workspace: {e}"}})
+                    self._json(500, {"error": {"message": f"failed to list {root_name}: {e}"}})
                 return
             if path == "/api/workspace/download":
                 # D.L. AI: streamed from disk (a 263 MB zip was read whole into memory and the page then held it as a
@@ -1136,7 +1157,17 @@ def make_handler(svc: Service):
                 else:
                     if not self._authorized():
                         return
-                    target = safe_workspace_path((qs.get("file") or qs.get("path") or [""])[0])
+                    try:
+                        root_name, root_dir = ray_files.resolve_root((qs.get("root") or [""])[0])
+                    except ray_files.dl_files.FileOpError as e:
+                        self._json(400, {"error": {"message": str(e)}})
+                        return
+                    rel_arg = (qs.get("file") or qs.get("path") or [""])[0]
+                    target = (
+                        safe_workspace_path(rel_arg)
+                        if root_name == "workspace"
+                        else ray_files.safe_root_path(root_dir, rel_arg)
+                    )
                 if not target or not target.is_file():
                     self._json(404, {"error": {"message": "file not found in workspace"}})
                     return
@@ -1150,10 +1181,19 @@ def make_handler(svc: Service):
                 if not self._authorized():
                     return
                 qs = parse_qs(urlsplit(self.path).query)
+                try:
+                    root_name, root_dir = ray_files.resolve_root((qs.get("root") or [""])[0])
+                except ray_files.dl_files.FileOpError as e:
+                    self._json(400, {"error": {"message": str(e)}})
+                    return
                 target_rel = (qs.get("file") or qs.get("path") or [""])[0]
-                target = safe_workspace_path(target_rel)
+                target = (
+                    safe_workspace_path(target_rel)
+                    if root_name == "workspace"
+                    else ray_files.safe_root_path(root_dir, target_rel)
+                )
                 if not target or not target.is_file():
-                    self._json(404, {"error": {"message": "file not found in workspace"}})
+                    self._json(404, {"error": {"message": f"file not found in {root_name}"}})
                     return
                 ext = target.suffix.lower()
                 try:
@@ -1163,7 +1203,7 @@ def make_handler(svc: Service):
                         b64 = base64.b64encode(target.read_bytes()).decode("ascii")
                         self._json(200, {
                             "name": target.name,
-                            "path": str(target.relative_to(WORKSPACE_DIR)),
+                            "path": str(target.relative_to(root_dir)),
                             "kind": "image",
                             "url": f"data:{mime};base64,{b64}",
                             "size": target.stat().st_size
@@ -1172,7 +1212,7 @@ def make_handler(svc: Service):
                         text = target.read_text(encoding="utf-8", errors="replace")
                         self._json(200, {
                             "name": target.name,
-                            "path": str(target.relative_to(WORKSPACE_DIR)),
+                            "path": str(target.relative_to(root_dir)),
                             "kind": "file",
                             "text": text,
                             "size": target.stat().st_size
@@ -1367,9 +1407,22 @@ def make_handler(svc: Service):
                     req = json.loads(self._body() or b"{}")
                 except ValueError:
                     req = {}
-                target = safe_workspace_path(str(req.get("file") or req.get("path") or ""))
+                if not isinstance(req, dict):
+                    self._json(400, {"error": {"message": "send a JSON object"}})
+                    return
+                try:
+                    root_name, root_dir = ray_files.resolve_root(req.get("root"))
+                except ray_files.dl_files.FileOpError as e:
+                    self._json(400, {"error": {"message": str(e)}})
+                    return
+                rel_arg = str(req.get("file") or req.get("path") or "")
+                target = (
+                    safe_workspace_path(rel_arg)
+                    if root_name == "workspace"
+                    else ray_files.safe_root_path(root_dir, rel_arg)
+                )
                 if not target or not target.is_file():
-                    self._json(404, {"error": {"message": "file not found in workspace"}})
+                    self._json(404, {"error": {"message": f"file not found in {root_name}"}})
                     return
                 self._json(200, {"url": f"api/workspace/download?ticket={new_download_ticket(target)}"})
                 return
@@ -1379,6 +1432,7 @@ def make_handler(svc: Service):
                     return
                 qs = parse_qs(urlsplit(self.path).query)
                 filename = (qs.get("file") or qs.get("filename") or [""])[0]
+                root_arg = (qs.get("root") or [""])[0]
                 if not filename:
                     filename = self.headers.get("X-Filename", "")
                 ctype = self.headers.get("Content-Type", "")
@@ -1390,6 +1444,8 @@ def make_handler(svc: Service):
                         self._json(400, {"error": {"message": "invalid JSON"}})
                         return
                     filename = filename or req.get("filename") or req.get("name")
+                    if not root_arg and isinstance(req, dict) and req.get("root") is not None:
+                        root_arg = req.get("root")
                     if not filename:
                         self._json(400, {"error": {"message": "missing filename"}})
                         return
@@ -1422,17 +1478,29 @@ def make_handler(svc: Service):
                         self._json(400, {"error": {"message": "missing filename in query or X-Filename header"}})
                         return
                     data = self._body()
-                if path == PHONE_UPLOAD_PATH and not is_phone_photo(filename):
-                    self._json(403, {"error": {"message": "this path only takes files under phone-photos/"}})
-                    return
-                target = safe_workspace_path(filename)
+                if path == PHONE_UPLOAD_PATH:
+                    if not is_phone_photo(filename):
+                        self._json(403, {"error": {"message": "this path only takes files under phone-photos/"}})
+                        return
+                    root_name, root_dir = "workspace", WORKSPACE_DIR
+                else:
+                    try:
+                        root_name, root_dir = ray_files.resolve_root(root_arg)
+                    except ray_files.dl_files.FileOpError as e:
+                        self._json(400, {"error": {"message": str(e)}})
+                        return
+                target = (
+                    safe_workspace_path(filename)
+                    if root_name == "workspace"
+                    else ray_files.safe_root_path(root_dir, filename)
+                )
                 if not target:
                     self._json(400, {"error": {"message": "invalid or unsafe filename"}})
                     return
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
-                    self._json(200, {"status": "ok", "filename": target.name, "path": str(target.relative_to(WORKSPACE_DIR)), "size": len(data)})
+                    self._json(200, {"status": "ok", "filename": target.name, "path": str(target.relative_to(root_dir)), "root": root_name, "size": len(data)})
                 except Exception as e:
                     self._json(500, {"error": {"message": f"failed to save file: {e}"}})
                 return
@@ -1445,22 +1513,35 @@ def make_handler(svc: Service):
                     return
                 qs = parse_qs(urlsplit(self.path).query)
                 filename = (qs.get("file") or qs.get("path") or [""])[0]
-                if not filename:
+                root_arg = (qs.get("root") or [""])[0]
+                if not filename or not root_arg:
                     try:
                         req = json.loads(self._body() or b"{}")
-                        filename = req.get("file") or req.get("path") or req.get("name")
+                        if isinstance(req, dict):
+                            filename = filename or req.get("file") or req.get("path") or req.get("name")
+                            if not root_arg and req.get("root") is not None:
+                                root_arg = req.get("root")
                     except Exception:
                         pass
-                target = safe_workspace_path(filename)
+                try:
+                    root_name, root_dir = ray_files.resolve_root(root_arg)
+                except ray_files.dl_files.FileOpError as e:
+                    self._json(400, {"error": {"message": str(e)}})
+                    return
+                target = (
+                    safe_workspace_path(filename)
+                    if root_name == "workspace"
+                    else ray_files.safe_root_path(root_dir, filename)
+                )
                 if not target or not target.exists():
                     self._json(404, {"error": {"message": "file not found"}})
                     return
                 # D.L. AI: to the trash (restorable for dl_files.TRASH_DAYS), not removed for good
                 try:
-                    r = ray_files.dl_files.trash(WORKSPACE_DIR, [str(target.relative_to(WORKSPACE_DIR))])
+                    r = ray_files.dl_files.trash(root_dir, [str(target.relative_to(root_dir))])
                     if r["errors"] or not r["done"]:
                         raise OSError((r["errors"] or [{"error": "nothing deleted"}])[0]["error"])
-                    self._json(200, {"status": "ok", "deleted": filename, "trash_id": r["done"][0]["id"]})
+                    self._json(200, {"status": "ok", "deleted": filename, "root": root_name, "trash_id": r["done"][0]["id"]})
                 except Exception as e:
                     self._json(500, {"error": {"message": f"failed to delete: {e}"}})
                 return

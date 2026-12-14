@@ -523,6 +523,11 @@ const loadMusicView = (() => {
         loadLibrary(parts.join("/"), ($("music-lib-search") || {}).value || "");
       });
     }
+    if ($("music-open-fm-btn")) {
+      $("music-open-fm-btn").addEventListener("click", () => {
+        if (typeof openWorkspace === "function") openWorkspace(true, "music");
+      });
+    }
     if ($("music-lib-refresh-btn")) {
       $("music-lib-refresh-btn").addEventListener("click", () => {
         refreshMusicStatus(false);

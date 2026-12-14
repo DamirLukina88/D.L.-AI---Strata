@@ -371,6 +371,22 @@ body.is-resizing .view { pointer-events: none; }      /* the drag keeps going ov
   align-items: center;
   gap: 6px;
 }
+.ws-root-bar {
+  display: flex;
+  align-items: center;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--st-line-soft);
+  background: var(--st-surface);
+}
+.ws-root-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+.ws-root-tabs .st-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .st-dialog__body {
   padding: 20px;
   display: flex;
