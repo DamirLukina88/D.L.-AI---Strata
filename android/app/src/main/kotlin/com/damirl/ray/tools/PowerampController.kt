@@ -29,6 +29,8 @@ class PowerampController(private val context: Context) {
     companion object {
         private const val TAG = "RayPoweramp"
         const val PKG = "com.maxmpz.audioplayer"
+        private const val API_RECEIVER = "$PKG.player.PowerampAPIReceiver"
+        private const val PLAYER_SERVICE = "$PKG.player.PlayerService"
         private const val ACTION_API_COMMAND = "com.maxmpz.audioplayer.API_COMMAND"
         private const val ACTION_SCAN_DIRS = "com.maxmpz.audioplayer.ACTION_SCAN_DIRS"
         private const val DATA_AUTHORITY = "com.maxmpz.audioplayer.data"
@@ -86,8 +88,11 @@ class PowerampController(private val context: Context) {
     }
 
     private fun sendApiCommand(cmd: Int, configure: Intent.() -> Unit = {}): Boolean {
+        // Target PowerampAPIReceiver explicitly: its manifest filter lists API_COMMAND as a
+        // non-data action, so implicit package broadcasts carrying a content:// or file:// URI
+        // (CMD_OPEN_TO_PLAY) are silently dropped by Android's intent resolver unless component is set.
         val intent = Intent(ACTION_API_COMMAND).apply {
-            setPackage(PKG)
+            component = ComponentName(PKG, API_RECEIVER)
             putExtra("cmd", cmd)
             configure()
         }
@@ -97,7 +102,7 @@ class PowerampController(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "sendBroadcast API_COMMAND($cmd) failed: ${e.message}")
             try {
-                intent.component = ComponentName(PKG, "$PKG.player.PlayerService")
+                intent.component = ComponentName(PKG, PLAYER_SERVICE)
                 context.startService(intent)
                 true
             } catch (e2: Exception) {
@@ -117,7 +122,7 @@ class PowerampController(private val context: Context) {
         if (!isInstalled()) return "MediaScanner triggered (Poweramp not installed)."
         return try {
             val intent = Intent(ACTION_SCAN_DIRS).apply {
-                setPackage(PKG)
+                component = ComponentName(PKG, API_RECEIVER)
                 putExtra("fastScan", fastScan)
                 putExtra("eraseTags", false)
                 putExtra("fullRescan", !fastScan)
