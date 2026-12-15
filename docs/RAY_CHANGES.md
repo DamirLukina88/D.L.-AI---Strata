@@ -563,6 +563,44 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   `function` (#6461) and `mcp__server__tool` name spellings. Not ported: upstream's installer for these models and
   multi-GPU roles.
 
+## The coder's output heads packed in place, and upstream after 0.2.31, 2026-12-15
+
+- **The coder's engine is `engines/ray-0.1.67c/strata` (`0.1.67+ray.c`) since 2026-12-15, with
+  `STRATA_Q6_PACKED_IN_PLACE=1` in its config's `env` (the user's yes).** With `STRATA_Q6_PACKED=1` (a gfx11 default),
+  the output head and the MTP draft head kept their Q6_K blocks and a packed copy of the same bytes: 497 + 213 MiB of
+  VRAM twice. The new switch writes the packed planes over the blocks and frees the copy. Every read of such a matrix
+  then takes the planes: the head's MMVQ never falls back to the block kernels, the dense INT8 and interleaved paths
+  step aside (neither runs on HIP), and the MTP and DFlash2 row gathers rebuild block rows from the planes. Branch
+  `ray-engine-67-q6inplace` (`8fe71a08d` on `ray-engine-67`, worktree `Strata-data/wt-engine-67`), off by default.
+  Measured on the RX 7600 XT with the live coder config (data disk `q6inplace-20261215/`):
+  - 4096 rows gathered from the planes equal the block rows, for both heads (`STRATA_Q6P_INPLACE_CHECK=1`).
+  - `tools/quant_quality.py` with the same expert slots in every arm (one VRAM slot, then 1,942): the new engine with
+    the switch on and with it off scores byte for byte as the old live engine (4,995 positions, KL 0). With
+    `--gpu-experts auto` the freed VRAM gives the new engine more slots (4,045 against 3,789), and the scores then
+    differ (top-1 94.85%, KL 0.022): an expert not in the cache is computed on the CPU, whose sums are not the
+    card's. The live engine's scores move the same way with the VRAM free at its start.
+  - Speed, 4 rounds alternating, one start each: the expert cache 3,245 -> 3,498 slots; prompt reading at 4K
+    625 -> 654 tok/s (+4.5%) and at 16K 821 -> 857 (+4.4%), every new start above every old one; decode within the
+    run-to-run spread (medians -3.9% to +3.4% per request). 5 of 5 cold starts.
+  - Two runs of the switch-off arm with one VRAM slot ended on the engine's 5 s GPU-wait timeout (#267, six times in
+    the live log since 2026-11-27) while the kernel was short of free pages; the third, with 1,942 slots, passed.
+
+  The way back: the data disk's `config-backups/strata-coder-iq1_m.json.bak-20261215-pre-q6inplace` (engine
+  `ray-0.1.67b`).
+
+  The VRAM reserve stays at 3072 MiB. On the new engine, two starts each with chats and 4K / 16K / 60K prompts and
+  the card's memory sampled every 0.5 s: 3072 gives 3,556 slots and at least 954 MiB free; 2560 gives 3,817 slots
+  and 197-691 MiB free; 2048 gives 4,082 slots and 174-248 MiB free (the card about 99% full, the desktop's share
+  included). The speeds were the same within the run-to-run spread at all three.
+- **Upstream after 0.2.31 (to main `a88dd1868`, 2026-12-14), reviewed 2026-12-15:** 76 commits; Qwen4's engine
+  already is 0.2.31. Nothing ported. #9510 (wave32 IQ2/IQ3 expert decode kernels for RDNA, a build option, off; on
+  an RX 6700 XT decode +1.0-1.4%, identical tokens; on gfx11 compile-checked only) fits the coder, whose experts
+  are IQ2_S, IQ3_XXS and IQ3_S in 47 of 48 layers, but it changes kernels that the coder's engine (v0.2.21, 31
+  upstream commits of `iq_kernels.cu` behind) does not have yet: a cherry-pick gives 9 conflicts in that file. The
+  web chat's Qwen4 follow-up cache (#9728) is for upstream's chat, which this web app does not have; the prefill fix
+  `53a96334b` undoes a slowdown from #9141, which neither engine here contains; the rest is CUDA, RDNA2, SYCL,
+  Metal and the installer.
+
 ## Qwen4 Plan Mode loops, a review before an email goes out, the coder's 32K recheck, 2026-12-10
 
 - **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
