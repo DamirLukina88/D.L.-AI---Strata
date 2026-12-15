@@ -317,6 +317,13 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     before the experts are placed (d9d30c13e). It matters only when the experts do not all fit on the card (a card
     held to 10 GiB, or the Balanced tier on 16 GB); the live Compact puts all of them on the card
     (its start on 2026-12-11 10:00: "experts: 10240 in VRAM (8.00 GiB), 0 in pinned host memory").
+  - Since 2026-12-15 01:05 the live engine is `engines/q4lite-53f58154d-packs8`, from branch `ray-qwen4-engine-2`:
+    the eight fork commits of `ray-qwen4-engine` picked with `-x` onto upstream main 53f58154d (d31201f3f is upstream
+    already). Conflicts in `q4_main.cpp`, `q4_mixers.hpp`, `q4_serve.hpp`, `q4_model.cu` and `q4_model.hpp` were
+    side-by-side additions, kept both. One change in the give-way commit: with `STRATA_Q4_PACK_S8` the trunk is
+    packed in place and `packed_bytes` counts it too, so the hook acts only on real copies (`has_packed_copies()`;
+    `drop_packed_s8()` frees and subtracts only those). The old engine stays installed as the way back (config
+    backup `config-backups/strata-qwen4-35b-a3b-compact.json.bak-20261215-pre-packs8`).
 - **The menu's model survives a restart (2026-12-07, this fork):** the server's unit starts the run script's model
   (the coder), so a restart by the watchdog, a test or a reboot dropped the model picked in the web app's menu. With
   `STRATA_REMEMBER_MODEL=1` (`serve/model_pick.py`; set in `tools/systemd/strata-server.service`) a switch that worked
@@ -466,6 +473,33 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   files and their main-engine route (NVIDIA and Intel only; v3 measured slower here on 2026-12-13), and upstream's
   installer and desktop app. The engine changes since the live engine's base were reviewed on 2026-12-11; none
   changes the HIP default path.
+
+  Two opt-in engine switches measured on 2026-12-14 (RX 7600 XT gfx1102, Compact v2, live flags; arms alternated,
+  each run twice; nothing live changed):
+  - `STRATA_HIP_WMMA=1` (Qwen4's prompt attention on the matrix cores, already in the live engine): prompts +18% at
+    4K and +21% from 16K to 64K engine alone (64K: 780 -> 943 tok/s), +16% / +21-22% through the server (64K: 672
+    -> 821). Decode unchanged (plain 55.3, MTP 73.3 tok/s; MTP identical to plain 8/8). Not bit for bit:
+    teacher-forced KL 2.6e-3, same top-1 token 98.1% (1024 positions), about what the int8 KV costs against fp16
+    KV (3.6e-3 / 98.1%, 2026-12-06).
+  - `STRATA_Q4_PACK_S8=1` (upstream ba3f128c5, the S8_K trunk packed in place), on upstream main 53f58154d built for
+    gfx1102: the trunk takes about 1.4 GiB less (2.11 GiB + 1.44 GiB of packed copies -> 2.16 GiB, the engine's
+    load lines), prompts +6-7%, decode -3% plain and -2% with MTP, and not exact on HIP (KL 3.1e-3, top-1 98.0%),
+    though upstream registers it as not lossy. Upstream main without the switch gives the live engine's answers bit
+    for bit.
+
+  Both are live since 2026-12-15 (the user's yes): `STRATA_HIP_WMMA=1` in the Qwen4 config's `env` since 00:19, and
+  since 01:05 the engine `engines/q4lite-53f58154d-packs8` with `STRATA_Q4_PACK_S8=1` (branch `ray-qwen4-engine-2`,
+  below). Checked before the switch (data disk `packs8-20261215/`), arms with WMMA on:
+  - Without the pack the rebased engine gives the old live engine's answers bit for bit (KL 0, 1024/1024). With it:
+    KL 3.4e-3, same top-1 98.0%; prompts engine alone 947-1026 -> 1015-1097 tok/s (+7%, two runs each); decode plain
+    55.4 -> 53.5 (-3%), MTP 73.4 -> 72.4 tok/s (-1.4%), MTP identical to plain 8/8. The trunk loads "packed S8 in-place
+    1.52 GiB" with no copies; the KV reserve at load 1.80 -> 2.78 GiB.
+  - ctest 6/6; 20/20 cold starts with the live flags, identical output; through the server prompts of 4K-64K at
+    869-963 tok/s (821-899 on 2026-12-14 with WMMA alone); two conversations parked and restored answer as straight
+    through (4/4); a restart restores a conversation's turn point from disk (3,798 tokens in 60 ms); a two-turn picture
+    conversation reuses 336 of 358 tokens. A 125,774-token prompt fills the 131,072 context with no KV fallback on
+    either engine (old 766 tok/s, new 813; the decode after it 65.6 against 59.7 with MTP, one run each, not
+    repeated). No amdgpu errors.
 - **0.2.29 (2026-12-08), serve part and the Qwen4 draft layer:** one fix, from `a16119dac` (same names and bodies).
   Three or more backticks right before `</think>` are a code fence the model closed, not an inline quote of the tag,
   so the answer after it is no longer kept as reasoning (an empty reply); the quote-span parity is taken from the
