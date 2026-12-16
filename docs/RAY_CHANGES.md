@@ -260,8 +260,10 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   - The run config says `"vision_on_demand": "<Qwen4-35B-A3B-Vision.strata>"` (or `{"model", "device",
     "max_pixels", "idle_s"}`) in place of `--vision` in `args`. The server then says it reads images.
   - The first request with a picture restarts the engine with `--vision`; the engine cannot add the reader while it
-    runs. After `idle_s` (default 600) with no picture and no request running or waiting, the engine is unloaded (a
-    lazy config: the next request loads it without the reader) or started again without it.
+    runs. After `idle_s` (default 600) with no picture and no request running or waiting, the engine is started
+    again without it, lazy config or not (2026-12-16; before, a lazy config left it unloaded, so the web app showed
+    the model unloaded and the next message waited about 7 s for the load). An engine unloaded meanwhile stays
+    unloaded and loads without the reader at the next request.
   - `StrataEngine.restart` now passes the run config to `__init__` again. Before, a reload of an unloaded engine
     left `engine.cfg` empty, and the first picture after it was refused.
   - Measured on the RX 7600 XT, idle 90 s: text before 66.8 / 67.6 / 59.2 tok/s with the copies; the first picture
@@ -600,9 +602,32 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   web chat's Qwen4 follow-up cache (#9728) is for upstream's chat, which this web app does not have; the prefill fix
   `53a96334b` undoes a slowdown from #9141, which neither engine here contains; the rest is CUDA, RDNA2, SYCL,
   Metal and the installer.
+- **0.2.32 (2026-12-15), reviewed and measured the same day:** nothing ported. The release runs Qwen4 on the main
+  `strata` engine on NVIDIA, Intel and the Mac; AMD keeps `strata-q4-lite`, and `STRATA_QWEN4_ON_MAIN=1` moves a
+  tier to the main engine there. Measured on the RX 7600 XT with v0.2.32's engine (0.1.81) built for gfx1102, Qwen4
+  Compact converted by upstream's own setup code, through the server, two rounds alternating (data disk
+  `main0232-20261215/`):
+  - Qwen4 on the main engine, all 10,240 experts on the card: decode 39-58 tok/s against 58-90 on the live
+    `strata-q4-lite`, prompts of 4K to 60K tokens 495-554 tok/s against 916-1,004. Qwen4 stays on `strata-q4-lite`.
+  - The coder on 0.1.81: the same answers byte for byte at 1,500 expert slots (4,995 positions) and the same speed
+    within the run-to-run spread, with 3,245 expert slots against `ray-0.1.67c`'s 3,498 (it has no in-place heads).
+    The coder stays on `ray-0.1.67c`. Upstream's engine refuses this fork's `--session-state-codec`.
+
+  The rest does not apply here: the K-quant Qwen4 builds need more RAM than 32 GB for the sizes better than Compact,
+  `STRATA_PCIE_FAST_LINK` needs a link of 20 GB/s or more (this card's PCIe 4.0 x8 gives 14), and the R9700, RDNA2,
+  NVIDIA, Intel and Mac changes are for other hardware.
 
 ## Qwen4 Plan Mode loops, a review before an email goes out, the coder's 32K recheck, 2026-12-10
 
+- **0.2.33 (2026-12-16), reviewed and measured the same day:** nothing ported. Qwen4 Compact on 0.1.83's main engine
+  (upstream's own conversion and arguments for gfx11: `--spec 4`, no `--kv-grow`, the WMMA prompt-expert tile) against
+  the live `strata-q4-lite`, RX 7600 XT, 2 rounds: decode 65.1 against 49.2 tok/s over all requests (x0.70-0.81),
+  prompts x0.97 at 4K, x1.24 at 16K and x1.34 at 60K. Qwen4 stays on `strata-q4-lite`.
+  - The coder's batched verify-window router (upstream 24fb09686 turns it on by default on HIP) is already in
+    `ray-0.1.67c` behind `STRATA_ROUTE_WIN=1`; the coder's 256 experts take that path. Decode +6.7% over all requests
+    (31.2 against 33.3 tok/s, every request faster; the spread between starts is about 10%), and the engine's
+    `route_window_parity` test is bit-identical on the card. Live since 2026-12-16 (`STRATA_ROUTE_WIN=1` in the coder's
+    run config).
 - **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
   hmm". Qwen4's model card thinks with no presence penalty (`serve/config.py`; non-thinking has 1.5). The loop guard
   for short repeats came the same evening, after those runs; in the tool-choice bench it fired, but the loop came back
