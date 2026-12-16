@@ -109,8 +109,19 @@ class DemandTest(unittest.TestCase):
         svc.status["queued"] = 0
         self.assertEqual(vd.idle_down(svc, now=1000.0 + 601), "down")
         self.assertEqual(e.spawn[1], BASE)
-        self.assertFalse(svc.loaded())                                     # lazy: the next request loads it without the reader
+        self.assertTrue(svc.loaded())                                      # lazy too: started again without the reader
+        self.assertEqual((e.unloads, svc.loads, e.info["images"]), (2, 2, 0))
         self.assertEqual(vd.idle_down(svc, now=1000.0 + 9999), "nothing")
+
+    def test_idle_down_leaves_an_unloaded_engine_unloaded(self):
+        e = FakeEngine(self.exe, {"vision_on_demand": "/m/V.strata"})
+        svc = FakeSvc(e)
+        vd.turn_on(svc)
+        e._alive = False                                                   # unloaded meanwhile (idle_unload_s)
+        self.assertEqual(vd.idle_down(svc, now=10 ** 10), "down")
+        self.assertEqual(e.spawn[1], BASE)
+        self.assertFalse(svc.loaded())                                     # the next request loads it without the reader
+        self.assertEqual(svc.loads, 1)
 
     def test_idle_down_reloads_a_config_that_is_not_lazy(self):
         e = FakeEngine(self.exe, {"vision_on_demand": "/m/V.strata"})

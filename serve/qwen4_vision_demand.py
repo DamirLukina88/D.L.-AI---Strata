@@ -10,8 +10,10 @@ add the reader while it runs (its decode graphs capture the M-RoPE table's addre
 - the server says it reads images (Service.has_vision), so clients send them;
 - the first request with a picture restarts the engine with the reader (a few seconds; the conversation's prompt cache
   is lost, so that request reads its whole prompt);
-- after `idle_s` (default 600) without a picture and with no request running, the engine is unloaded (a lazy config:
-  the next request loads it without the reader) or started again without it.
+- after `idle_s` (default 600) without a picture and with no request running, the engine is started again without
+  it, lazy config or not: an engine that was loaded stays loaded, so the next request does not wait for a load and
+  the web app does not show the model unloaded (2026-12-16; before, a lazy config left it unloaded).  An engine that
+  is not loaded (unloaded meanwhile) stays unloaded and loads without the reader at the next request.
 
 The engine program must answer vision=1 to --features (qwen4_kind.engine_reads_pictures); otherwise nothing here
 applies and a picture gets the usual refusal."""
@@ -121,8 +123,7 @@ def idle_down(svc, now: float | None = None) -> str:
         _set_args(engine, without_vision(engine.spawn[1]))
         if svc.loaded():
             engine.unload()
-            if not getattr(svc, "lazy", False):
-                svc.ensure_loaded()
+            svc.ensure_loaded()
         how = "started again" if svc.loaded() else "unloaded; the next request loads it"
         print(f"[strata] images: no picture for {idle_s(engine):g} s: the engine {how} without its picture reader",
               flush=True)
