@@ -29,6 +29,14 @@ $("metrics").innerHTML = METRICS.map((m) => `
         stroke-linecap="round" vector-effect="non-scaling-stroke"/></g>` : ""}</svg>
   </div></div>`).join("");
 
+// #10010: the "Experts in VRAM" bar is the share of the model's experts held in VRAM (expert_slots / experts), as `strata monitor`
+// draws it; only an engine that does not report its expert count falls back to the cache's share of the card's memory.
+function expertsInVramPct(eng, hw) {
+  if (eng.expert_slots > 0 && eng.experts > 0) return Math.min(100, (100 * eng.expert_slots) / eng.experts);
+  const cacheBytes = (eng.expert_cache_mib || 0) * 1048576;
+  return hw.gpu_mem_total ? Math.min(100, (100 * cacheBytes) / hw.gpu_mem_total) : 0;
+}
+
 function spark(id, values, max) {
   const svg = $(id);
   const v = (values || []).map((x) => (x == null ? 0 : x));
@@ -271,7 +279,7 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept) {
     ? `Effective prompt limit ${fmt(effCtx)} tokens (${ctxfmt(ctx)} KV window minus the 16k kept for the reply and a handoff)` : "";
   const cacheBytes = (eng.expert_cache_mib || 0) * 1048576;
   $("slots-text").textContent = isLoaded && eng.expert_slots ? `${fmt(eng.expert_slots)} · ${gb(cacheBytes)} GB` : "–";
-  $("slots-bar").style.width = isLoaded && hw.gpu_mem_total ? `${Math.min(100, (100 * cacheBytes) / hw.gpu_mem_total)}%` : "0%";
+  $("slots-bar").style.width = isLoaded ? `${expertsInVramPct(eng, hw)}%` : "0%";
   const arenaBytes = (eng.arena_mib || 0) * 1048576;
   $("ram-text").textContent = isLoaded && eng.arena_mib ? `${gb(arenaBytes)} / ${gb(hw.ram_total, 0)} GB` : (isLoaded && eng.expert_slots ? "0 GB" : "–");
   const arenaPct = isLoaded && hw.ram_total && eng.arena_mib ? Math.min(100, (100 * arenaBytes) / hw.ram_total) : 0;

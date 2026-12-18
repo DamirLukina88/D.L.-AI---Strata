@@ -628,6 +628,27 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     (31.2 against 33.3 tok/s, every request faster; the spread between starts is about 10%), and the engine's
     `route_window_parity` test is bit-identical on the card. Live since 2026-12-16 (`STRATA_ROUTE_WIN=1` in the coder's
     run config).
+- **0.2.34 (2026-12-18), ported the same day:** four server fixes, each with upstream's test.
+  - #9850 (`bae172aab`, `serve/engine.py`): an engine that ends with SIGABRT and no memory error in its log is
+    reported as an abort with a pointer to the engine log, not as running out of RAM.
+  - #9995 (`bddbfcd54`, `serve/vision.py`, `serve/test_vision_stop_broken_pipe.py`): stopping the picture reader no
+    longer fails when the reader died first and its pipe is already broken.
+  - #10010 (`7a88132c5`, `serve/web/app-07-monitor.js`): the Monitor's "Experts in VRAM" bar is the share of the
+    model's experts held in VRAM, as `strata monitor` draws it, where the engine reports its expert count (the coder's
+    engine does). An engine without the count keeps the cache's share of the card's memory; Qwen4's engine reports
+    neither, so its row stays empty as before. The bar stays empty while the model is unloaded, as before.
+  - #9837 (`56bb97765`, `serve/engine.py`): a start that fails on an unknown argument names it in the error, before the
+    engine's long usage text pushes it out of the log tail. Upstream returns its `commit_failure_hint` otherwise; this
+    server has none, so every other failure still gives no hint.
+  - Measured the same day on the RX 7600 XT (CachyOS kernel 7.3.9), nothing changed live. Qwen4 Compact on 0.1.84's
+    main engine (upstream's conversion and Control arguments for gfx11: `--spec 4`, `--kv-grow`, lane-cell off by
+    default) against the live `strata-q4-lite`, 2 rounds: decode 52.7 against 66.0 tok/s over all requests,
+    prompts x0.96 at 4K, x1.19 at 16K and x1.27 at 60K. Each engine gave the same answers in both rounds. Qwen4 stays
+    on `strata-q4-lite`.
+  - The coder with `STRATA_ATTN_LANECELL=0` (upstream b95b863df takes lane-cell off for Qwen4 on HIP; the coder's
+    `ray-0.1.67c` has it on by default on gfx11), 4 rounds: decode 34.9 against 34.3 tok/s over all requests, each
+    arm faster in 2 of 4 rounds; prompts 667 against 645 tok/s at 4K and 862 against 856 at 16K. The engine's
+    `qsa_parity` passes with it on and off. No clear gain, so the coder keeps the default.
 - **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
   hmm". Qwen4's model card thinks with no presence penalty (`serve/config.py`; non-thinking has 1.5). The loop guard
   for short repeats came the same evening, after those runs; in the tool-choice bench it fired, but the loop came back
