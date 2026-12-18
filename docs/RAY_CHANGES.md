@@ -326,6 +326,18 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     packed in place and `packed_bytes` counts it too, so the hook acts only on real copies (`has_packed_copies()`;
     `drop_packed_s8()` frees and subtracts only those). The old engine stays installed as the way back (config
     backup `config-backups/strata-qwen4-35b-a3b-compact.json.bak-20261215-pre-packs8`).
+  - `STRATA_Q4_MTP_KV_PROMPT=1` (2026-12-18, this fork, opt-in; live since 2026-12-18 18:11): the draft layer ran its whole layer
+    (queries, attention, output, experts) over every row of every prompt chunk, though later drafts read only its K/V
+    cells and indexer keys from those positions. With the switch, every chunk but the last writes just those
+    (`Q4Mtp::step_kv`, mode 3; `AttnOptions::kv_only` stops `attn_run` after the appends); the last chunk runs the full
+    pass for the first draft. Branch `ray-qwen4-engine-2` (b1f93ed25, dfa97693b), installed as
+    `engines/q4lite-53f58154d-packs8-mtpkv`. Measured on the RX 7600 XT with the live flags (data disk
+    `mtpkv-20261218/`): engine alone, the draft layer's share of a prompt went from 0.42 / 1.70 / 6.64 s to 0.16 /
+    0.35 / 1.12 s at 4K / 16K / 60K, with the same acceptance and rounds on all 11 prompts in 4 runs and every answer
+    the plain one; through the server against the live engine, 2 rounds, prompts 1011 -> 1107, 985 -> 1081 and
+    923 -> 1014 tok/s (x1.095-1.098), decode 66.1 tok/s both, all 24 answers identical. Live: the Qwen4 config's `exe`
+    is that folder and its `env` has the switch (old config kept in `config-backups/`); a first 19.6K-token prompt
+    after the restart read at 1022 tok/s.
 - **The menu's model survives a restart (2026-12-07, this fork):** the server's unit starts the run script's model
   (the coder), so a restart by the watchdog, a test or a reboot dropped the model picked in the web app's menu. With
   `STRATA_REMEMBER_MODEL=1` (`serve/model_pick.py`; set in `tools/systemd/strata-server.service`) a switch that worked
