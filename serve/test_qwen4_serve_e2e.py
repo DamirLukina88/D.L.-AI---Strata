@@ -214,7 +214,7 @@ class Serve(unittest.TestCase):
         self.assertEqual(argv[argv.index("--kv") + 1], "int8")
 
     def test_the_gen_line_keys(self):
-        h = self.run_harness(scripts=("</think>ok<|im_end|>", "</think>ok<|im_end|>"))
+        h = self.run_harness(scripts=("</think>ok<|im_end|>", "</think>ok<|im_end|>", "</think>ok<|im_end|>"))
         ask(h, "hello", reasoning_effort="off")                       # non-thinking: the model card's 0.7 / 0.8 / 20 and presence 1.5
         keys, _ = h.gens()[-1]
         words = {k.split("=")[0]: k.split("=")[1] for k in keys}
@@ -229,6 +229,9 @@ class Serve(unittest.TestCase):
         self.assertEqual(words.get("min_p"), "0.05")
         self.assertEqual(words.get("top_k"), "64")                      # capped at 64
         self.assertEqual(words.get("seed"), "7")
+        ask(h, "hello", min_p=0, reasoning_effort="high")              # upstream c65f7f2e4: an explicit min_p of 0 reaches the engine
+        keys, _ = h.gens()[-1]
+        self.assertEqual({k.split("=")[0]: k.split("=")[1] for k in keys}.get("min_p"), "0.0")
         for line_keys, _ in h.gens():
             for k in line_keys:
                 name = k.split("=")[0]

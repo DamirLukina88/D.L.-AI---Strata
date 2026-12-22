@@ -1188,6 +1188,15 @@ class Service:
         self.request_trace.record = record
         return record
 
+    def note_client_disconnect(self, cancel: threading.Event, why: str = "the client closed its connection") -> None:
+        """Cancel once.  `why` is kept on the event: the request's `done:` line says who ended it (#10201: "cancel=True" alone
+        did not tell a client that hung up from a write that failed).  This fork keeps no per-request records, so it only cancels."""
+        with self.status_lock:
+            if not cancel.is_set():
+                if getattr(cancel, "_strata_cancel_why", None) is None:
+                    cancel._strata_cancel_why = why
+                cancel.set()
+
     def request_records(self, request_id=None):
         with self.status_lock:
             records = list(self.api_requests)
@@ -1760,6 +1769,15 @@ class Service:
         parser = self.parser_cls(thinking=thinking, tools=tools, stream_tools=True, recover=self.tool_call_recovery,
                               declared_only=declared_only,
                               deferred=getattr(self, "undeclared_tool_calls", "text") == "call")
+        think_end_special_id = None
+        if self.family == "qwen4" and hasattr(parser, "feed_token"):
+            try:
+                te_special = self.tok.encode(THINK_END, parse_special=True)
+                te_plain = self.tok.encode(THINK_END, parse_special=False)
+                if len(te_special) == 1 and te_special != te_plain:
+                    think_end_special_id = te_special[0]
+            except Exception:                           # noqa: BLE001
+                think_end_special_id = None
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         run_tok, run_len, repeated = None, 0, False     # #606: the current run of one repeated token
         thinking_n = 0                                  # tokens written while thinking (Responses' reasoning_tokens)
@@ -1865,6 +1883,10 @@ class Service:
                             trace["state"] = "generating"
                         if not par:
                             self.status["queued"] -= 1
+                        waited_s = time.perf_counter() - waiting
+                        if waited_s >= 2.0:                  # #10201: a request that stood behind others says so (a clock; this fork keeps no request ids)
+                            print(f"[strata] request: {len(ids):,} prompt tokens, waited {waited_s:.0f} s for the engine "
+                                  f"({self.status['queued']} still waiting) [{time.strftime('%Y-%m-%d %H:%M:%S')}]", flush=True)
                     # issue #27: it died in an earlier request (or was unloaded) - start it again instead of failing
                     # (parallel requests do not hold the fifo: one of them starts it, the others wait for that).
                     # #1603: a parallel request stays counted as queued until it is registered as running below -
@@ -1939,7 +1961,10 @@ class Service:
                                     break
                                 piece = detok.push(t)
                                 tail = (tail + piece)[-2:]
-                                evs = cut(parser.feed(piece))
+                                if think_end_special_id is not None:
+                                    evs = cut(parser.feed_token(piece, is_special=(t == think_end_special_id)))
+                                else:
+                                    evs = cut(parser.feed(piece))
                                 self._note(n, evs, st, rate)
                                 last_print = self._progress(last_print, st=st)
                                 for ev in evs:
@@ -2256,8 +2281,13 @@ class Service:
                             legs = [f"{s.get('reused', 0)}/{s['prompt_tokens']}" for s in segments
                                     if "prompt_tokens" in s]
                             reuse_msg = f", reused {' + '.join(legs)} prompt tokens" if legs else ""
+                            # #10201: who ended it and when - the reporter's log had no clock and no
+                            # way to tell a client that hung up from a request the server ended
+                            why = getattr(cancel, "_strata_cancel_why", None) if cancel.is_set() else None
+                            why_msg = f": {why}" if why else ""
                             print(f"[strata] done: {n} tokens in {el:.0f} s ({rate_txt}) "
-                                  f"({finish}, cancel={cancel.is_set()}){hit_msg}{reuse_msg}", flush=True)
+                                  f"({finish}, cancel={cancel.is_set()}{why_msg}){hit_msg}{reuse_msg} "
+                                  f"[{time.strftime('%Y-%m-%d %H:%M:%S')}]", flush=True)
                             if finish == "length" and parser.state in ("reasoning", "rcall"):   # #530
                                 print("[strata] the reply reached max tokens while still thinking, so it has no "
                                       "answer: a thinking budget (reasoning_budget_tokens, in the request or in "

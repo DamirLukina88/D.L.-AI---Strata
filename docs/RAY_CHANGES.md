@@ -661,6 +661,25 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     `ray-0.1.67c` has it on by default on gfx11), 4 rounds: decode 34.9 against 34.3 tok/s over all requests, each
     arm faster in 2 of 4 rounds; prompts 667 against 645 tok/s at 4K and 862 against 856 at 16K. The engine's
     `qsa_parity` passes with it on and off. No clear gain, so the coder keeps the default.
+- **0.2.35 to 0.2.38 (2026-12-19 to 2026-12-22), server fixes ported 2026-12-22**, each with upstream's tests. Nothing
+  measured on the card; the Qwen4 engine 0.1.89 (0.2.37) waits until its open crash with experts in RAM (#10724) is
+  fixed.
+  - #10174 and PR #10195 (`6a134bcc2`, `serve/frontend.py`): a tool call written right behind prose in the thinking,
+    with no `</think>`, is a call (it came back as an empty answer); a call glued to `</think>` after a quote ends the
+    thinking. #10203 (`18c528b4f`): a call with no `</parameter>` closers is read. The corpus cases (`74ddb58e3`) are in
+    `serve/test_tool_corpus.py`. Both need `tool_call_recovery`, which this server keeps off by default (upstream: on
+    since 0.2.8) and both live configs turn on; `serve/test_tool_calls_issues_10174_10203.py` turns it on.
+  - The thinking-to-code fix (`046799b28`, 0.2.38): one or two backticks after `</think>` are held until a third shows
+    whether a code block opens, and a code block right after the tag is the answer. Qwen4's own `</think>` token
+    (248069) always ends the thinking (`OutputParser.feed_token`, `serve/service.py`). It builds on the closing-quote
+    rule of 0.2.37 (#8084, in `642d27b6a`), so `_quoted_think_end` and `serve/test_parser_think_end_quotes.py` are
+    upstream's 0.2.38 ones whole.
+  - `c65f7f2e4` (`serve/engine.py`): an explicit `min_p` of 0 reaches the engine (the GEN key was dropped for 0).
+  - #10201 (`dbab76d41`, `9a9d0c94f`): the `done:` line says who ended a cancelled request (the client hung up, or a
+    write to it failed) and when; a request that waited 2 s or more for the engine says so; the engine's "VRAM free
+    ... LOW" start line is repeated in the server window. This server keeps no request ids, so the lines carry the
+    time only (`Service.note_client_disconnect` keeps upstream's name; it only cancels and records why), and
+    `serve/test_cancel_in_prefill_10201.py` checks the time without the id.
 - **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
   hmm". Qwen4's model card thinks with no presence penalty (`serve/config.py`; non-thinking has 1.5). The loop guard
   for short repeats came the same evening, after those runs; in the tool-choice bench it fired, but the loop came back

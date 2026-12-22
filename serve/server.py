@@ -634,7 +634,7 @@ def make_handler(svc: Service):
                         return
                     if gone:
                         self._note(outcome="disconnected")
-                        cancel.set()
+                        svc.note_client_disconnect(cancel, "the client closed its connection (seen by the 0.5 s watcher)")
                         return
 
             threading.Thread(target=watch, daemon=True, name="strata-client-watch").start()
@@ -2496,9 +2496,9 @@ def make_handler(svc: Service):
                         self.wfile.write(b"data: " + json.dumps(c, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
-            except OSError:
+            except OSError as e:
                 self._note(outcome="disconnected")
-                cancel.set()                                 # client went away: stop the engine
+                svc.note_client_disconnect(cancel, f"writing to the client failed ({type(e).__name__})")   # client went away: stop the engine
                 chunks.close()
             except (EngineDied, EngineStuck) as e:
                 err = {"error": {"type": "server_error", "message": died_note(e)}}
@@ -2629,9 +2629,9 @@ def make_handler(svc: Service):
                         self.wfile.write(b"data: " + json.dumps(item, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
-            except OSError:
+            except OSError as e:
                 self._note(outcome="disconnected")
-                cancel.set()
+                svc.note_client_disconnect(cancel, f"writing to the client failed ({type(e).__name__})")
                 stream_chunks.close()
             except (EngineDied, EngineStuck) as e:           # mid-stream: say so, then end the stream properly
                 err = {"error": {"type": "server_error", "message": died_note(e)}}
@@ -2751,9 +2751,9 @@ def make_handler(svc: Service):
                         send(e)
                         last = time.monotonic()
                     self.wfile.flush()
-            except OSError:
+            except OSError as e:
                 self._note(outcome="disconnected")
-                cancel.set()                                 # client went away: stop the engine
+                svc.note_client_disconnect(cancel, f"writing to the client failed ({type(e).__name__})")   # client went away: stop the engine
                 items.close()
             except EngineDied as e:                          # mid-stream: response.failed, then the stream ends
                 self._responses_failed(asm, died_note(e), "server_error", send)
@@ -2873,9 +2873,9 @@ def make_handler(svc: Service):
                         self.wfile.write(f"event: {name}\n".encode() + b"data: " +
                                          json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
-            except OSError:
+            except OSError as e:
                 self._note(outcome="disconnected")
-                cancel.set()
+                svc.note_client_disconnect(cancel, f"writing to the client failed ({type(e).__name__})")
                 events.close()
             except EngineDied as e:                          # mid-stream: Anthropic's error event
                 err = {"type": "error", "error": {"type": "api_error", "message": died_note(e)}}
