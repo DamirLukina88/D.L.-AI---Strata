@@ -259,6 +259,9 @@ object BluetoothMic {
     }
 
     private fun acquireCallLink(am: AudioManager, sco: AudioDeviceInfo, holder: String, onReady: () -> Unit) {
+        // the communication-device calls below are Android 12+; acquire() already sends older phones to their own mic,
+        // so this only says so where lint can see it (as clearCallLink and cancelPending do)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { onReady(); return }
         if (owned && linkUp && am.communicationDevice?.id == sco.id) {
             Log.d(TAG, "$holder: headset link already live (${sco.productName})")
             VoiceTrace.event("link_live", "holder" to holder, "mode" to "call")
