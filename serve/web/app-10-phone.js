@@ -109,7 +109,7 @@ function applySensorData(data) {
 
   // Total sensor count badge
   if ($("sensor-count-badge")) {
-    $("sensor-count-badge").textContent = `${data.total_sensor_count || 108} Sensors`;
+    $("sensor-count-badge").textContent = `${data.total_sensor_count || 0} core sensors`;
   }
 
   // Spirit Level info
@@ -232,9 +232,6 @@ function renderSensorsTable() {
     }
     if (sensorActiveFilter === "heading") {
       return t.includes("magnet") || t.includes("orient") || t.includes("compass");
-    }
-    if (sensorActiveFilter === "xiaomi") {
-      return t.includes("xiaomi") || String(s.vendor || "").toLowerCase().includes("xiaomi");
     }
     return true;
   });
@@ -423,7 +420,9 @@ function drawWaveformCanvas() {
 
     const dx = w / Math.max(80, waveform.length - 1);
     for (let i = 0; i < waveform.length; i++) {
-      const g = Number(waveform[i]);
+      // the phone sends {t, g} frames; older app versions sent bare numbers or whole IMU frames
+      const pt = waveform[i];
+      const g = Number(pt !== null && typeof pt === "object" ? pt.g : pt);
       // Scale: 1G at baseY, 0G at baseY + 35px, 2G at baseY - 35px
       const y = Math.max(4, Math.min(h - 4, baseY - (g - 1.0) * 35));
       const x = i * dx;

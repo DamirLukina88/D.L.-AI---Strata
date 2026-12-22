@@ -50,12 +50,12 @@ class PhoneTools(
         "phone_read_sensors" -> PhoneSensorManager.readSensors(
             context,
             args.optString("category", "all"),
-            args.optInt("sample_ms", 280)
+            args.optInt("sample_ms", 300)
         )
         "phone_sensor_stream" -> PhoneSensorManager.sensorStream(
             context,
             args.optString("action", "monitor"),
-            args.optString("mode", "jumps"),
+            args.optString("mode", "level"),
             args.optInt("duration_sec", 10),
             args.optInt("rate_hz", 100)
         )

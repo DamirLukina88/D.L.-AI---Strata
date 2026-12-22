@@ -67,7 +67,7 @@
               <path d="M3 6C3 4.895 3.895 4 5 4H9.172C9.702 4 10.211 4.21 10.586 4.586L12.414 6.414C12.789 6.789 13.298 7 13.828 7H19C20.105 7 21 7.895 21 9V18C21 19.105 20.105 20 19 20H5C3.895 20 3 19.105 3 18V6Z"></path>
             </svg>
           </button>
-          <button type="button" class="st-btn st-btn--icon code-action-btn" id="code-sensors-btn" title="Phone Sensors &amp; Stream (107 Sensors)" aria-label="Phone Sensors &amp; Stream">
+          <button type="button" class="st-btn st-btn--icon code-action-btn" id="code-sensors-btn" title="Phone Sensors &amp; Stream" aria-label="Phone Sensors &amp; Stream">
             <svg class="st-icon st-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="9"></circle>
               <path d="M12 3v4M12 17v4M3 12h4M17 12h4"></path>
@@ -685,7 +685,7 @@
       <span class="st-pill" id="sensor-stream-pill" data-state="idle" style="font-size:11px;padding:2px 8px;">
         <span class="st-pill__dot"></span><span id="sensor-stream-status">Idle</span>
       </span>
-      <span class="muted small ws-path-badge" id="sensor-count-badge">108 Sensors</span>
+      <span class="muted small ws-path-badge" id="sensor-count-badge">Core sensors</span>
       <button type="button" class="st-btn st-btn--icon" id="sensor-info-btn" title="About Xiaomi 17 Ultra Sensors" aria-label="About Xiaomi 17 Ultra Sensors" style="color:#38bdf8;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:50%;width:24px;height:24px;min-width:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;margin-left:4px;">
         <svg class="st-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;">
           <circle cx="12" cy="12" r="10"></circle>
@@ -770,12 +770,12 @@
       </div>
     </div>
 
-    <!-- All 108 Sensors Live Explorer Section -->
+    <!-- Core Sensors Live Explorer Section -->
     <div class="st-card" style="padding:14px;background:var(--st-surface-variant);display:flex;flex-direction:column;gap:10px;">
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
         <div>
-          <span style="font-weight:600;font-size:13.5px;">All Phone Sensors</span>
-          <span class="muted small" style="margin-left:6px;" id="sensor-explorer-count">(108 hardware sensors)</span>
+          <span style="font-weight:600;font-size:13.5px;">Core Phone Sensors</span>
+          <span class="muted small" style="margin-left:6px;" id="sensor-explorer-count"></span>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
           <input type="text" id="sensor-search-input" class="st-input" placeholder="Search sensors (name, vendor, type)..." style="width:240px;height:28px;padding:2px 8px;font-size:12px;">
@@ -784,12 +784,11 @@
 
       <!-- Sensor Category Filter Chips -->
       <div style="display:flex;flex-wrap:wrap;gap:6px;" id="sensor-filter-chips">
-        <button type="button" class="st-btn st-btn--sm st-btn--primary sensor-filter-chip" data-filter="all">All (108)</button>
+        <button type="button" class="st-btn st-btn--sm st-btn--primary sensor-filter-chip" data-filter="all">All</button>
         <button type="button" class="st-btn st-btn--sm st-btn--secondary sensor-filter-chip" data-filter="active">Active Now</button>
         <button type="button" class="st-btn st-btn--sm st-btn--secondary sensor-filter-chip" data-filter="motion">Motion / IMU</button>
         <button type="button" class="st-btn st-btn--sm st-btn--secondary sensor-filter-chip" data-filter="environment">Environment</button>
         <button type="button" class="st-btn st-btn--sm st-btn--secondary sensor-filter-chip" data-filter="heading">Orientation &amp; Mag</button>
-        <button type="button" class="st-btn st-btn--sm st-btn--secondary sensor-filter-chip" data-filter="xiaomi">Xiaomi Context</button>
       </div>
 
       <!-- Scrollable Sensors Table -->
@@ -824,7 +823,7 @@
       </div>
       <div>
         <span class="st-dialog__title">Xiaomi 17 Ultra Sensors Guide</span>
-        <span class="muted small ws-path-badge" style="margin-left:6px;">108 Hardware &amp; Virtual Sensors</span>
+        <span class="muted small ws-path-badge" style="margin-left:6px;">The core sensors Ray reads</span>
       </div>
     </div>
     <div class="st-dialog__actions">
@@ -837,7 +836,7 @@
     <!-- Architecture Banner -->
     <div style="background:var(--st-surface-variant);border-left:4px solid #38bdf8;border-radius:var(--st-r-md,8px);padding:12px 14px;">
       <div style="font-weight:600;color:var(--st-text);margin-bottom:2px;">Xiaomi 17 Ultra (2512BPNDAG) Sensor Architecture</div>
-      <div class="muted small">Combines flagship grade STMicroelectronics, Bosch Sensortec, Asahi Kasei (AKM), and ams-OSRAM silicon with low-power hardware sensor fusion. All 108 sensor nodes are accessible on-demand with zero idle battery impact.</div>
+      <div class="muted small">Combines flagship grade STMicroelectronics, Bosch Sensortec, Asahi Kasei (AKM), and ams-OSRAM silicon with low-power hardware sensor fusion. The phone lists 107 sensors, but most are copies (a Wakeup twin, Android's software copies of the hub's fusion, factory streams) or internals of the camera, radio and fingerprint reader. Ray turns on only the core sensors below, and only while reading or streaming them.</div>
     </div>
 
     <!-- Category 1: Motion & 6-Axis IMU -->
@@ -897,14 +896,10 @@
     <div class="st-card" style="padding:12px 14px;background:var(--st-surface);border:1px solid var(--st-line-soft);">
       <div style="font-weight:600;font-size:13.5px;color:var(--st-accent);margin-bottom:6px;display:flex;align-items:center;gap:6px;">
         <svg class="st-icon st-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
-        <span>5. Biometrics &amp; Xiaomi Context Engine</span>
+        <span>5. Steps</span>
       </div>
       <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;">
-        <li><strong>Hardware Step Counter &amp; Detector:</strong> Ultra-low power hardware ASIC counting ambulatory steps continuously with zero CPU wakeups.</li>
-        <li><strong>Significant Motion Detector (SMD):</strong> Wakes processing cores only upon true human walking, jogging, or driving movement.</li>
-        <li><strong>Xiaomi Desk &amp; Surface Detection:</strong> Machine-learning hardware classifier distinguishing flat table surfaces from pocket carry or handholding.</li>
-        <li><strong>Pickup &amp; Wrist-Raise Gestures:</strong> Low-latency hardware interrupts for instant screen wake when lifted.</li>
-        <li><strong>Camera Drop Protection / Freefall:</strong> Senses 0 G weightlessness to retract mechanical periscope zoom lenses and lock gimbal stabilization before ground impact.</li>
+        <li><strong>Hardware Step Counter:</strong> Steps counted by the sensor hub since the phone last started.</li>
       </ul>
     </div>
 

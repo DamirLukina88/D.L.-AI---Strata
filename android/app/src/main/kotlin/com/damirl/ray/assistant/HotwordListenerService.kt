@@ -91,6 +91,8 @@ class HotwordListenerService : Service() {
         com.damirl.ray.tools.PhoneToolRelay.ensureBackgroundRelay(this)
         if (!running) {
             running = true
+            GateSensorLog.start(this)
+            GateSensorLog.note("listener_started")
             scope.launch { loadAndWatch() }
         }
         return START_STICKY
@@ -124,6 +126,8 @@ class HotwordListenerService : Service() {
         if (micThread != null) return
         micOn = true
         micThread = Thread({ micLoop(m) }, "RayWakeMic").also { it.start() }
+        GateSensorLog.micActive = true
+        GateSensorLog.note("listen")
         Log.d(TAG, "Listening for Ok Ray")
     }
 
@@ -132,6 +136,8 @@ class HotwordListenerService : Service() {
         micOn = false
         t.join(1500)
         micThread = null
+        GateSensorLog.micActive = false
+        GateSensorLog.note("pause", "held" to WakeWord.held.value.joinToString(","))
         Log.d(TAG, "Ok Ray paused (mic or speaker busy: ${WakeWord.held.value})")
     }
 
@@ -230,6 +236,7 @@ class HotwordListenerService : Service() {
         val now = System.currentTimeMillis()
         if (now - lastWake < 3000) return
         lastWake = now
+        GateSensorLog.note("wake", "heard" to summary)
         Log.d(TAG, "Heard Ok Ray ($summary): opening the drawer")
         if (sound != null) {
             scope.launch(Dispatchers.IO) { WakeClips.save(this@HotwordListenerService, sound, SAMPLE_RATE.toInt(), text) }
@@ -279,6 +286,7 @@ class HotwordListenerService : Service() {
         running = false
         watchJob?.cancel()
         stopListening()
+        GateSensorLog.note("listener_stopped")                     // the log itself runs on (GateSensorLog)
         model?.close()
         model = null
         scope.cancel()

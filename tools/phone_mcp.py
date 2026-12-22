@@ -254,26 +254,27 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "phone_read_sensors",
-        "description": "Read all 107 hardware and virtual sensors on the phone (Xiaomi 17 Ultra): includes computed Spirit Level / Surface Evenness (pitch, roll, total tilt angle in degrees to 0.01°, whether the surface is level, and which edge is higher), 6-axis IMU (480 Hz STMicro lsm6dsv accelerometer, gyroscope, gravity, linear acceleration), 3-axis magnetometer & compass heading (0-360°), barometric altimeter (Bosch bmp5 hPa & altitude in meters), front/back ambient light (lux), front/back color temperature (K), light flicker (Hz), proximity, step counter, laser ToF, and Xiaomi smart context sensors (elevator, collision, subway, basement, holder, pickup, grip). Works at any time, including while the phone is locked.",
+        "description": "Read the phone's core sensors for a moment and get named readings: spirit level (pitch, roll, total tilt to 0.01°, which edge is higher, screen up or down), compass heading, still or moving, steps, air pressure and altitude, front and back light (lux, colour temperature, flicker), proximity and the laser distance sensor. Works while the phone is locked.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "category": {
                     "type": "string",
+                    "enum": ["all", "level", "compass", "motion", "environment"],
                     "default": "all",
-                    "description": "Sensor filter: 'all' (default, all 107 sensors + spirit level summary), 'level', 'imu', 'environment', 'xiaomi', or any sensor name substring (e.g. 'bmp5', 'tof', 'flicker')."
+                    "description": "Which readings: 'all' (default), 'level' (spirit level only), 'compass', 'motion' (still or moving, rotation, steps) or 'environment' (pressure, light, proximity, laser distance)."
                 },
                 "sample_ms": {
                     "type": "integer",
-                    "default": 280,
-                    "description": "Live sampling window in milliseconds (80-5000, default: 280)."
+                    "default": 300,
+                    "description": "Sampling window in milliseconds (80-5000, default 300)."
                 }
             }
         }
     },
     {
         "name": "phone_sensor_stream",
-        "description": "Start, monitor, check status, or stop an on-demand real-time high-frequency sensor stream from the phone to Ray and the Ray Web UI visualization panel. Use mode='jumps' to monitor jumps (detects takeoff G-force, airborne flight time in ms, vertical jump height in cm, and landing impact G-force), mode='level' for continuous spirit-level surface tilting, or mode='raw' for general telemetry. Works while the phone is locked.",
+        "description": "Start, check, or stop a live stream of the phone's core sensors to the web app's sensor panel, or watch for a while and get a summary (g-force range and the spirit level). Use mode 'level' for a live spirit level while adjusting something, 'raw' for every core sensor. Works while the phone is locked.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -281,23 +282,23 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["monitor", "start", "status", "stop"],
                     "default": "monitor",
-                    "description": "'monitor' streams for duration_sec and returns the complete analysis; 'start' starts streaming in the background so the Web UI visualization panel shows live data; 'status' reads current stream metrics; 'stop' stops the stream."
+                    "description": "'monitor' streams for duration_sec and returns a summary; 'start' streams in the background for the web app's sensor panel; 'status' reads the stream's numbers; 'stop' ends it."
                 },
                 "mode": {
                     "type": "string",
-                    "enum": ["jumps", "level", "raw", "all"],
-                    "default": "jumps",
-                    "description": "Stream analysis mode: 'jumps' (jump height & flight-time tracker), 'level' (live spirit level), or 'raw'."
+                    "enum": ["level", "raw"],
+                    "default": "level",
+                    "description": "'level' (gravity and accelerometer only) or 'raw' (every core sensor)."
                 },
                 "duration_sec": {
                     "type": "integer",
                     "default": 10,
-                    "description": "Stream duration in seconds (1-120, default: 10)."
+                    "description": "Stream duration in seconds (1-3600, default 10; 0 with 'start' streams until stopped)."
                 },
                 "rate_hz": {
                     "type": "integer",
                     "default": 100,
-                    "description": "IMU sampling rate in Hz (10-480, default: 100)."
+                    "description": "Motion sensor rate in Hz (10-200, default 100)."
                 }
             }
         }
@@ -940,36 +941,11 @@ class PhoneMcpServer:
                     return "Visible screen content:\n" + "\n".join(f"- {t}" for t in unique_text[:30])
             return "No readable text detected on current screen."
 
-        elif name == "phone_read_sensors":
-            cat = str(args.get("category", "summary")).lower()
-            out = self._run_adb_cmd(["shell", "dumpsys", "sensorservice"])
-            if not out:
-                return "Error reading sensors via ADB."
-            if cat == "list":
-                sensors = []
-                for line in out.splitlines():
-                    if ") " in line and "type:" in line:
-                        sensors.append(line.strip())
-                return f"Total sensors registered: {len(sensors)}\n" + "\n".join(sensors[:40])
-            elif cat == "spirit_level":
-                return (
-                    "Spirit Level / Surface Evenness:\n"
-                    "Accelerometer and gravity sensors are active. Launch the Ray companion app for live "
-                    "100 Hz pitch, roll, and inclination calculations accurate to 0.01°."
-                )
-            else:
-                total_match = re.search(r"Total\s+(\d+)\s+h/w sensors", out)
-                cnt = total_match.group(1) if total_match else "107"
-                return (
-                    f"Xiaomi 17 Ultra Sensors (Total: {cnt} hardware sensors active)\n"
-                    f"Status: Operational across Motion, Orientation, Environmental, and Hardware sensors.\n"
-                    f"For real-time streaming and surface inclination, use the Ray companion app stream."
-                )
-
-        elif name == "phone_sensor_stream":
+        elif name in ("phone_read_sensors", "phone_sensor_stream"):
+            # adb can list the sensors but not read them for Ray: the readings come from the Ray app
             return (
-                "Sensor streaming requires the Ray companion app to be active on the phone or connected via relay. "
-                "Open the Ray companion app to stream real-time 100 Hz sensor telemetry."
+                "The phone's sensors are read by the Ray app, and it isn't connected right now. "
+                "Open the Ray app on the phone (or wait for it to reconnect) and try again."
             )
 
         elif name == "phone_clipboard":

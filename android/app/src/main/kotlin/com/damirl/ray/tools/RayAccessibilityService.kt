@@ -128,6 +128,8 @@ class RayAccessibilityService : AccessibilityService() {
         instance = this
         PhoneToolRelay.ensureBackgroundRelay(this)
         PhoneClipboardManager.ensureListener(this)
+        // the system keeps this service bound, so the gate sensors' test log runs whether or not Ok Ray is on
+        com.damirl.ray.assistant.GateSensorLog.start(this)
         Log.d(TAG, "RayAccessibilityService connected")
     }
 
