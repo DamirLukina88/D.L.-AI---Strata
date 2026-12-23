@@ -5,6 +5,7 @@ an "[image omitted: why]" note.
 
     python -m serve.test_vision_tool_image
 """
+import hashlib
 import tempfile
 import unittest
 from unittest import mock
@@ -16,6 +17,14 @@ from serve.test_vision_elastic import ElasticVision
 from serve.test_vram import VramEngine
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+PNG = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")
+
+
+def cached_key(vision, source):
+    """The key encode() files `source` under."""
+    return hashlib.sha256(vision.shrink(vision.normalize(vision.load(source)), vision.max_side)).hexdigest()[:32]
 
 
 def tool_turn():
@@ -53,6 +62,43 @@ class ToolImage(unittest.TestCase):
         self.assertEqual(part["type"], "text")
         self.assertIn("[image omitted:", part["text"])
         self.assertIn("did not start", part["text"])
+
+    def test_an_invalid_tool_picture_never_starts_the_reader(self):
+        """A bad image a tool returned becomes an omission note without spending the elastic reader's VRAM."""
+        vision = Vision({"exe": "gpu-reader", "mmproj": "m", "model": "t", "gpu": True, "elastic": True}, lazy=True)
+        started = []
+
+        def restart():
+            started.append(vision.spawn[0][0])
+            vision.proc = mock.Mock()
+            vision.proc.poll.return_value = None
+            vision.stopped = False
+        vision.restart = restart
+        svc = self.service(vision)
+        svc.free_vram_mib = lambda: None                                  # (not this PC's card)
+        messages = [{"role": "user", "content": "look at it"},
+                    {"role": "tool", "tool_call_id": "t1", "content": [
+                        {"type": "image", "source": "data:image/png;base64,abcde"}]}]
+        svc._note_unreadable_tool_images(messages)
+        self.assertEqual(started, [])
+        part = messages[1]["content"][0]
+        self.assertEqual(part["type"], "text")
+        self.assertIn("data: URL could not be read", part["text"])
+
+    def test_a_tool_picture_read_before_never_starts_the_reader(self):
+        """This fork (#10715 applied to the coder's elastic reader): a tool's picture that every later turn sends again is
+        found in the cache, so a reader stopped after elastic_idle_s is not started again for it."""
+        vision = Vision({"exe": "gpu-reader", "mmproj": "m", "model": "t", "gpu": True, "elastic": True}, lazy=True)
+        vision.restart = mock.Mock(side_effect=AssertionError("the reader was started for a cached picture"))
+        rows = vision.dir / "cached.sve"
+        rows.write_bytes(b"rows")
+        vision.cache[cached_key(vision, PNG)] = (rows, 3)
+        svc = self.service(vision)
+        messages = [{"role": "user", "content": "look at it"},
+                    {"role": "tool", "tool_call_id": "t1", "content": [{"type": "image", "source": PNG}]}]
+        svc._note_unreadable_tool_images(messages)
+        self.assertEqual(messages[1]["content"][0]["type"], "image")      # kept: it was read, from the cache
+        vision.restart.assert_not_called()
 
     def test_prepare_survives_a_tool_picture_with_an_elastic_encoder(self):
         vision = ElasticVision(tempfile.mkdtemp())

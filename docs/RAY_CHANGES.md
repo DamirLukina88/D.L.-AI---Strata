@@ -680,6 +680,20 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     ... LOW" start line is repeated in the server window. This server keeps no request ids, so the lines carry the
     time only (`Service.note_client_disconnect` keeps upstream's name; it only cancels and records why), and
     `serve/test_cancel_in_prefill_10201.py` checks the time without the id.
+- **0.2.39 and 0.2.40 (2026-12-22/23), three server fixes ported 2026-12-23**, each with upstream's tests. The Qwen4
+  engine's code (`engine/src/q4lite`) is unchanged since 0.2.38; the rest is mostly DeepSeek-V4.1-Flash-1214
+  (`strata-dsv41`), NemoChonk and Muse-Glimmer. Nothing measured on the card.
+  - #10785 (`71ccbcd01`, `serve/frontend.py`): a tool name with an invisible character in it (zero-width space,
+    byte-order mark, any Unicode format character) still reaches the declared tool (`_AliasMap`).
+  - #10623 (`71ccbcd01`, `serve/server.py`): a Chat Completions request with `grammar` is a 400 that points to
+    `response_format`; the engines have no grammar decoder, so it used to be answered with the grammar ignored.
+    `serve/test_serve_0239_fixes.py` is upstream's, whole.
+  - #10715 (`b8aeaff3d`, `50c9dc11c`; `serve/vision.py`, `serve/service.py`): a picture encoded before, sent again
+    on a later turn in a user message or a tool result, starts no picture reader, and an unreadable one is refused
+    before the reader starts. This server had no `Vision.all_cached` (upstream added it on 2026-11-01 with its
+    on-demand reader, 9f0794e99); it is ported with the key `encode()` files a picture under, of the shrunk picture
+    (this fork shrinks before hashing). It matters for the coder, whose reader is elastic and stops after 120 s
+    without a picture; Qwen4 reads pictures in its engine (`vision_on_demand`).
 - **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
   hmm". Qwen4's model card thinks with no presence penalty (`serve/config.py`; non-thinking has 1.5). The loop guard
   for short repeats came the same evening, after those runs; in the tool-choice bench it fired, but the loop came back

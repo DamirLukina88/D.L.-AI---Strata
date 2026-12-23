@@ -395,6 +395,15 @@ class Service:
         started with, a segment or more below the size it had)."""
         return self.vram_reserve if self.vram_reserve_asked else 0
 
+    def _vision_all_cached(self, sources: list, *, strict: bool = True) -> bool:
+        fn = getattr(self.vision, "all_cached", None)
+        if fn is None:
+            return False
+        try:
+            return bool(fn(sources, strict=strict))
+        except TypeError:
+            return bool(fn(sources))
+
     def _vision_up(self):
         """The image turn's start for an elastic encoder that is not running (the caller holds self.fifo): the expert
         cache first keeps the encoder's elastic_mib of VRAM free on top of the reserve, then the encoder starts (load and
@@ -1443,7 +1452,8 @@ class Service:
                             src = fetched[item["source"]] = Vision.download(src)   # outside the FIFO, as in prepare()
                         if self.vision is not None:
                             with self._turn(cancel):  # the encoder takes its turn with the requests (see below)
-                                self._vision_up()         # an elastic encoder is not running until a picture needs it
+                                if not self._vision_all_cached([src], strict=True):
+                                    self._vision_up()     # an elastic encoder is not running until a picture needs it
                                 self.vision.encode(src)
                         else:
                             # Hy4-Flash / Inkling-2-Mini read pictures in the engine: only check that it can be read
@@ -1519,7 +1529,8 @@ class Service:
         with (self._turn(cancel) if images else contextlib.nullcontext()), \
                 (self.vision.batch() if images and hasattr(self.vision, "batch") else contextlib.nullcontext()):
             if images:
-                self._vision_up()
+                if not self._vision_all_cached(images, strict=True):
+                    self._vision_up()
                 try:
                     encoded = (self.vision.encode_all(images, cancel) if hasattr(self.vision, "encode_all")
                                else [self.vision.encode(src) for src in images])

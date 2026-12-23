@@ -455,6 +455,22 @@ class Vision:
                     self._trim_cache()
 
 
+    def all_cached(self, sources: list, *, strict: bool = False) -> bool:
+        """Every picture of `sources` was encoded already (a conversation sends its pictures with each turn): no reader has to run.
+        `strict` checks every picture and reports an unreadable one instead of treating it as uncached, so an elastic reader is not started for it.
+        (This fork: the key is the one encode() uses, of the shrunk picture.)"""
+        try:
+            with self.lock:
+                self._ensure_dir()
+                hits = (hashlib.sha256(self.shrink(self.normalize(src if isinstance(src, bytes) else self.load(src)),
+                                                   getattr(self, "max_side", 1568))).hexdigest()[:32] in self.cache
+                        for src in sources)
+                return all(list(hits)) if strict else all(hits)
+        except (ValueError, OSError):
+            if strict:
+                raise
+            return False                                # encode() says what is wrong with it
+
     def encode_all(self, sources: list, cancel=None) -> list[tuple[Path, int]]:
         """encode() for every image of one request: the files of this request's earlier images are never evicted to
         make room for a later one (#1072: with more than 64 unique images the first was deleted before the request

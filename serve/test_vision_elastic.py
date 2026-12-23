@@ -3,10 +3,12 @@ expert cache keep the encoder's VRAM free and then starts it, later pictures use
 the cache takes its VRAM back, a POST /v1/vram reserve stacks on the encoder's share, and the engine's load never starts
 it on its own."""
 import contextlib
+import hashlib
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from serve.frontend import ChatTemplate
 from serve.server import ByteTokenizer, Service, Vision
@@ -39,6 +41,77 @@ class ElasticVision:
     def encode(self, source):
         assert self.up, "a picture reached an encoder that was not started"
         return self.rows, 3
+
+
+class OnDemandReader(unittest.TestCase):
+    """#10715: the real Vision, elastic and not started: a picture that cannot be read, or one encoded before, starts no reader."""
+    def service(self, v):
+        tok = ByteTokenizer()
+        engine = VramEngine(tok)
+        engine.loaded = True
+        svc = Service(engine, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"), vision=v)
+        self.addCleanup(lambda: getattr(getattr(svc, "embeddings", None), "path", None)
+                        and svc.embeddings.path.unlink(missing_ok=True))
+        return svc, engine
+
+    def test_an_invalid_picture_never_starts_the_reader(self):
+        """A bad data: URL is a 400 without spending the elastic reader's VRAM: validation happens before its start."""
+        v = Vision({"exe": "gpu-reader", "mmproj": "m", "model": "t", "gpu": True, "elastic": True}, lazy=True)
+        started = []
+
+        def restart():
+            started.append(v.spawn[0][0])
+            v.proc = mock.Mock()
+            v.proc.poll.return_value = None
+            v.stopped = False
+        v.restart = restart
+        svc, engine = self.service(v)
+        svc.free_vram_mib = lambda: None                    # (not this PC's card)
+        with self.assertRaisesRegex(ValueError, "data: URL could not be read"):
+            svc.prepare([{"role": "user", "content": [
+                {"type": "text", "text": "what is it"},
+                {"type": "image", "source": "data:image/png;base64,abcde"}]}], None, {})
+        self.assertEqual(started, [])
+        self.assertEqual(engine.calls, [])
+
+    def test_valid_uncached_followed_by_invalid_never_starts_the_reader(self):
+        """strict=True must check every picture in a batch, not short-circuit on the first uncached valid one."""
+        v = Vision({"exe": "gpu-reader", "mmproj": "m", "model": "t", "gpu": True, "elastic": True}, lazy=True)
+        started = []
+
+        def restart():
+            started.append(v.spawn[0][0])
+            v.proc = mock.Mock()
+            v.proc.poll.return_value = None
+            v.stopped = False
+        v.restart = restart
+        svc, engine = self.service(v)
+        svc.free_vram_mib = lambda: None
+        valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        with self.assertRaisesRegex(ValueError, "data: URL could not be read"):
+            svc.prepare([{"role": "user", "content": [
+                {"type": "text", "text": "compare"},
+                {"type": "image", "source": valid_png},
+                {"type": "image", "source": "data:image/png;base64,abcde"}]}], None, {})
+        self.assertEqual(started, [])
+        self.assertEqual(engine.calls, [])
+
+    def test_a_picture_encoded_before_never_starts_the_reader(self):
+        """This fork: the coder's reader stops after elastic_idle_s; a conversation that sends its picture again on the
+        next turn finds it in the cache (the shrunk picture's key, as encode() files it) and starts no reader."""
+        v = Vision({"exe": "gpu-reader", "mmproj": "m", "model": "t", "gpu": True, "elastic": True}, lazy=True)
+        v.restart = mock.Mock(side_effect=AssertionError("the reader was started for a cached picture"))
+        valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        rows = v.dir / "cached.sve"
+        rows.write_bytes(b"rows")
+        v.cache[hashlib.sha256(v.shrink(v.normalize(v.load(valid_png)), v.max_side)).hexdigest()[:32]] = (rows, 3)
+        svc, engine = self.service(v)
+        svc.prepare([{"role": "user", "content": [{"type": "text", "text": "and now?"},
+                                                  {"type": "image", "source": valid_png}]}], None, {})
+        v.restart.assert_not_called()
+        self.assertEqual(engine.calls, [])                  # the expert cache was not asked for room either
+        self.assertTrue(v.all_cached([valid_png], strict=True))
+        self.assertFalse(v.all_cached([valid_png, "data:image/png;base64,abcde"]))
 
 
 class Elastic(unittest.TestCase):

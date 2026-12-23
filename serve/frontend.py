@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -1776,6 +1777,51 @@ def unwrap_arguments(args: dict, props: dict) -> bool:
 RCALL_MAX = 32768        # the most of a `<tool_call>` inside the reasoning that is held while waiting for its end (#804)
 
 
+class _AliasMap(dict):
+    """#5904 + #10785: tool-name alias map that strips invisible Unicode format characters (category Cf, e.g.
+    U+200B ZERO WIDTH SPACE) on lookup so `tools\\u200bwrite`, `tools.\\u200bwrite`, or `wri\\u200bte` still
+    resolves to the declared tool name (emitted under the declared name, never the corrupted spelling)."""
+    _INVISIBLE_CHARS = frozenset("\u200b\u200c\u200d\u2060\ufeff\u00ad")
+
+    def __init__(self, mapping=(), *, declared=()):
+        super().__init__(mapping)
+        self._declared = frozenset(k for k in declared if isinstance(k, str))
+
+    @classmethod
+    def _is_invisible(cls, ch: str) -> bool:
+        return ch in cls._INVISIBLE_CHARS or unicodedata.category(ch) == "Cf"
+
+    @classmethod
+    def _candidates(cls, name):
+        if not isinstance(name, str):
+            return (name,)
+        if not any(cls._is_invisible(c) for c in name):
+            return (name,)
+        out = [name]
+        for repl in ("", ".", "_", " "):
+            cand = "".join(repl if cls._is_invisible(c) else c for c in name)
+            if cand not in out:
+                out.append(cand)
+        return tuple(out)
+
+    def get(self, name, default=None):
+        for i, c in enumerate(self._candidates(name)):
+            if i > 0 and c in self._declared:
+                return c
+            value = dict.get(self, c, None)
+            if value is not None:
+                return value
+        return default
+
+    def __contains__(self, name):
+        for i, c in enumerate(self._candidates(name)):
+            if i > 0 and c in self._declared:
+                return True
+            if dict.__contains__(self, c):
+                return True
+        return False
+
+
 class OutputParser:
     """Incremental parser of the model's text. Feed deltas; get events. A tag split across deltas is held back
     until it is complete, so clients never see `<tool_` or `</thi`."""
@@ -1846,8 +1892,9 @@ class OutputParser:
                     aliases.setdefault("mcp__" + rest.rsplit("__", 1)[1], set()).add(name)
             elif "__" not in name:
                 aliases.setdefault("mcp__" + name, set()).add(name)
-        self.aliases = {alias: next(iter(names)) for alias, names in aliases.items()
-                        if len(names) == 1 and alias not in self.schemas}
+        self.aliases = _AliasMap({alias: next(iter(names)) for alias, names in aliases.items()
+                                  if len(names) == 1 and alias not in self.schemas},
+                                 declared=self.schemas)
         self.unread = 0              # #3441: `<tool_call>` blocks that opened like a call and were returned as text
         self.unread_names: list[str] = []   # the names (first few) of those that named a tool the request did not declare
         # stream_tools: a tool call is also reported while it is being written - "tool_start" (its name and id) as

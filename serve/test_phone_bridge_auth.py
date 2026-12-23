@@ -6,6 +6,7 @@ Run from the repo root: python -m unittest serve.test_phone_bridge_auth
 """
 import json
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -13,11 +14,34 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import serve.server as server  # noqa: E402
 from serve.frontend import ChatTemplate  # noqa: E402
 from serve.server import ByteTokenizer, MockEngine, Service, serve  # noqa: E402
+
+
+_MUSIC = []
+
+
+def setUpModule():
+    """The phone's heartbeat starts the music sync (serve/ray_music.py): every test here gets a throwaway music manager, so
+    none reaches ~/Music, its trash or the real two-way sync state (with that state, a heartbeat queued a real
+    `phone_music_files` call that a test then read as its own)."""
+    tmp = tempfile.TemporaryDirectory()
+    music = Path(tmp.name)
+    patch = mock.patch.object(server.ray_music, "MUSIC_MANAGER", server.ray_music.MusicManager(
+        music_dir=music / "Music", config_dir=music / "config", state_dir=music / "state"))
+    patch.start()
+    _MUSIC[:] = [patch, tmp]
+
+
+def tearDownModule():
+    patch, tmp = _MUSIC
+    patch.stop()
+    tmp.cleanup()
+
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "phone-test-key"  # scan-secrets: fake-fixtures
