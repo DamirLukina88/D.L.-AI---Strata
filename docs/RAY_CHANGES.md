@@ -680,9 +680,25 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     ... LOW" start line is repeated in the server window. This server keeps no request ids, so the lines carry the
     time only (`Service.note_client_disconnect` keeps upstream's name; it only cancels and records why), and
     `serve/test_cancel_in_prefill_10201.py` checks the time without the id.
+  - Measured 2026-12-22 on the RX 7600 XT, nothing changed live. Qwen4 Compact (the v2 `.strata`; upstream's
+    default is now v3) on v0.2.38's main engine (Qwen4 code 0.1.89; upstream's own conversion and gfx11 arguments:
+    `--kv-grow`, `--mtp <rt> --spec 4`, `STRATA_PREFILL_CPU_SHARE=auto`, plus `STRATA_HIP_WMMA=1` as on 12-18)
+    against the live `strata-q4-lite` (`q4lite-53f58154d-packs8-mtpkv`), 2 rounds. The card was slightly
+    downclocked (shader clock limit 2300 MHz, power cap 150 W) and Orca Slicer held about a fifth of the VRAM, the
+    same for both arms. Decode 54.7 against 62.4 tok/s over all requests (x0.88; 0.1.84 was x0.80); prompts x1.31
+    at 4K (1369 against 1044 tok/s), x1.73 at 16K (1764 against 1017) and x1.88 at 60K (1793 against 954). The
+    main engine held all 10240 experts on the card (8.00 GiB), so #10724's crash path (experts spilled to RAM) was
+    not reached. Each engine gave the same answers in both rounds; the two differ after the first chat (the main
+    engine quantizes the hyper-connection weights by default on gfx11, "answers can differ slightly"). Qwen4 stays
+    on `strata-q4-lite` until the user decides.
+  - Ray's own benches on both engines (2026-12-22/23, an isolated server and session daemon, same downclock):
+    tool choice 37/37 twice on the main engine, 36/37 on q4-lite (one thinking loop); Stackfall graded 12/13 and
+    0/13 on the main engine, 12/13 on q4-lite, none reaching the report and email. Over the trial the main engine
+    decoded a median 57.8 against 64.1 tok/s per request, with 96% of prompt tokens reused on both, so its faster
+    prompt reading saved little. No crash on either.
 - **0.2.39 and 0.2.40 (2026-12-22/23), three server fixes ported 2026-12-23**, each with upstream's tests. The Qwen4
   engine's code (`engine/src/q4lite`) is unchanged since 0.2.38; the rest is mostly DeepSeek-V4.1-Flash-1214
-  (`strata-dsv41`), NemoChonk and Muse-Glimmer. Nothing measured on the card.
+  (`strata-dsv41`), NemoChonk and Muse-Glimmer. The server fixes were not measured on the card.
   - #10785 (`71ccbcd01`, `serve/frontend.py`): a tool name with an invisible character in it (zero-width space,
     byte-order mark, any Unicode format character) still reaches the declared tool (`_AliasMap`).
   - #10623 (`71ccbcd01`, `serve/server.py`): a Chat Completions request with `grammar` is a 400 that points to
@@ -694,6 +710,23 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     on-demand reader, 9f0794e99); it is ported with the key `encode()` files a picture under, of the shrunk picture
     (this fork shrinks before hashing). It matters for the coder, whose reader is elastic and stops after 120 s
     without a picture; Qwen4 reads pictures in its engine (`vision_on_demand`).
+  - Measured 2026-12-23 on the RX 7600 XT with the same downclock as on 12-22, nothing changed live. Qwen4 Compact on
+    v0.2.40's main engine (it reports 0.1.92; the code is 0.1.91; same arguments as on 12-22, still upstream's for
+    gfx11) against the live `strata-q4-lite`, 2 rounds: decode 55.1 against 63.1 tok/s over all requests (x0.87, as
+    0.1.89), prompts x1.30 at 4K, x1.75 at 16K and x1.88 at 60K. Pictures, converted with upstream's own setup this
+    time (the 12-22 run passed no picture file): one screenshot, two turns, all three setups answered both right.
+    The main engine with upstream's GPU reader (951 MiB, resident, all 10,240 experts still on the card) took 3.7 s
+    and then 1.8 s; with its CPU reader 13.1 s and 1.8 s; the live q4-lite 16.0 s (the engine restarts with its
+    reader) and 5.7 s (it encoded the picture again).
+  - **Switched live at the user's request, 2026-12-23 12:05.** The Qwen4 config runs
+    `engines/main-0.1.92-q4_lite/strata` (v0.2.40, built for gfx1102 with `-DSTRATA_GEOMETRY=q4_lite`) on upstream's
+    conversion in `models/qwen4-35b-a3b/main/`, with upstream's gfx11 arguments (`--kv-grow`, `--mtp rt --spec 4`,
+    `STRATA_PREFILL_CPU_SHARE=auto`, plus `STRATA_HIP_WMMA=1`) and `--vision` with upstream's GPU picture reader
+    resident (a `vision` section; 951 MiB, all 10,240 experts still on the card). Checked before the switch as it runs
+    (chats, 4K / 16K / 60K prompts with the reader loaded, the picture check) and after it through live Ray (tool choice
+    N1, W4, S1: 9 of 9). Left behind: q4-lite's disk checkpoints and its draft pass over prompts; the main engine keeps
+    its own conversation cache (96% of prompt tokens reused in the 12-22 trial). The way back is the q4-lite config in
+    `config-backups/strata-qwen4-35b-a3b-compact.json.bak-20261223-pre-main`.
 - **Why:** both Stackfall (Tetris) runs on Qwen4 on 2026-12-08 stalled while planning, the thinking full of "Hmm,
   hmm". Qwen4's model card thinks with no presence penalty (`serve/config.py`; non-thinking has 1.5). The loop guard
   for short repeats came the same evening, after those runs; in the tool-choice bench it fired, but the loop came back

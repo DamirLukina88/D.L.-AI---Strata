@@ -11,10 +11,13 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
   changes on top (docs/RAY_CHANGES.md); the coder runs it from the data disk's `engines/ray-0.1.67c/` (branch
   `ray-engine-67-q6inplace`: the output heads packed in place, `STRATA_Q6_PACKED_IN_PLACE=1`). `src/`, `include/`
   are the older 0.1.44.1-based engine, kept as the way back. `setup.py`, `setup.sh`, `START-HERE.bat`: the installer.
-- The web app's model menu lists the coder and Qwen4-35B-A3B Compact. Qwen4 runs as upstream's `strata-q4-lite`
-  (the data disk's `engines/q4lite-53f58154d-packs8-mtpkv/`, built from branch `ray-qwen4-engine-2`: upstream main 53f58154d
-  with this fork's KV room, prompt and disk checkpoints and picture prefix reuse; run with `STRATA_Q4_PACK_S8=1`,
-  `STRATA_HIP_WMMA=1` and `STRATA_Q4_MTP_KV_PROMPT=1`; docs/RAY_CHANGES.md) behind the same server (`serve/qwen4_*.py`).
+- The web app's model menu lists the coder and Qwen4-35B-A3B Compact. Since 2026-12-23 Qwen4 runs on upstream's main
+  `strata` engine built for its shape (the data disk's `engines/main-0.1.92-q4_lite/`: v0.2.40 with
+  `-DSTRATA_GEOMETRY=q4_lite`, and upstream's picture readers `strata-vision-hip` and `strata-vision`), from upstream's
+  own conversion in `models/qwen4-35b-a3b/main/` and with upstream's gfx11 arguments, behind the same server
+  (`serve/qwen4_*.py`; docs/RAY_CHANGES.md). The way back is `strata-q4-lite` (`engines/q4lite-53f58154d-packs8-mtpkv/`,
+  branch `ray-qwen4-engine-2`: this fork's KV room, prompt and disk checkpoints and picture prefix reuse), whose config
+  is `config-backups/strata-qwen4-35b-a3b-compact.json.bak-20261223-pre-main`.
 - Hy4-Flash ran as upstream's own engine program (`strata-hy4`) behind the same server (`serve/hy4_*.py`), only under
   a memory cap (it reads from the SSD). Its config and Q2_0's left the menu on 2026-12-05 (the data disk's
   `configs-off/`); both models, Q2_0's pack and the Hy4 engine were deleted on 2026-12-12, while the server code stays.
