@@ -715,6 +715,13 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     the zero chunk, so a client can tell a finished stream from a cut one; other replies stay HTTP/1.0. A write
     that fails marks the stream finished, so no end is written to a dead socket. Checked on a mock server: Ray's
     reader (urllib) gets every event.
+  - Not ported: #11266 (`f7ab8eb4d`, engine): on Linux HIP, host KV pinned for long contexts is taken off the 85%
+    `ttm.pages_limit` cap of the pinned arena and the expert complement. Neither engine here pins host KV at 131072
+    tokens (logs 2026-12-27): Qwen4 (`main-0.1.92-q4_lite`) keeps the KV in VRAM and page-locks 1.42 GiB of experts
+    against a 13.3 GiB cap (`pages_limit` 4094247 pages, 31 GiB RAM); the coder runs with `STRATA_RESIDENT_PIN=0`,
+    its complement pageable, and its 0.2.21-based engine has no TTM cap to subtract from (upstream added it in
+    0.2.37, `642d27b6a`). With nothing pinned for KV the fixed code subtracts 0. It matters only when the KV
+    streams to the host (a context past what VRAM holds).
 - **0.2.39 and 0.2.40 (2026-12-22/23), three server fixes ported 2026-12-23**, each with upstream's tests. The Qwen4
   engine's code (`engine/src/q4lite`) is unchanged since 0.2.38; the rest is mostly DeepSeek-V4.1-Flash-1214
   (`strata-dsv41`), NemoChonk and Muse-Glimmer. The server fixes were not measured on the card.
