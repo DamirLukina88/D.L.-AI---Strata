@@ -321,7 +321,7 @@ class Server(unittest.TestCase):
                           headers={"Content-Type": "application/json", **(headers or {})})
                 r = c.getresponse()
                 raw = r.read().decode()
-            if r.getheader("Content-Type") == "text/event-stream":
+            if (r.getheader("Content-Type") or "").startswith("text/event-stream"):
                 events = []
                 for block in raw.split("\n\n"):
                     lines = block.strip().splitlines()

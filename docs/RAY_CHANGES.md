@@ -696,6 +696,25 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     0/13 on the main engine, 12/13 on q4-lite, none reaching the report and email. Over the trial the main engine
     decoded a median 57.8 against 64.1 tok/s per request, with 96% of prompt tokens reused on both, so its faster
     prompt reading saved little. No crash on either.
+- **0.2.41 to 0.2.44 (2026-12-23/25), four server fixes ported 2026-12-27**, each with upstream's tests (paths under
+  upstream's `terminal/serve/` are `serve/` here). Nothing measured on the card; the full server suite passes (1607,
+  45 skipped as before).
+  - #11220 (`765a276b2`, `serve/frontend.py`): a string argument that holds XML `<parameter ...>` elements is no
+    longer cut at its first `</parameter>`. It builds on two parts of `param_end_strict` that upstream brought in
+    with 0.2.37 (`642d27b6a`) and this fork lacked: the quoted openers counted once (bisect), and a close held
+    where an unclosed quote would keep the call open (`_ends_call`). The function is now upstream's whole;
+    `serve/test_parser_followers.py` and `serve/test_value_closer_pair.py` are upstream's.
+  - #11216 (`a01307683`, `serve/service.py`): a template that already closed the thinking (`<think></think>` at
+    the prompt's end), or a JSON-call template with no thinking markers, starts the parser in the answer, so the
+    reply is content, not reasoning, and a forced call follows the prompt. This fork has no `continue_final_message`,
+    so the check is not skipped for one.
+  - `8f301fa62` (#11144, #11150; `serve/frontend.py`, `serve/server.py`): a declared number argument written `NaN`,
+    `Infinity` or `1e999` stays text, so the call's JSON stays valid; JSON and SSE replies say `charset=utf-8`.
+    The Muse part (`muse_dialect.py`) is not here.
+  - #10350 (`564d85431`, `96d5c5ee2`; `serve/server.py`): streams are HTTP/1.1 with chunked framing and end with
+    the zero chunk, so a client can tell a finished stream from a cut one; other replies stay HTTP/1.0. A write
+    that fails marks the stream finished, so no end is written to a dead socket. Checked on a mock server: Ray's
+    reader (urllib) gets every event.
 - **0.2.39 and 0.2.40 (2026-12-22/23), three server fixes ported 2026-12-23**, each with upstream's tests. The Qwen4
   engine's code (`engine/src/q4lite`) is unchanged since 0.2.38; the rest is mostly DeepSeek-V4.1-Flash-1214
   (`strata-dsv41`), NemoChonk and Muse-Glimmer. The server fixes were not measured on the card.

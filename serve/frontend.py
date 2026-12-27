@@ -15,6 +15,7 @@ and the formats change often; the engine boundary is token ids in, text deltas o
 """
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import logging
@@ -967,7 +968,7 @@ _LINE_CLOSER = re.compile(r"^</(?:function|tool_call)>", re.M)
 def loose_end(text: str, final: bool, names) -> tuple[str, int] | None:
     """#10203 (recover): where the value at the start of `text` ends when the model wrote no `</parameter>` for it (Hy4-Flash writes
     `<parameter=a>` + value, `<parameter=b>` + value, `</tool_call>` and no closer at all).  Only text before the first `</parameter>` of
-    `text` is looked at, and a candidate stands only when what follows it is the no-closer shape: a file that documents the call format has
+    `text` (_first_close) is looked at, and a candidate stands only when what follows it is the no-closer shape: a file that documents the call format has
     the same lines inside a value, but its pair is closed (`</parameter>`) before anything else follows.  The value ends at
       - the start of a line that is the opener of a declared parameter not set yet (`names`) and ends its line (`<parameter=newString>` + line break;
         `<parameter=limit>25</parameter>` inside a value is a quoted pair), provided the next thing after that opener is another such opener or the
@@ -976,7 +977,7 @@ def loose_end(text: str, final: bool, names) -> tuple[str, int] | None:
     -> ("end", position); ("hold", position) while the text from there may still become an end (streaming: a partial opener, an opener whose
     follower has not arrived, a closing tag awaiting its own); None for neither.  The earliest candidate decides; at the end of the turn (`final`)
     an opener with nothing after it counts as the end."""
-    f1 = text.find(PARAM_END)
+    f1 = _first_close(text)
     limit = len(text) if f1 < 0 else f1
     names = set(names or ())
 
@@ -1043,13 +1044,13 @@ def param_end(text: str, final: bool = False, name: str | None = None, hold: boo
     if names is None or closer is not None or not hold:
         return at
     loose = loose_end(text, final, names)
-    if loose is None:
+    if loose is None or 0 <= at < loose[1]:      # (the strict answer comes first only at an element the value holds)
         return at
     return loose[1] if loose[0] == "end" else -2
 
 
 def param_end_strict(text: str, final: bool = False, name: str | None = None, hold: bool = True,
-                     allow_reopen: bool = False, names=None, closer: str | None = None) -> int:
+                     allow_reopen: bool = False, names=None, closer: str | None = None, *, held_ok: bool = True) -> int:
     """Where a parameter value in `text` ends: the first PARAM_END followed (after whitespace) by the next
     PARAM_START or FUNC_END, or by the wrapper's CALL_END when the call's `</function>` was left out (#4427) - the
     same text inside a value (a file that documents the call format, #210) is
@@ -1062,9 +1063,15 @@ def param_end_strict(text: str, final: bool = False, name: str | None = None, ho
         a = text.find(PARAM_END, start)
         b = text.find(closer, start) if closer else -1
         return a if b < 0 or 0 <= a < b else b
-    at = nxt(0)
+    at, held = nxt(0), -1
+    if at < 0:
+        return -1
+    # where the quoted openers and FUNC_END are, found once: counting them again before every close was quadratic
+    opens = [m.start() for m in _QUOTED_OPEN.finditer(text)]
+    closes = [m.start() for m in re.finditer(FUNC_END, text)] if opens else []
+    elements = _element_closes(text)
     while at >= 0:
-        if len(_QUOTED_OPEN.findall(text, 0, at)) <= text.count(FUNC_END, 0, at):
+        if bisect.bisect_left(opens, at) <= bisect.bisect_left(closes, at):
             if hold and text.startswith(PARAM_END, at) and _nested_close(text, at):
                 # #5756: this `</parameter>` closes a `<parameter=X>` the value itself holds (a file that documents the format) on the same
                 # line, so it is value text.  The model often skips the value's own closer after such a pair: then the call's end (or the
@@ -1100,19 +1107,56 @@ def param_end_strict(text: str, final: bool = False, name: str | None = None, ho
                     return at
                 if verdict == "hold":
                     return -2
-            elif after.startswith(FOLLOWERS) or _follower_form(after):    # #6032 R1: the damaged followers
-                return at
-            elif names and opener_at(after, names, final) not in (None, "pending"):
-                return at                       # #6032 R2: `<NAME>` / `</NAME>` of a declared parameter not set yet
-            elif names is not None and _stub_follows(after):
-                return at                       # #6032 R5 (recover): the model's empty stub, or a repeated closer
+            elif names and (opener := opener_at(after, names, final)) is not None:
+                return -2 if opener == "pending" else at     # #6032 R2: `<NAME>` / `</NAME>` of a declared parameter not set yet
+            elif after.startswith(FOLLOWERS) or _follower_form(after) or (names is not None and _stub_follows(after)):
+                # #6032 R1: the damaged followers; R5 (recover): the model's empty stub, or a repeated closer
+                if at not in elements or not _ELEMENT_NEXT.match(after):
+                    return at
+                if not final and PARAM_START.startswith(after[re.match(r"<[^<>]*(?:>\s*)?", after).end():]):
+                    return -2        # the call's next `<parameter=` may still follow this tag
+                later = re.search(r"</parameter>|<parameter name=|<tool_call>", after)
+                if later and later[0] == CALL_START:
+                    return at        # no other close before the next call: the value ends here
+                if held < 0 and not later:
+                    held = at
             elif not after or PARAM_START.startswith(after) or FUNC_END.startswith(after) or CALL_END.startswith(after) \
                     or any(t.startswith(after) for t in FOLLOWERS) or _follower_form(after) is None \
-                    or (names and opener_at(after, names, final) == "pending") \
                     or (names is not None and _stub_follows(after) is None):
                 return at if final else -2
+        elif held_ok and held < 0 and text.startswith(PARAM_END, at) and _ends_call(text[at + len(PARAM_END):], final):
+            held = at        # an unclosed quote would keep the call open for ever; a later close above still wins
         at = nxt(at + 1)
-    return -1
+    return -1 if held < 0 else held if final else -2
+
+
+def _ends_call(text: str, final: bool) -> bool:
+    """#4078: whether `text`, what follows a value's PARAM_END, is only the rest of the call - parameters, FUNC_END,
+    CALL_END and nothing after them but the next call; before `final` (the output may still go on) a start of that
+    counts too."""
+    pos = 0
+    while True:
+        rest = text[pos:]
+        s = rest.lstrip()
+        pos += len(rest) - len(s)
+        if s.startswith(PARAM_START):
+            gt = text.find(">", pos)
+            if gt < 0:
+                return not final
+            end = param_end_strict(text[gt + 1:], final, text[pos:gt].split("=", 1)[1].strip(), held_ok=False)
+            if end < 0:
+                return not final
+            pos = gt + 1 + end + len(PARAM_END)
+        elif s.startswith(FUNC_END):
+            s = s[len(FUNC_END):].lstrip()
+            if s.startswith(CALL_END):
+                s = s[len(CALL_END):].lstrip()
+            elif not final and CALL_END.startswith(s):
+                return True
+            return (not s or s.startswith((CALL_START, FUNC_START))
+                    or not final and (CALL_START.startswith(s) or FUNC_START.startswith(s)))
+        else:
+            return not final and (not s or PARAM_START.startswith(s) or FUNC_END.startswith(s))
 
 
 def _nested_close(text: str, at: int) -> bool:
@@ -1122,6 +1166,36 @@ def _nested_close(text: str, at: int) -> bool:
     if len(opens) <= text.count(PARAM_END, 0, at):
         return False
     return "\n" not in text[opens[-1]:at]
+
+
+_ELEMENT_TAG = re.compile(r"<(?:/parameter>|parameter[\s>=](?![^<>]*/>))")      # (`<parameter .../>` opens nothing)
+# what can follow an element in a value: a tag (not a stray `<`, `</<` or `<=NAME>`), but not one before the call's next `<parameter=`
+_ELEMENT_NEXT = re.compile(r"</parameter>|(?!<[^<>]*>\s*<parameter=)</?\w")
+
+
+def _element_closes(text: str) -> dict[int, int]:
+    """Where a `</parameter>` closes a `<parameter ...>` element the value itself holds (an XML file, a quoted call): its opener is on
+    the same line, or is the first text or follows a tag on its own line.  An opener further into a sentence is only a mention."""
+    opens, found = [], {}
+    for m in _ELEMENT_TAG.finditer(text):
+        if m[0] != PARAM_END:
+            opens.append(m.start())
+        elif opens:
+            start = opens.pop()
+            before = text[text.rfind("\n", 0, start) + 1:start].rstrip()
+            if "\n" not in text[start:m.start()] or not before or before.endswith(">"):
+                found[m.start()] = start
+    return found
+
+
+def _first_close(text: str) -> int:
+    """Where the first `</parameter>` is that closes no XML element of the value (a `<parameter=X>` pair is not one here); -1: nowhere."""
+    if PARAM_END not in text:
+        return -1
+    elements = _element_closes(text)
+    return next((at for at in (m.start() for m in re.finditer(PARAM_END, text))
+                 if at not in elements or text.startswith(PARAM_START, elements[at])), -1)
+
 
 
 def close_len(text: str, at: int, closer: str | None = None) -> int:
@@ -1690,6 +1764,8 @@ def coerce_value(value: str, declared, notes: list | None = None):
         if notes is not None:
             notes.append("a damaged JSON " + ("array" if isinstance(v, list) else "object") + " argument was read as written")
         return v
+    if isinstance(v, float) and not math.isfinite(v):
+        return value
     if isinstance(v, str) and (_declares(declared, "array") or _declares(declared, "object")) and v.lstrip().startswith(("[", "{")):
         try:
             return json.loads(v)
@@ -2565,7 +2641,7 @@ class OutputParser:
                     tail = rest[rest.rfind("\n") + 1:]
                     if PARAM_START in rest or FUNC_END in rest or CALL_END in rest:
                         lh = loose_end(self.buf[self.svstart:], self._final, self.snames)
-                    elif loose_tail(tail, self.snames) and self.buf.find(PARAM_END, self.svstart) < 0:
+                    elif loose_tail(tail, self.snames) and _first_close(self.buf[self.svstart:]) < 0:
                         lh = ("hold", len(self.buf) - len(tail) - self.svstart)
                     if lh is not None and lh[0] == "hold":
                         safe = min(safe, max(0, lh[1] - (self.sp - self.svstart)))
