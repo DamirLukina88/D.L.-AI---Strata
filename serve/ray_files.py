@@ -8,6 +8,7 @@ name is answered with the list of clashes and nothing changed, unless the reques
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import time
@@ -27,6 +28,12 @@ MAX_ITEMS = 10000
 _MUSIC_INTERNAL_DIRS = (".staging", ".ray-zips")
 
 
+def music_dir() -> Path:
+    """The file manager's Music root: $MUSIC_DIR, else ~/Music (read at call time, so a test can point it elsewhere).
+    It was the music downloader's folder (serve/ray_music.py, removed 2026-12-27); the file manager keeps it."""
+    return Path(os.environ.get("MUSIC_DIR") or (Path.home() / "Music")).expanduser().resolve()
+
+
 def resolve_root(name: str | None = None) -> tuple[str, Path]:
     """Resolve an allowed file-manager root: 'workspace' (default) or 'music' (~/Music)."""
     if name is not None and not isinstance(name, str):
@@ -37,8 +44,7 @@ def resolve_root(name: str | None = None) -> tuple[str, Path]:
         root.mkdir(parents=True, exist_ok=True)
         return "workspace", root
     if key == "music":
-        from serve import ray_music
-        root = ray_music.MUSIC_MANAGER.music_dir.resolve()
+        root = music_dir()
         root.mkdir(parents=True, exist_ok=True)
         return "music", root
     raise dl_files.FileOpError(f"unknown root: {name!r}")
@@ -217,11 +223,10 @@ def sweep_zips(root: Path, now: float | None = None):
 def after_download(target: Path):
     """A ticket's file was sent: a zip made for it goes now (the ticket was single-use)."""
     try:
-        from serve import ray_music
         resolved = target.resolve()
         zip_roots = {
             _server().WORKSPACE_DIR.resolve() / ZIP_DIR,
-            ray_music.MUSIC_MANAGER.music_dir.resolve() / ZIP_DIR,
+            music_dir() / ZIP_DIR,
         }
         if resolved.parent.parent in zip_roots:
             shutil.rmtree(resolved.parent, ignore_errors=True)

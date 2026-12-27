@@ -1,6 +1,5 @@
 package com.damirl.ray.tools
 
-import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,7 +9,6 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
-import android.provider.AlarmClock
 import android.util.Log
 import org.json.JSONObject
 
@@ -131,25 +129,9 @@ class DeviceToolsManager(private val context: Context) {
     }
 
     /**
-     * Create an alarm clock entry on the phone.
+     * Create an alarm clock entry on the phone, and check it was made (AlarmSetter).
      */
-    fun setAlarm(hour: Int, minute: Int, label: String): String {
-        return try {
-            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-                putExtra(AlarmClock.EXTRA_HOUR, hour)
-                putExtra(AlarmClock.EXTRA_MINUTES, minute)
-                putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Alarm from Ray" })
-                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-            Log.d(TAG, "set_alarm: $hour:$minute label='$label'")
-            "Alarm successfully set for %02d:%02d ('%s').".format(hour, minute, label)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error setting alarm", e)
-            "Error setting alarm: ${e.message}"
-        }
-    }
+    fun setAlarm(hour: Int, minute: Int, label: String): String = AlarmSetter(context).set(hour, minute, label)
 
     /**
      * Launch an application by app name or package identifier.

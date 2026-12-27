@@ -108,8 +108,6 @@ DEFAULT_ASK_WORDS: dict[str, dict] = {
                                          r"\bmuzik\w*", r"\bpauziraj\w*", r"\bzaustavi\w*", r"\bstani\b", r"\bsljede[cć]\w*", r"\bprethodn\w*"],
                                "args": {"action": ["play", "pause", "play_pause", "stop", "next", "previous",
                                                    "next_category", "prev_category", "seek", "shuffle", "repeat", "launch"]}},
-    "phone_deezer_play": {"words": [r"\bplay(?:s|ing)?\b", r"\bput on\b", r"\bmusic\b", r"\bsong\b", r"\balbum\b", r"\bartist\b",
-                                    r"\bdeezer\b", r"\bpjesm\w*", r"\bpusti\w*", r"\bglazb\w*", r"\bmuzik\w*"]},
     # only setting the clipboard (action "set"); reading it is harmless
     "phone_clipboard": {"words": [r"\bclipboard\b", r"\bcopy\b", r"\bkopiraj\w*", r"\bme[dđ]uspremnik\w*", r"\bpaste\b"],
                         "args": {"action": ["set"]}},

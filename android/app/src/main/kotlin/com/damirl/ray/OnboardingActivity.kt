@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Accessibility
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Mic
@@ -136,6 +137,9 @@ fun PermissionsDashboard(
     var isNotificationAccess by remember { mutableStateOf(notificationsGranted()) }
     var isAccessibilityActive by remember { mutableStateOf(screenReadingOn()) }
     var autostart by remember { mutableStateOf(xiaomiAutostart(context)) }
+    // Display over other apps, and on Xiaomi its own background pop-up switch: both needed to open the Clock app
+    fun backgroundStarts() = Settings.canDrawOverlays(context) && xiaomiBackgroundStart(context) != false
+    var isBackgroundStarts by remember { mutableStateOf(backgroundStarts()) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         isMicGranted = micGranted()
@@ -145,6 +149,7 @@ fun PermissionsDashboard(
         isNotificationAccess = notificationsGranted()
         isAccessibilityActive = screenReadingOn()
         autostart = xiaomiAutostart(context)
+        isBackgroundStarts = backgroundStarts()
     }
 
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -158,7 +163,8 @@ fun PermissionsDashboard(
     }
 
     // Autostart counts where the phone lets Ray read it (Xiaomi); elsewhere only the others
-    val checks = listOfNotNull(isMicGranted, isCameraGranted, isPhotosGranted, autostart, isBatteryIgnored, isNotificationAccess, isAccessibilityActive)
+    val checks = listOfNotNull(isMicGranted, isCameraGranted, isPhotosGranted, autostart, isBatteryIgnored, isNotificationAccess, isAccessibilityActive,
+        isBackgroundStarts)
     val total = checks.size
     val ready = checks.count { it }
 
@@ -319,6 +325,33 @@ fun PermissionsDashboard(
             }
         )
 
+        PermissionCard(
+            title = "Open apps from the background",
+            desc = "Lets Ray set alarms in the Clock app while he works in the background or the phone is locked " +
+                "(Display over other apps). On Xiaomi also: Other permissions, Display pop-up windows while " +
+                "running in the background.",
+            icon = Icons.Default.Alarm,
+            isGranted = isBackgroundStarts,
+            actionLabel = if (Settings.canDrawOverlays(context)) "Open Other permissions" else "Allow display over other apps",
+            onAction = {
+                val intent = if (!Settings.canDrawOverlays(context)) {
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                } else {
+                    // Xiaomi's per-app permission page, where the background pop-up switch is
+                    Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                        setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                        putExtra("extra_pkgname", context.packageName)
+                    }
+                }
+                try {
+                    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+        )
+
         Spacer(modifier = Modifier.height(8.dp))
 
         Button(
@@ -419,18 +452,24 @@ fun PermissionCard(
 // Xiaomi's Autostart switch for this app: app-op 10008 (MIUIOP_AUTO_START, shown by `adb shell appops get
 // com.damirl.ray`), read through AppOpsManager's hidden int-op check.  null where it can't be read (other phones, or
 // Android refusing the hidden call): the card then keeps its button and doesn't count
-private fun xiaomiAutostart(context: Context): Boolean? {
+private fun xiaomiAutostart(context: Context): Boolean? = xiaomiOp(context, 10008, "autostart")
+
+// Xiaomi's "Display pop-up windows while running in the background": app-op 10021 (MIUIOP_BACKGROUND_START_ACTIVITY).
+// Off, it drops Ray's start of the Clock app for an alarm even with Display over other apps allowed
+private fun xiaomiBackgroundStart(context: Context): Boolean? = xiaomiOp(context, 10021, "background start")
+
+private fun xiaomiOp(context: Context, op: Int, what: String): Boolean? {
     if (!android.os.Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) return null
     return try {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
         val check = android.app.AppOpsManager::class.java.getMethod(
             "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
         )
-        val mode = check.invoke(appOps, 10008, android.os.Process.myUid(), context.packageName) as Int
-        android.util.Log.d("RayOnboarding", "Xiaomi autostart app-op mode=$mode")
+        val mode = check.invoke(appOps, op, android.os.Process.myUid(), context.packageName) as Int
+        android.util.Log.d("RayOnboarding", "Xiaomi $what app-op mode=$mode")
         mode == android.app.AppOpsManager.MODE_ALLOWED
     } catch (e: Exception) {
-        android.util.Log.w("RayOnboarding", "Xiaomi autostart unreadable", e)
+        android.util.Log.w("RayOnboarding", "Xiaomi $what unreadable", e)
         null
     }
 }

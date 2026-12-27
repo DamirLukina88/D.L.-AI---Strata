@@ -445,7 +445,7 @@ function renderWorkspaceFiles() {
 
   if (tree.totalFiles === 0 && tree.folders.size === 0) {
     const emptyMsg = wsRootKind === "music"
-      ? "Music folder is empty. Download tracks in the Music tab or drop files above to upload."
+      ? "Music folder is empty. Drop files above to upload."
       : "Workspace is empty. Drop files or folders above to upload.";
     list.innerHTML = `<tr><td colspan="4" class="muted">${query ? "No matching files" : emptyMsg}</td></tr>`;
     return;

@@ -242,7 +242,7 @@ class RayMediaController(private val context: Context) {
                     val pkg = controller.packageName
                     val appName = when {
                         pkg == PowerampController.PKG -> "Poweramp"
-                        pkg == DeezerPhoneController.PKG -> "Deezer"
+                        pkg == "deezer.android.app" -> "Deezer"
                         pkg.contains("spotify") -> "Spotify"
                         pkg.contains("youtube") -> "YouTube"
                         pkg == BRAVE -> "YouTube Music in Brave"

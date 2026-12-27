@@ -28,14 +28,14 @@ let side = "monitor";                                      // the right pane in 
 function shown(v) { return split ? v === "code" || v === side : v === tab; }
 function showTab(name) {
   if (typeof STTController !== "undefined") STTController.cancelAutoSendTimer();
-  tab = ["code", "monitor", "music", "about"].includes(name) ? name : "code";
+  tab = ["code", "monitor", "about"].includes(name) ? name : "code";
   if (split && tab !== "code") side = tab;
   document.body.classList.toggle("is-split", split);
   if ($("split-handle")) $("split-handle").hidden = !split;
   for (const b of document.querySelectorAll(".st-tab[data-tab]")) {
     b.setAttribute("aria-selected", String(split ? b.dataset.tab === side : b.dataset.tab === tab));
   }
-  for (const v of ["code", "monitor", "music", "about"]) {
+  for (const v of ["code", "monitor", "about"]) {
     if ($(`view-${v}`)) $(`view-${v}`).hidden = !shown(v);
   }
   const currentHash = location.hash.slice(1);
@@ -46,7 +46,6 @@ function showTab(name) {
   }
   if (shown("code")) openCodeSession(); else codeDisconnect();
   if (shown("monitor")) loadMcp();
-  if (shown("music") && typeof loadMusicView === "function") loadMusicView();
   if (shown("about")) loadConfig();
   if (lastMetrics) render(lastMetrics);
 }

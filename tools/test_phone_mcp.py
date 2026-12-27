@@ -57,12 +57,10 @@ class TestPhoneMcpServer(unittest.TestCase):
             "phone_poweramp_play",
             "phone_poweramp_control",
             "phone_poweramp_library",
-            "phone_deezer_play",
-            "phone_music_files",
         }
 
         found_names = {t["name"] for t in tools}
-        self.assertEqual(len(tools), 24, f"Expected 24 tools, got {len(tools)}: {found_names}")
+        self.assertEqual(len(tools), 22, f"Expected 22 tools, got {len(tools)}: {found_names}")
         self.assertEqual(found_names, expected_tools, f"Missing tool declarations: {expected_tools - found_names}")
 
         for tool in tools:
@@ -192,6 +190,17 @@ class TestPhoneMcpServer(unittest.TestCase):
                 out = server._execute_via_adb("phone_files", {"action": "push", "path": "/sdcard/Download/",
                                                               "workspace_path": str(Path.home() / ".bashrc")})
             self.assertIn("only files in the workspace", out)
+
+    def test_adb_alarm_says_not_set_when_adb_fails(self):
+        """2026-12-27: the adb path answered "Alarm set" even when adb never reached the phone."""
+        from unittest import mock
+        server = M.PhoneMcpServer(base_url="http://127.0.0.1:9999", adb_enabled=True)
+        with mock.patch.object(server, "_run_adb_cmd", return_value=None):
+            self.assertTrue(server._execute_via_adb("phone_set_alarm", {"hour": 7, "minute": 0}).startswith("Alarm NOT set"))
+        with mock.patch.object(server, "_run_adb_cmd", return_value="Starting: Intent { act=android.intent.action.SET_ALARM }"):
+            out = server._execute_via_adb("phone_set_alarm", {"hour": 7, "minute": 5})
+            self.assertTrue(out.startswith("Sent the 07:05 alarm"), out)
+            self.assertIn("not checked", out)
 
     def test_a_glob_in_a_phone_path_still_expands(self):
         import subprocess

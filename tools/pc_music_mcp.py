@@ -39,10 +39,10 @@ WHEN = ("Use it when the message was sent from the PC, or the user names the PC 
 TOOLS_DEFINITIONS = [
     {
         "name": "pc_play_music",
-        "description": f"Tier 3 PC playback (YouTube Music in Brave): find a song (or artist, album) on YouTube Music and play it {WHERE}. "
-                       f"Default PC playback priority is: 1) strawberry_play (local ~/Music FLAC library) -> 2) pc_deezer_play (Deezer desktop) -> 3) pc_play_music (YouTube Music). "
-                       f"Use pc_play_music when Strawberry and Deezer cannot play the song, OR when the user explicitly asks for YouTube Music or Liked songs (no query plays Liked songs). "
-                       f"Do NOT use this to download FLAC files (use music_library). {WHEN} For pause, skip or back, use pc_control_media.",
+        "description": f"Tier 2 PC playback (YouTube Music in Brave): find a song (or artist, album) on YouTube Music and play it {WHERE}. "
+                       f"Default PC playback priority is: 1) strawberry_play (local ~/Music FLAC library) -> 2) pc_play_music (YouTube Music). "
+                       f"Use pc_play_music when Strawberry cannot play the song, OR when the user explicitly asks for YouTube Music or Liked songs (no query plays Liked songs). "
+                       f"{WHEN} For pause, skip or back, use pc_control_media.",
         "inputSchema": {
             "type": "object",
             "properties": {

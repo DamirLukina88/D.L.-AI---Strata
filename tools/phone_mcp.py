@@ -226,9 +226,9 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "phone_play_music",
-        "description": "Tier 3 phone playback (YouTube Music in Ray's lock-screen player): find a song (or artist, album) on YouTube Music and play it on the phone. "
-                       "Default phone playback priority is: 1) phone_poweramp_play (local /sdcard/Music library in Poweramp) -> 2) phone_deezer_play (Deezer Android app) -> 3) phone_play_music (YouTube Music). "
-                       "Use phone_play_music when Poweramp and Deezer cannot play the song, OR when the user explicitly asks for YouTube Music or Liked songs (no query plays Liked songs). "
+        "description": "Tier 2 phone playback (YouTube Music in Ray's lock-screen player): find a song (or artist, album) on YouTube Music and play it on the phone. "
+                       "Default phone playback priority is: 1) phone_poweramp_play (local /sdcard/Music library in Poweramp) -> 2) phone_play_music (YouTube Music). "
+                       "Use phone_play_music when Poweramp cannot play the song, OR when the user explicitly asks for YouTube Music or Liked songs (no query plays Liked songs). "
                        "It starts automatically once Ray has finished talking, even when the phone is locked. For pause, skip or back, use phone_control_media. Use it when the message was sent from the phone, or the user names the phone (mobitel); when it was sent from the PC, the pc_ / strawberry_ tools are for that, unless the user names the phone.",
         "inputSchema": {
             "type": "object",
@@ -420,7 +420,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "phone_poweramp_play",
-        "description": "Tier 1 (DEFAULT) phone music player: search and play (or enqueue) local music files from /sdcard/Music in Poweramp on the smartphone (by song, album, artist, folder, playlist, or exact file path). Always try this FIRST when asked to play music on the phone unless the user specifically asks for Deezer or YouTube Music. If nothing matches locally, returns NOT_FOUND_LOCALLY so you can fall back to phone_deezer_play (Tier 2) and then phone_play_music (Tier 3).",
+        "description": "Tier 1 (DEFAULT) phone music player: search and play (or enqueue) local music files from /sdcard/Music in Poweramp on the smartphone (by song, album, artist, folder, playlist, or exact file path). Always try this FIRST when asked to play music on the phone unless the user specifically asks for YouTube Music. If nothing matches locally, returns NOT_FOUND_LOCALLY so you can fall back to phone_play_music (Tier 2, YouTube Music).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -461,39 +461,6 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "description": "'search' searches local Poweramp tracks/albums/folders; 'playlists' lists Poweramp playlists; 'eq_list' lists EQ presets; 'eq_set' activates an EQ preset by name."
                 },
                 "query": {"type": "string", "default": "", "description": "Search query or EQ preset name."}
-            }
-        }
-    },
-    {
-        "name": "phone_deezer_play",
-        "description": "Tier 2 phone playback fallback: search Deezer and play a song, album, or artist in the Deezer Android app (deezer.android.app). Use when phone_poweramp_play reports NOT_FOUND_LOCALLY or when the user explicitly asks to play in Deezer on the phone. If Deezer cannot play it, fall back to phone_play_music (YouTube Music, Tier 3).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "default": "", "description": "Song, album, or artist to stream in Deezer on the phone."},
-                "kind": {"type": "string", "enum": ["track", "album", "artist"], "default": "track", "description": "Deezer entity type."},
-                "url": {"type": "string", "default": "", "description": "Optional direct deezer.com or deezer:// link."}
-            }
-        }
-    },
-    {
-        "name": "phone_music_files",
-        "description": "Manage music files inside /sdcard/Music on the smartphone for Poweramp: list, search, sync_from_pc (stream FLAC/MP3 files from PC ~/Music), manifest (size and mtime of every song), move, mkdir, delete (permanent; requires approval outside YOLO), trash (move to /sdcard/Music/.trash, restorable), upload_to_pc (send phone-only songs to PC ~/Music) or purge_trash (empty trash entries older than `days`). For a full two-way sync use music_sync_phone instead (triggers Poweramp rescan).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["list", "search", "sync_from_pc", "manifest", "move", "mkdir", "delete", "trash", "upload_to_pc", "purge_trash"],
-                    "default": "list",
-                    "description": "Music file operation inside /sdcard/Music."
-                },
-                "path": {"type": "string", "default": "", "description": "Relative path under /sdcard/Music."},
-                "dest": {"type": "string", "default": "", "description": "Destination relative path under /sdcard/Music for action='move'."},
-                "pattern": {"type": "string", "default": "", "description": "Search query for action='search'."},
-                "files": {"type": "array", "items": {"type": "string"}, "description": "Relative paths for action='sync_from_pc' (under ~/Music), 'trash' or 'upload_to_pc' (under /sdcard/Music)."},
-                "days": {"type": "integer", "default": 30, "description": "For action='purge_trash': remove trash entries older than this."},
-                "overwrite": {"type": "boolean", "description": "Overwrite existing files during sync_from_pc."}
             }
         }
     }
@@ -690,47 +657,7 @@ class PhoneMcpServer:
             if result.startswith("Not playing yet"):          # a locked phone: it starts once it is unlocked
                 return f"{found.replace('Playing ', 'Opened ', 1)} {result}"
             return f"{found} {SHORT_ANSWER}"
-        if name == "phone_deezer_play":
-            args, found = self._resolve_deezer_song(args)
-            if not args.get("url"):
-                return found
-            result = self._execute_on_phone(name, args)
-            if result.startswith("Error"):
-                return result
-            return f"{found} {SHORT_ANSWER}"
         return self._execute_on_phone(name, args)
-
-    def _resolve_deezer_song(self, args: Dict[str, Any]):
-        url = str(args.get("url") or "").strip()
-        kind = str(args.get("kind") or "track").strip().lower()
-        if url:
-            m = re.search(r"deezer\.com/(?:[a-z]{2}/)?(track|album|artist|playlist)/(\d+)", url, re.I)
-            if m:
-                return {"url": f"deezer://www.deezer.com/{m.group(1).lower()}/{m.group(2)}", "kind": m.group(1).lower()}, "Playing in Deezer on the phone."
-            if url.lower().startswith("deezer://"):
-                return {"url": url, "kind": kind}, "Playing in Deezer on the phone."
-            return {}, "Error: not a valid Deezer link."
-        query = str(args.get("query") or "").strip()
-        if not query:
-            return {"url": "deezer://www.deezer.com/", "kind": kind}, "Opened Deezer on the phone."
-        try:
-            endpoint = {"album": "/search/album", "artist": "/search/artist"}.get(kind, "/search")
-            req = urllib.request.Request(
-                f"https://api.deezer.com{endpoint}?q={urllib.parse.quote(query)}&limit=5",
-                headers={"User-Agent": "RayPhoneMCP/1.0"},
-            )
-            with urllib.request.urlopen(req, timeout=10.0) as resp:
-                rows = (json.loads(resp.read().decode("utf-8", errors="replace")).get("data") or [])
-        except Exception as e:
-            return {}, f"Error: Deezer search failed ({e}). Fall back to phone_play_music (YouTube Music)."
-        if not rows:
-            return {}, f"Error: Deezer found no {kind} for '{query}'. Fall back to phone_play_music (YouTube Music)."
-        top = rows[0]
-        title = top.get("title") or top.get("name") or query
-        artist = (top.get("artist") or {}).get("name") or ""
-        uri = f"deezer://www.deezer.com/{kind}/{top['id']}"
-        label = f"Playing '{title}'" + (f" by {artist}" if artist else "") + " in Deezer on the phone."
-        return {"query": query, "kind": kind, "url": uri}, label
 
     def _resolve_song(self, args: Dict[str, Any]):
         """phone_play_music's link: the one given, else the first song YouTube Music finds; and what was found."""
@@ -831,7 +758,7 @@ class PhoneMcpServer:
             hour = int(args.get("hour", 8))
             minute = int(args.get("minute", 0))
             label = str(args.get("label", "Alarm from Ray"))
-            self._run_adb_cmd([
+            out = self._run_adb_cmd([
                 "shell", "am", "start",
                 "-a", "android.intent.action.SET_ALARM",
                 "--ei", "android.intent.extra.alarm.HOUR", str(hour),
@@ -839,7 +766,11 @@ class PhoneMcpServer:
                 "--es", "android.intent.extra.alarm.MESSAGE", label,
                 "--ez", "android.intent.extra.alarm.SKIP_UI", "true"
             ])
-            return f"Alarm set for {hour:02d}:{minute:02d} ('{label}')."
+            # adb's shell may start activities, but the old answer said "set" even when adb failed (2026-12-27)
+            if out is None or "Error" in out:
+                return f"Alarm NOT set: adb could not start the phone's Clock app ({(out or 'no answer').strip()[:120]})."
+            return (f"Sent the {hour:02d}:{minute:02d} alarm ('{label}') to the phone's Clock app over adb; "
+                    "not checked afterwards, so ask the user to look in the Clock app if it matters.")
 
         elif name == "phone_launch_app":
             target = str(args.get("package_or_name", "")).strip().lower()

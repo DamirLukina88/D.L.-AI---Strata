@@ -186,6 +186,8 @@ class RayVoiceSession(context: Context) : VoiceInteractionSession(context),
         shownAt = android.os.SystemClock.elapsedRealtime()
         hidingOurselves = false
         VoiceDrawerController.closeOpen = { hideOurselves() }
+        // the shown drawer may start activities, which Ray in the background may not (the Clock app, for an alarm)
+        com.damirl.ray.tools.AlarmSetter.assistantStart = { startAssistantActivity(it) }
         drawer?.start()
     }
 
@@ -206,6 +208,7 @@ class RayVoiceSession(context: Context) : VoiceInteractionSession(context),
             "reopen" to reopen)
         hidingOurselves = false
         VoiceDrawerController.closeOpen = null
+        com.damirl.ray.tools.AlarmSetter.assistantStart = null
         drawer?.close()
         if (reopen) {
             context.startActivity(android.content.Intent(context, RayVoiceActivity::class.java).apply {
@@ -220,6 +223,7 @@ class RayVoiceSession(context: Context) : VoiceInteractionSession(context),
     override fun onDestroy() {
         super.onDestroy()
         Log.d(TAG, "RayVoiceSession onDestroy")
+        com.damirl.ray.tools.AlarmSetter.assistantStart = null
         sessionScope.cancel()
         drawer?.destroy()
         drawer = null

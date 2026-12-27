@@ -232,7 +232,7 @@ class PowerampController(private val context: Context) {
 
     fun play(query: String = "", path: String = "", playlist: String = "", enqueue: Boolean = false): String {
         if (!isInstalled()) {
-            return "Error: Poweramp is not installed on the phone. Fall back to phone_deezer_play or phone_play_music."
+            return "Error: Poweramp is not installed on the phone. Fall back to phone_play_music (YouTube Music)."
         }
         val pl = playlist.trim()
         if (pl.isNotEmpty()) {
@@ -287,7 +287,7 @@ class PowerampController(private val context: Context) {
         val localFiles = searchMusicDir(q, limit = 10)
         if (localFiles.isEmpty()) {
             return "NOT_FOUND_LOCALLY: '$q' is not in /sdcard/Music or Poweramp. " +
-                "Fall back to phone_deezer_play (Tier 2), and if Deezer cannot play it, phone_play_music (Tier 3 YouTube Music)."
+                "Fall back to phone_play_music (Tier 2, YouTube Music)."
         }
         return openFileInPoweramp(localFiles.first(), enqueue)
     }

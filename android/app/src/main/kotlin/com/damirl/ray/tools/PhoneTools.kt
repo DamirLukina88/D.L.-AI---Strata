@@ -4,7 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import org.json.JSONObject
 
-// Ray's 19 phone tools by name, with their arguments' defaults: the one place that runs them, for the web app's
+// Ray's 22 phone tools by name, with their arguments' defaults: the one place that runs them, for the web app's
 // relay (RayNativeBridge.executeTool), the voice drawer's (PhoneToolRelay) and the adb fallback (RayToolsReceiver).
 // The names and arguments match the schemas in tools/phone_mcp.py (tools/test_phone_tool_parity.py checks it)
 class PhoneTools(
@@ -21,8 +21,6 @@ class PhoneTools(
     private val phoneFiles by lazy { PhoneFilesManager(context) }
     private val phoneCalendar by lazy { PhoneCalendarManager(context) }
     private val poweramp by lazy { PowerampController(context) }
-    private val deezerPhone by lazy { DeezerPhoneController(context) }
-    private val musicSync by lazy { PhoneMusicSyncManager(context) }
 
     fun execute(name: String, args: JSONObject): String {
         // the voice drawer opens over the lock screen, so whoever holds the locked phone could ask Ray for these
@@ -97,23 +95,11 @@ class PhoneTools(
             args.optString("action", "search"),
             args.optString("query", "")
         )
-        "phone_deezer_play" -> deezerPhone.playUrl(
-            args.optString("url", "")
-        )
-        "phone_music_files" -> musicSync.execute(
-            args.optString("action", "list"),
-            args.optString("path", ""),
-            args.optString("dest", ""),
-            args.optString("pattern", ""),
-            args.optJSONArray("files"),
-            args.optBoolean("overwrite", false),
-            args.optInt("days", 30)
-        )
         else -> "Error: Unknown tool '$name'."
     }
 
     companion object {
-        /** Tools that read what's private on the phone: empty so all 19 phone tools work while the phone is locked. */
+        /** Tools that read what's private on the phone: empty so all 22 phone tools work while the phone is locked. */
         val PRIVATE: Set<String> = emptySet()
 
         const val LOCKED_ANSWER = "Error: the phone is locked. Codes, notifications, the screen and photos are only read once " +
@@ -125,7 +111,7 @@ class PhoneTools(
             "phone_get_recent_notifications", "phone_get_2fa_code", "phone_get_now_playing", "phone_control_media",
             "phone_camera_snap", "phone_get_last_photo", "phone_get_gallery_image", "phone_get_screen", "phone_play_music",
             "phone_read_sensors", "phone_sensor_stream", "phone_clipboard", "phone_files", "phone_calendar",
-            "phone_poweramp_play", "phone_poweramp_control", "phone_poweramp_library", "phone_deezer_play", "phone_music_files"
+            "phone_poweramp_play", "phone_poweramp_control", "phone_poweramp_library"
         )
     }
 }
