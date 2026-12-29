@@ -696,6 +696,25 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     0/13 on the main engine, 12/13 on q4-lite, none reaching the report and email. Over the trial the main engine
     decoded a median 57.8 against 64.1 tok/s per request, with 96% of prompt tokens reused on both, so its faster
     prompt reading saved little. No crash on either.
+- **0.2.45 and 0.2.46 (2026-12-29), three server fixes ported 2026-12-29**, with upstream's tests where there are any
+  (paths under upstream's `terminal/serve/` are `serve/` here). Not measured on the card. The rest of both releases
+  is mostly Hy4.1-Flash, the desktop app and downloads; the new main engine (0.1.98) is not built or measured here yet.
+  - #8649 (`9d176d9d7`; `serve/frontend.py`, `serve/service.py`, `serve/server.py`, `serve/responses.py`,
+    `serve/api_formats.py`, the Hy4 and Inkling dialects): `tool_choice: "none"` keeps the request's tools in the
+    prompt, so the prompt is the one of "auto" and the conversation's cached prefix stays. No call is read
+    (`parse_tools=False`), and an engine whose INFO says `logit_bias=1` (both live engines) gets the opener token
+    banned. Checked with both models' own tokenizers and templates behind a stub engine: the same prompt tokens for
+    "auto" and "none", and the banned id 248058 is `<tool_call>`. Ray does not send "none" yet. Not here: the
+    `/tokenize` route, the other model families, and upstream's MCP final answer after `max_rounds`.
+  - #11596 and #11587 (`40caa7f12`), `72c380c14` (`serve/service.py`): the hold for a tool call that cannot be read
+    also takes a `<tool_call>` in the middle of a line, outside code fences and inline backticks.
+  - `7d69cd00e` (`serve/vision.py`): a CPU picture reader without `threads` in its config gets 70% of the CPUs, and
+    every CPU reader runs at nice +5. The coder's reader keeps its 6 threads; started alone here, all its threads
+    ran at nice 5. Qwen4's reader runs on the GPU and is not changed.
+  - Not ported: the reasoning restore (#11466, #11459, #11656), which builds on upstream's 0.2.37
+    `_restore_reasoning` that this server lacks, and Ray sends his thinking back himself; `b0bda3219` (config `env`
+    in the drafting slot checks), as there is no `serve/drafting.py` here. The other parts of `40caa7f12` (tool-name
+    prefix aliases #11406, string arrays #11031, the budget per effort #11594) were not taken.
 - **0.2.41 to 0.2.44 (2026-12-23/25), four server fixes ported 2026-12-27**, each with upstream's tests (paths under
   upstream's `terminal/serve/` are `serve/` here). Nothing measured on the card; the full server suite passes (1607,
   45 skipped as before).

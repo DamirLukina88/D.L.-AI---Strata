@@ -1235,7 +1235,8 @@ def execute_agent_loop(messages: list[dict], url: str, api_key: str,
     # small talk ("hello Ray", "introduce yourself"): a tool call is answered, not run.  Introductions turned on
     # ray_identity or called get_engine_status, get_system_health or local_wiki in 6-7 of 10 bench runs whatever the
     # persona said, and a server turned on changes the tool list, so the whole prompt is read again (2026-10-29).
-    # The tools stay in the request (tool_choice "none" would drop them and break the cached prefix the same way).
+    # The tools stay in the request.  (tool_choice "none" keeps them in the prompt too since the server's port of
+    # upstream #8649, 2026-12-29; before that it dropped them and broke the cached prefix.  Not used here.)
     small_talk = (dl_effort is not None and dl_profile.env("DL_SMALLTALK_GUARD", "1") != "0"
                   and dl_effort.is_small_talk((session_context or {}).get("user_text") or "",
                                               voice=bool((session_context or {}).get("voice")),

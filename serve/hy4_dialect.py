@@ -30,13 +30,14 @@ _TAGS = {
     "value": (VAL_END,),
     "args": (KEY, CALL_END),
 }
+_TAGS_NO_TOOLS_TEXT = (THINK, THINK_END)
 _MAX_TAG = max(len(t) for ts in _TAGS.values() for t in ts)
 
 
 class Hy4Dialect:
     """Stateful: one per reply."""
 
-    def __init__(self):
+    def __init__(self, *, parse_tools: bool = True):
         self.state = "text"
         self.buf = ""
         self.name = ""
@@ -44,6 +45,7 @@ class Hy4Dialect:
         self.key = ""
         self.opened = False
         self.calls = 0
+        self.parse_tools = parse_tools
 
     # ------------------------------------------------------------------ helpers
     def _open(self) -> str:
@@ -74,7 +76,7 @@ class Hy4Dialect:
         self.buf += text
         out: list[str] = []
         while True:
-            tags = _TAGS[self.state]
+            tags = _TAGS_NO_TOOLS_TEXT if (self.state == "text" and not self.parse_tools) else _TAGS[self.state]
             i, tag, hold = self._split(tags)
             if tag is None:
                 end = len(self.buf) if (hold < 0 or final) else hold

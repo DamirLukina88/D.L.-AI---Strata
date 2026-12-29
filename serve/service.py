@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from serve import images as images_api
+from serve import logit_bias as bias_api
 from serve.frontend import CALL_END
 from serve.frontend import CALL_START
 from serve.frontend import ChatTemplate
@@ -1752,20 +1753,46 @@ class Service:
                   f"{el:.0f} s", flush=True)
         return now
 
+    def _supports_logit_bias(self) -> bool:
+        """The engine takes token biases (its INFO says so) and is not one of the standalone engines that refuse
+        logit_bias, nor batched - the same rules logit_bias.validate_request and the *_kind.refuse functions enforce."""
+        return bool(getattr(self.engine, "info", {}).get("logit_bias") == 1
+                    and not getattr(self.engine, "batch", 0)
+                    and not getattr(self.engine, "split_engine", False)
+                    and not getattr(self.engine, "hy4_engine", False)
+                    and not getattr(self.engine, "inkling_engine", False)
+                    and not getattr(self.engine, "q4s_engine", False))
+
+    def tool_call_ban_ids(self) -> tuple[int, ...]:
+        """#8649 / #7546: the vocabulary ids of the single special tokens that open a tool call in the active parser's
+        dialect (parser_cls.tool_call_openers(), the one accessor every parser defines).  tool_choice "none" bans them
+        so the model cannot start a call although its tools stay in the prompt.  A tokenizer whose specials are not a
+        {tag: id} map (the ByteTokenizer, '<' there being ordinary text; a {tag: True} presence map) gets nothing -
+        never ban a multi-token, an ASCII string or a bool (True is an int, but it means "present", not token id 1)."""
+        specials = getattr(self.tok, "special_tokens", None)
+        if not isinstance(specials, dict):
+            return ()
+        openers = getattr(self.parser_cls, "tool_call_openers", lambda: ())()
+        n_vocab = len(getattr(self.tok, "tokens", ())) or None
+        ids = {tid for tid in (specials.get(tag) for tag in openers)
+               if isinstance(tid, int) and not isinstance(tid, bool)
+               and tid >= 0 and (n_vocab is None or tid < n_vocab)}
+        return tuple(sorted(ids))
+
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
-            declared_only=False) -> Iterator[tuple[str, object]]:
+            declared_only=False, parse_tools=True) -> Iterator[tuple[str, object]]:
         """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits."""
         ka = self.keep_awake
         if ka is not None:
             ka.acquire()
         try:
-            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only)
+            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, parse_tools)
         finally:
             if ka is not None:
                 ka.release()
 
     def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
-             declared_only=False) -> Iterator[tuple[str, object]]:
+             declared_only=False, parse_tools=True) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
         card = model_card_sampling(self.model_arch, thinking,   # the model card's when nothing else is said (upstream's merge; only Qwen4 has a card here)
@@ -1794,9 +1821,22 @@ class Service:
                 print(f"[strata] thinking capped at {max_new - reserve} of max_tokens {max_new} to leave room for "
                       f"the answer (budget {budget})", flush=True)
                 budget = max(1, max_new - reserve)
-        parser = self.parser_cls(thinking=thinking, tools=tools, stream_tools=True, recover=self.tool_call_recovery,
-                              declared_only=declared_only,
-                              deferred=getattr(self, "undeclared_tool_calls", "text") == "call")
+        if not parse_tools and self._supports_logit_bias() and (ban_ids := self.tool_call_ban_ids()):
+            # #8649 / #7546: tool_choice "none" keeps its tools in the prompt and bans the dialect's call opener instead
+            # of hiding them (the engine's own way to forbid a token); merged over the caller's biases on a shallow copy
+            # so the request dict is never mutated.
+            n_vocab = len(getattr(self.tok, "tokens", ())) or None
+            bias = bias_api.normalize((sampling or {}).get("logit_bias"), n_vocab)
+            merged = {**bias, **{tid: -100.0 for tid in ban_ids}}
+            if n_vocab is None or sum(b == -100.0 for b in merged.values()) < n_vocab:   # the ban must not eat the whole vocabulary
+                sampling = {**(sampling or {}), "logit_bias": merged}
+        if not parse_tools:              # #8649 / #7546 tool_choice "none": no call is read at all - no tools given to the parser
+            parser = self.parser_cls(thinking=thinking, tools=None, stream_tools=True, recover=False,
+                                     declared_only=True, deferred=False, parse_tools=False)
+        else:
+            parser = self.parser_cls(thinking=thinking, tools=tools, stream_tools=True, recover=self.tool_call_recovery,
+                                     declared_only=declared_only,
+                                     deferred=getattr(self, "undeclared_tool_calls", "text") == "call")
         think_end_special_id = None
         if self.family == "qwen4" and hasattr(parser, "feed_token"):
             try:
@@ -1812,9 +1852,10 @@ class Service:
         stop_list = stop_strings(sampling)
         stops = StopMatcher(stop_list) if stop_list else None
 
-        # the names the parser takes as declared: the request's tools
-        declared = [t.get("name") for t in tools or []
-                    if isinstance(t, dict) and isinstance(t.get("name"), str)]
+        # the names the parser takes as declared: the request's tools; under tool_choice "none" nothing is declared
+        # and the markup hold (which retries on tool markup) is off (#8649)
+        declared = [] if not parse_tools else [t.get("name") for t in tools or []
+                                               if isinstance(t, dict) and isinstance(t.get("name"), str)]
         # (a): armed for a request with tools (this server's parser is the template's own Qwen form)
         hold = ToolMarkupHold(bool(self.tool_markup_retry and declared))
         parser_done, markup_retried = False, None
@@ -2169,9 +2210,13 @@ class Service:
                                           flush=True)
                                     max_new -= len(extra)       # the note is prompt: the reply keeps inside the context
                                     prompt = prompt + seg + extra
-                                    parser = self.parser_cls(thinking=False, tools=tools, stream_tools=True,
-                                                          recover=self.tool_call_recovery, declared_only=declared_only,
-                                                          deferred=getattr(self, "undeclared_tool_calls", "text") == "call")
+                                    parser = (self.parser_cls(thinking=False, tools=None, stream_tools=True,
+                                                              recover=False, declared_only=True, deferred=False,
+                                                              parse_tools=False) if not parse_tools
+                                              else self.parser_cls(thinking=False, tools=tools, stream_tools=True,
+                                                                   recover=self.tool_call_recovery,
+                                                                   declared_only=declared_only,
+                                                                   deferred=getattr(self, "undeclared_tool_calls", "text") == "call"))
                                     detok, tail, parser_done, force, budget = Detokenizer(self.tok), "", False, None, None
                                     if forced_text:     # a forced call (tool_choice): its opening again, read as
                                         for ev in cut(parser.feed(forced_text)):     # if the model had written it
@@ -2430,7 +2475,9 @@ def closest_declared(name: str, declared: list[str]) -> str | None:
 
 
 TOOL_RETRY_MIN_ROOM = 64     # (a): the retry runs only with this many output tokens left after its note
-_MARKUP_OPENER = re.compile(r"<tool_call>|<function=")
+_MARKUP_OPENER = re.compile(r"<tool_call>|<function=|\[TOOL_CALLS\]")
+_NEMO_CALL_OPEN = "[TOOL_CALLS]"
+_NEMO_ARGS_MARK = "[ARGS]"
 
 
 def _line_start(s: str, i: int) -> bool:
@@ -2438,17 +2485,44 @@ def _line_start(s: str, i: int) -> bool:
     return not head or head.endswith("\n")
 
 
+def _in_inline_code(s: str, i: int) -> bool:
+    """True when index `i` sits inside an inline backtick span on its line (e.g. ``Write `<tool_call>` to ...``)."""
+    line_start = s.rfind("\n", 0, i) + 1
+    return s[line_start:i].count("`") % 2 != 0
+
+
 def dead_markup_tail(text: str) -> tuple[int, str] | None:
     """The tool-call markup a reply's text ends in: (where the run of blocks at the end starts, "cut_off" | "unreadable"),
-    or None when the text does not end in one.  A block opens with `<tool_call>` (or a bare `<function=`) at a line
-    start, outside a ``` fence; "cut_off": the last block has no closer (`</tool_call>`, or `</function>` for a bare one),
-    "unreadable": it closed (the parser read it as no call).  Text after a block's closer means the reply went on: None."""
+    or None when the text does not end in one.  A block opens with `<tool_call>` (line-start or mid-line outside ``` fences
+    and inline backticks, #11596), a bare `<function=` at a line start, or NemoChonk's `[TOOL_CALLS]` (#11587), outside code;
+    "cut_off": the last block has no closer, "unreadable": it closed (the parser read it as no call).
+    Text after a block's closer means the reply went on: None."""
     s = text.rstrip()
     start, reason, end = None, None, len(s)
     while True:
         part = s[:end]
-        iw = max((m.start() for m in re.finditer(re.escape(CALL_START), part) if _line_start(part, m.start())), default=-1)
+        iw = part.rfind(CALL_START)
+        while iw >= 0 and (s[:iw].count("```") % 2 or _in_inline_code(s, iw)):
+            iw = part.rfind(CALL_START, 0, iw)
         ib = max((m.start() for m in re.finditer(re.escape(FUNC_START), part) if _line_start(part, m.start())), default=-1)
+        inemo = part.rfind(_NEMO_CALL_OPEN)
+        while inemo >= 0 and (s[:inemo].count("```") % 2 or _in_inline_code(s, inemo)):
+            inemo = part.rfind(_NEMO_CALL_OPEN, 0, inemo)
+        if inemo > max(iw, ib):
+            body = part[inemo:]
+            if _NEMO_ARGS_MARK in body:
+                after_args = body.split(_NEMO_ARGS_MARK, 1)[1].strip()
+                # Malformed/unreadable JSON object or truncated args at tail.
+                if after_args.startswith("{"):
+                    try:
+                        _, pos = json.JSONDecoder().raw_decode(after_args)
+                        if after_args[pos:].strip():
+                            return inemo, "unreadable"
+                    except ValueError:
+                        return inemo, "unreadable" if after_args.endswith("}") else "cut_off"
+                else:
+                    return inemo, "cut_off"
+            return inemo, "cut_off"
         bare = ib > iw and (iw < 0 or CALL_END in part[iw:ib])
         i = ib if bare else iw
         if i < 0:
@@ -2470,16 +2544,21 @@ def dead_markup_tail(text: str) -> tuple[int, str] | None:
 
 
 def markup_names(text: str) -> list[str]:
-    """The names written in `<function=NAME>` or JSON `<tool_call>` openers of a piece of text."""
+    """The names written in `<function=NAME>`, JSON `<tool_call>`, or `[TOOL_CALLS]NAME[ARGS]` openers of a piece of text."""
     out = [m.group(1).strip() for m in re.finditer(r"<function=([^<>\n]+?)>", text)]
     for m in re.finditer(r"<tool_call>\s*\{[^{}]*?\"name\"\s*:\s*\"([^\"\\\n]+)\"", text, re.S):
+        name = m.group(1).strip()
+        if name and name not in out:
+            out.append(name)
+    for m in re.finditer(r"\[TOOL_CALLS\]\s*([^\[\s]+)\s*\[ARGS\]", text):
         name = m.group(1).strip()
         if name and name not in out:
             out.append(name)
     return out
 
 
-def tool_retry_note(reason: str, names: list[str], declared: list[str], near: str | None, *, form: str = "xml") -> str:
+def tool_retry_note(reason: str, names: list[str], declared: list[str], near: str | None, *, form: str = "xml",
+                    hytk_suffix: str = ":opensource") -> str:
     """(a): the user-turn note the one retry reads: why the call was not run, the declared tools, the hint."""
     what = {"rejected": "it names " + ", ".join(f"`{x}`" for x in names) + ", which is not one of the tools you can call",
             "cut_off": "it was cut off before its end",
@@ -2488,10 +2567,13 @@ def tool_retry_note(reason: str, names: list[str], declared: list[str], near: st
     hint = f" Did you mean `{near}`?" if near else ""
     if form == "json":
         example = f'{CALL_START}\n{{"name": "TOOL_NAME", "arguments": {{"PARAMETER_NAME": "value"}}}}\n{CALL_END}\n'
+    elif form == "nemochonk":
+        example = '[TOOL_CALLS]TOOL_NAME[ARGS]{"PARAMETER_NAME": "value"}\n'
     elif form == "inkling":
         example = 'TOOL_NAME<|content_invoke_tool_json|>{"name": "TOOL_NAME", "args": {"PARAMETER_NAME": "value"}}<|end_message|>\n'
     elif form == "hy4":
-        example = '<tool_calls:opensource><tool_call:opensource>TOOL_NAME<arg_key:opensource>PARAMETER_NAME</arg_key:opensource><arg_value:opensource>value</arg_value:opensource></tool_call:opensource></tool_calls:opensource>\n'
+        s = hytk_suffix
+        example = f'<tool_calls{s}><tool_call{s}>TOOL_NAME<arg_key{s}>PARAMETER_NAME</arg_key{s}><arg_value{s}>value</arg_value{s}></tool_call{s}></tool_calls{s}>\n'
     else:
         example = f"{CALL_START}\n{FUNC_START}TOOL_NAME>\n<parameter=PARAMETER_NAME>\nvalue\n</parameter>\n{FUNC_END}\n{CALL_END}\n"
     return (f"[Strata server] Your last reply ended with a tool call that was not run: {what}.{hint} The tools you can "
@@ -2527,7 +2609,13 @@ class ToolMarkupHold:
     def _opener(self, text: str) -> int:
         for m in _MARKUP_OPENER.finditer(text):
             seen = self.prev + text[:m.start()]
-            if _line_start(seen, len(seen)) and (self.fences + text[:m.start()].count("```")) % 2 == 0:
+            tok = m.group(0)
+            in_fence = (self.fences + text[:m.start()].count("```")) % 2 != 0
+            if in_fence:
+                continue
+            # #11596 / #11587: `<tool_call>` and `[TOOL_CALLS]` trigger mid-line too (outside code fences and inline backticks);
+            # bare `<function=` still requires line start to avoid matching HTML/prose.
+            if (tok in (CALL_START, _NEMO_CALL_OPEN) and not _in_inline_code(seen, len(seen))) or _line_start(seen, len(seen)):
                 return m.start()
         return -1
 
