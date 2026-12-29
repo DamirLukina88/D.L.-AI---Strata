@@ -11,11 +11,11 @@
 #
 # With the systemd user unit strata-server.service installed (tools/systemd/), start, stop, restart and logs go
 # through it (STRATA_UNIT names another).  RUN_SCRIPT and PORT can be overridden from the environment, e.g.
-# RUN_SCRIPT=./run-q2_0.sh ./strata.sh start
+# RUN_SCRIPT=./run-other.sh ./strata.sh start
 
 cd "$(dirname "$0")" || exit 1
 [ -n "$RUN_SCRIPT" ] && CHOSEN=1               # a script from the environment runs as given, not through the unit
-RUN_SCRIPT="${RUN_SCRIPT:-./run-coder-iq1_m.sh}"
+RUN_SCRIPT="${RUN_SCRIPT:-./run-ray.sh}"
 PORT="${PORT:-8080}"
 OUT="strata-server.out"
 PIDFILE="strata-server.pid"

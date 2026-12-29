@@ -7,11 +7,12 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
 
 ## Layout
 
-- The engine Ray runs is built from branch `ray-engine-67`: upstream's v0.2.21 `engine/` tree with this fork's few
-  changes on top (docs/RAY_CHANGES.md); the coder runs it from the data disk's `engines/ray-0.1.67c/` (branch
-  `ray-engine-67-q6inplace`: the output heads packed in place, `STRATA_Q6_PACKED_IN_PLACE=1`). `src/`, `include/`
-  are the older 0.1.44.1-based engine, kept as the way back. `setup.py`, `setup.sh`, `START-HERE.bat`: the installer.
-- The web app's model menu lists the coder and Qwen4-35B-A3B Compact. Since 2026-12-23 Qwen4 runs on upstream's main
+- The coder (Qwen3.8-Flash-Next IQ1_M) was removed from this PC on 2026-12-30 at the user's request: its model, pack,
+  MTP files, picture file, saved conversation states and engines (`ray-0.1.67c` and older) are deleted, and its settings
+  are in the data disk's `configs-off/coder/`. The branches of its engine stay (`ray-engine-67`,
+  `ray-engine-67-q6inplace`: upstream's v0.2.21 `engine/` tree with this fork's few changes), and so does the server
+  code. `src/`, `include/` are the older 0.1.44.1-based engine. `setup.py`, `setup.sh`, `START-HERE.bat`: the installer.
+- The web app's model menu lists Qwen4-35B-A3B Compact only, and `run-ray.sh` starts the server on it. Since 2026-12-23 Qwen4 runs on upstream's main
   `strata` engine built for its shape (the data disk's `engines/main-0.1.92-q4_lite/`: v0.2.40 with
   `-DSTRATA_GEOMETRY=q4_lite`, and upstream's picture readers `strata-vision-hip` and `strata-vision`), from upstream's
   own conversion in `models/qwen4-35b-a3b/main/` and with upstream's gfx11 arguments, behind the same server
@@ -21,7 +22,7 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
 - Hy4-Flash ran as upstream's own engine program (`strata-hy4`) behind the same server (`serve/hy4_*.py`), only under
   a memory cap (it reads from the SSD). Its config and Q2_0's left the menu on 2026-12-05 (the data disk's
   `configs-off/`); both models, Q2_0's pack and the Hy4 engine were deleted on 2026-12-12, while the server code stays.
-  `mtp/` stays: the coder's MTP files (`mtp/rt`) are built from its `mtp-q2_0.gguf`. Inkling-2-Mini was removed from this PC on 2026-11-23; its server
+  Inkling-2-Mini was removed from this PC on 2026-11-23; its server
   code (`serve/inkling_*.py`) stays as upstream wrote it, unused, so later ports still match.
 - `serve/server.py`: the HTTP handler (`make_handler`) and `main`; it re-exports the modules it was split into
   (`engine`, `service`, `vision`, `engine_args`, `textcore`, `request_stats`, `api_formats`, `http_security`, `config`,

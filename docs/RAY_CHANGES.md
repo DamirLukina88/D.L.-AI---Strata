@@ -11,6 +11,13 @@ Radeon RX 7600 XT 16 GB `gfx1102`, CachyOS, ROCm) and only the fixes that apply 
 changes on top (v0.2.21 on branch `ray-engine-67` since 2026-11-24, below). The reviews live in the shared memory store (project `strata`, pages
 named `upstream-v0-2-*-review-*`); they are not part of this repository.
 
+## Models on this PC
+
+- **2026-12-30: the coder removed.** Ray runs Qwen4-35B-A3B Compact only. Qwen3.8-Flash-Next Coder IQ1_M left the model
+  menu, and its model, pack, MTP files, picture file, saved conversation states and engines were deleted (97 GB). The
+  start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
+  branches (`ray-engine-67*`) stay. The coder's sections below are history.
+
 ## Releases reviewed and ported
 
 - **0.2.0-beta, 0.2.1 (2026-10-20):** reviewed, nothing merged.

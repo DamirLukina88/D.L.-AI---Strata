@@ -44,6 +44,6 @@ GPU model. Run isolated copies instead.
 
 ## Web app
 
-`.venv/bin/python serve/server.py --engine strata --config <copy of strata-coder-iq1_m.json with its own "log"> --host
+`.venv/bin/python serve/server.py --engine strata --config <copy of strata-qwen4-35b-a3b-compact.json with its own "log"> --host
 127.0.0.1 --port 18080` with `env -u STRATA_API_KEY`; `lazy_load` keeps the model unloaded. Drive it in the built-in
 browser; stub `codeOp` in the page before clicking Apply so `/effort` doesn't reach the live daemon.
