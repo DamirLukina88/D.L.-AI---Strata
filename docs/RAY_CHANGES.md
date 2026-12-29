@@ -696,6 +696,15 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
     0/13 on the main engine, 12/13 on q4-lite, none reaching the report and email. Over the trial the main engine
     decoded a median 57.8 against 64.1 tok/s per request, with 96% of prompt tokens reused on both, so its faster
     prompt reading saved little. No crash on either.
+- **Switching to Qwen4 in the model menu works again (2026-12-29).** The pack Qwen4 has run from since 2026-12-23 names
+  its splitting rule `qwen4` in `tokenizer.json`, and `load_tokenizer_from_path` (`serve/textcore.py`), which a switch
+  uses, refused the name; the server's start did not read the name, so it worked. Upstream's rule is ported
+  (`5ddb28095`, `tools/strata_tokenizer.py`): `qwen4` splits as `qwen35`, and a piece that is a whole token is taken
+  without merges, as llama.cpp does. The start now loads through the same function, so both read a prompt the same way.
+  Checked on an isolated server with copies of both live configs, no model loaded: the switch failed with the old rule
+  and works both ways with the new one. Six files of this repository (docs, code) and a line of Croatian give the same
+  tokens as before; of the 248,320 vocabulary entries, 201 encode differently when written alone (the ones looked at are
+  Chinese). The coder's rule (`qwen35`) is unchanged.
 - **0.2.45 and 0.2.46 (2026-12-29), three server fixes ported 2026-12-29**, with upstream's tests where there are any
   (paths under upstream's `terminal/serve/` are `serve/` here). Not measured on the card. The rest of both releases
   is mostly Hy4.1-Flash, the desktop app and downloads; the new main engine (0.1.98) is not built or measured here yet.
