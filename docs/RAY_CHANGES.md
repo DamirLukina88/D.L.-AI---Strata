@@ -18,6 +18,19 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Whisper gets a names hint, 2026-12-30
+
+- **Why:** Whisper base wrote "rock conversion" for "ROCm version" and "solid craft" for SolidCraft.
+- **Change** (`names_hint`, `serve/transcribe.py`): a transcription in English without its own prompt gives whisper-cli a
+  list of ten names as its prompt. `STRATA_STT_HINT` replaces the list or, empty, turns it off. Other languages get no
+  hint: it was not tested with them.
+- **Measured** (Ryzen 5 3600, 40 English commands from four Piper voices, not a real speaker; the list holds the names
+  in the commands): word errors 6.2 % -> 1.3 %, with noise 5 dB below the voice 10.7 % -> 4.9 %; names right 14 -> 23 of
+  24. On 14 clips of silence, noise, hum and taps no name was made up. On 42 real wake-word clips "Ray" was heard more
+  often; one "Here we go" became "Here, Ray".
+- **TinyASR** (Telegram, INT4, English pack) on the same clips: 0.06 s against Whisper's 1.1 s per command, but 8.6 %
+  and 8.3 % word errors at its best hint strength. Not taken. Croatian was not tested on either.
+
 ## A failed edit shows the file's current lines, 2026-12-30
 
 - **Why:** when `replace_file_content` did not find its TargetContent, Ray got the path and nothing else. In his saved

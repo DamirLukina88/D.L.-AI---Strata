@@ -194,6 +194,8 @@ and seamlessly inspect or continue it from your terminal:
 ### 3. Local Whisper Speech-to-Text (STT) & Hands-Free Auto-Send
 Dictate prompts privately with 100% offline speech recognition:
 - **Local Whisper Engine:** runs on the PC host via `whisper.cpp` (`ggml-base.bin`) through `POST /v1/audio/transcriptions` with zero cloud leaks.
+- **Names hint:** in English, Whisper is told the names it does not know (Ray, Strata, SolidCraft, ROCm, ...).
+  `STRATA_STT_HINT="name, name"` in the server's environment replaces the list; set to nothing, it turns the hint off.
 - **Real-Time Interim Speech:** progressive interim speech population renders in the composer while walking or talking.
 - **Dual-Mode Voice Typing:** click to toggle recording, or hold-to-talk with visual recording pulse.
 - **Easy Effects microphone:** Whisper recordings use the *Easy Effects Source* when the browser lists it, with the

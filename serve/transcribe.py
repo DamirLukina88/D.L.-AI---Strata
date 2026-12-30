@@ -13,6 +13,11 @@ import tempfile
 from pathlib import Path
 
 
+# Names Whisper's base model does not know ("ROCm" came out as "rock conversion"), given to it as its prompt.
+# STRATA_STT_HINT replaces the list; set to nothing, it turns the hint off.
+NAMES_HINT = "Ray, Strata, SolidCraft, ROCm, Zagreb, Home Assistant, Qwen, Piper, Claude, Antigravity."
+
+
 class TranscriptionError(Exception):
     """Raised when audio transcription fails."""
     pass
@@ -48,6 +53,14 @@ def get_stt_status() -> dict:
     }
 
 
+def names_hint(lang_code: str | None) -> str | None:
+    """The names hint for a request without its own prompt.  English only (whisper-cli's default when no language is
+    given): the hint is not tested with other languages."""
+    if lang_code not in (None, "en"):
+        return None
+    return os.environ.get("STRATA_STT_HINT", NAMES_HINT).strip() or None
+
+
 def clean_transcript(text: str) -> str:
     """Cleans whisper-cli standard output of runtime logs and timestamps."""
     lines = []
@@ -76,7 +89,7 @@ def transcribe_audio(
     Args:
         audio_bytes: Binary audio payload.
         language: Language code (e.g. 'en', 'en-US', 'de', 'hr') or None/'auto'.
-        prompt: Optional initial prompt for transcription context.
+        prompt: Optional initial prompt for transcription context (default: names_hint).
         timeout_s: Maximum execution duration in seconds.
 
     Returns:
@@ -123,6 +136,7 @@ def transcribe_audio(
             cmd = [whisper_cli, "-m", model_path, "-f", wav_path, "-nt", "-np"]
             if lang_code:
                 cmd.extend(["-l", lang_code])
+            prompt = prompt or names_hint(lang_code)
             if prompt:
                 cmd.extend(["--prompt", prompt])
 

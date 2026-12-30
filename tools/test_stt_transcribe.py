@@ -6,6 +6,7 @@ Tests:
 3. transcribe_audio() WAV audio transcription
 4. transcribe_audio() WebM Opus transcoding and transcription
 5. Error handling for empty/corrupt audio
+6. The names hint whisper-cli gets
 """
 from __future__ import annotations
 
@@ -15,9 +16,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from serve import transcribe
 from serve.transcribe import (
     clean_transcript,
     get_default_model_path,
@@ -122,6 +125,40 @@ class TestSTTTranscribe(unittest.TestCase):
             self.assertTrue(len(result) > 0, "Expected non-empty transcript")
             lower = result.lower()
             self.assertTrue("speech" in lower or "testing" in lower or "text" in lower, f"Unexpected transcript: {result}")
+
+
+class NamesHint(unittest.TestCase):
+    """What whisper-cli is started with; no model or audio needed."""
+
+    def prompt(self, hint: str | None = None, **kw) -> str | None:
+        env = {k: v for k, v in os.environ.items() if k != "STRATA_STT_HINT"}
+        if hint is not None:
+            env["STRATA_STT_HINT"] = hint
+        done = subprocess.CompletedProcess([], 0, "hello", b"")
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(transcribe.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), \
+                mock.patch.object(transcribe, "get_default_model_path", return_value="/m/ggml-base.bin"), \
+                mock.patch.object(transcribe.subprocess, "run", return_value=done) as run:
+            self.assertEqual(transcribe_audio(b"x", **kw), "hello")
+        cmd = run.call_args_list[-1].args[0]
+        self.assertEqual(cmd[0], "/usr/bin/whisper-cli")
+        return cmd[cmd.index("--prompt") + 1] if "--prompt" in cmd else None
+
+    def test_english_and_no_language_get_the_names(self):
+        for lang in ("en", "en-US", "en_GB", None, "", "auto"):
+            self.assertEqual(self.prompt(language=lang), transcribe.NAMES_HINT, lang)
+
+    def test_another_language_gets_no_hint(self):
+        for lang in ("hr", "hr-HR", "de"):
+            self.assertIsNone(self.prompt(language=lang), lang)
+
+    def test_a_request_s_own_prompt_wins(self):
+        self.assertEqual(self.prompt(language="en", prompt="Warp drive."), "Warp drive.")
+        self.assertEqual(self.prompt(language="hr", prompt="Dobar dan."), "Dobar dan.")
+
+    def test_the_setting_replaces_the_list_or_turns_it_off(self):
+        self.assertEqual(self.prompt(hint="Bosch, Knipex.", language="en"), "Bosch, Knipex.")
+        self.assertIsNone(self.prompt(hint="", language="en"))
 
 
 if __name__ == "__main__":
