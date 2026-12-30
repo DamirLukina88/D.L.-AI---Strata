@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice assistant for Strata</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.ts"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Voice assistant for Strata</h1>
+      <a href="animations.html">Ray's animations</a>
+    </header>
+
+    <main>
+      <section class="chat" aria-label="Conversation">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <form id="ask" class="ask">
+          <!-- Ray sits on the upper edge of this box. He draws himself (see avatar/ray.ts). -->
+          <div id="ray" class="ray"></div>
+          <textarea id="question" rows="1" placeholder="Ask something" aria-label="Your question"></textarea>
+          <button id="stop" type="button" hidden>Stop</button>
+          <button id="microphone" type="button" aria-pressed="false" aria-label="Dictate" title="Tap to start and stop, or hold while you speak (F9)">🎤</button>
+          <button type="submit" class="main">Send</button>
+        </form>
+        <p id="status" class="status" role="status"></p>
+        <p id="missing" class="status"></p>
+      </section>
+
+      <!-- Each field has the name of the setting it changes (see settings.ts). -->
+      <form id="settings" class="settings" aria-label="Settings">
+        <fieldset>
+          <legend>Dictation</legend>
+          <label>Language <select name="language"></select></label>
+          <label>Microphone <select name="microphone"></select></label>
+          <label>
+            Names it should know
+            <input name="names" type="text" placeholder="Strata ROCm Zagreb" />
+            <small>Separated by spaces. Only for English.</small>
+          </label>
+          <label class="check"><input name="stopOnSilence" type="checkbox" /> Stop when I am silent</label>
+          <label class="check"><input name="sendAutomatically" type="checkbox" /> Send automatically</label>
+        </fieldset>
+        <fieldset>
+          <legend>Voice</legend>
+          <label class="check"><input name="speakAnswers" type="checkbox" /> Answer aloud when I ask aloud</label>
+          <label class="check"><input name="onlyEnglish" type="checkbox" /> Reply only in English</label>
+          <label>
+            Voice <select name="voice"></select>
+            <small>Ray's own voice (hfc_male) is only for non-commercial use.</small>
+          </label>
+          <label>Speed <output for="speed"></output><input id="speed" name="speed" type="range" min="0.6" max="1.6" step="0.05" /></label>
+          <label>Pitch <output for="pitch"></output><input id="pitch" name="pitch" type="range" min="0.8" max="1.8" step="0.05" /></label>
+        </fieldset>
+        <fieldset>
+          <legend>Ray</legend>
+          <label class="check"><input name="showRay" type="checkbox" /> Show Ray</label>
+        </fieldset>
+      </form>
+    </main>
+  </body>
+</html>

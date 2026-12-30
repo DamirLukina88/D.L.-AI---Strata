@@ -1,0 +1,5 @@
+# Fetched or built by install.sh: speech models, TinyASR's source, and the finished recognizer program.
+/downloads/
+/recognizer/target/
+# Your own settings, see README.md
+/.env

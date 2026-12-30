@@ -1,0 +1,18 @@
+[package]
+name = "voice-recognizer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Local dictation for the Strata voice assistant: sound in, live text out, on the processor only."
+publish = false
+
+[dependencies]
+# The speech recognition itself (Telegram, Apache-2.0). `install.sh` puts its source here, at one checked version.
+tinyasr = { path = "../downloads/tinyasr" }
+# Reads Hunspell word lists, to tell real words from misheard ones (MPL-2.0).
+spellbook = "0.4.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

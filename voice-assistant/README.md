@@ -1,0 +1,106 @@
+# Voice assistant for Strata
+
+Talk to Strata, and hear its answers. Everything runs on your own computer: no cloud service hears you, and the graphics
+card stays free for the model.
+
+![A spoken question becomes text, two tools run, and the answer is read aloud](docs/pictures/demo.gif)
+
+This is a small working demo beside a normal Strata server. It shows three things that could become part of Strata's app.
+Each one works without the others.
+
+| Part | What it does |
+|---|---|
+| **Dictation** | Writes while you speak, and corrects earlier words as it hears more. Knows by itself whether you speak English, Croatian or German. Stops when you are silent. |
+| **Voice** | Reads the answer aloud while it is still being written. Says "21 degrees Celsius" for "21 °C", and leaves out code and symbols. |
+| **Ray** | A little red panda who shows what is going on: he listens, thinks, speaks, works on long tasks, and falls asleep when nobody needs him. |
+
+Why? Strata's microphone button uses the speech service of the browser. On Linux the app's window has none, and on
+Windows some people report that it never connects
+([#4765](https://github.com/Niko1221/Strata/issues/4765), [#9312](https://github.com/Niko1221/Strata/issues/9312)).
+
+## Try it
+
+You need Linux, [Node](https://nodejs.org) 24.12 or newer (Strata needs it too), and [Rust](https://rustup.rs). Then it is two
+steps. The first one tells you if something is missing.
+
+**1. Install everything:**
+
+```bash
+./install.sh
+```
+
+It downloads about 200 MB (speech recognition, Piper and Ray's voice), checks every file, and builds a small program. Everything
+stays in the folder `downloads`. Delete that folder, and it is all gone.
+
+> **Ray's voice is for non-commercial use only** (its licence is CC BY-NC-SA 4.0). For any other use, install the voice "john",
+> which is in the public domain: `./install.sh --free-voice`
+
+**2. Start it**, and open <http://localhost:8600>:
+
+```bash
+npm start
+```
+
+If Strata is running on its usual address, it answers your questions. If not, every question gets a sample answer, so you
+can try everything without a model.
+
+### How to use it
+
+- **Tap** the microphone (or F9) to start, and tap again to stop. Or just stop speaking.
+- **Hold** it to speak for as long as you hold it, like a walkie-talkie.
+- **Escape** stops everything. So does a click on Ray.
+- A spoken question gets a spoken answer. Every answer also has a "Read aloud" button.
+- The page "Ray's animations" has a button for each thing he can do.
+
+## Settings of the server
+
+All of them are optional. To keep a setting, write it into a file named `.env` in this folder, for example
+`PIPER_VOICE=en_US-john-medium`.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `STRATA_URL` | where Strata runs | `http://127.0.0.1:8080` |
+| `STRATA_API_KEY` | Strata's key, if it has one. The web page never sees it | |
+| `VOICE_PORT` | the port of this demo | `8600` |
+| `PIPER` | the Piper program | the one from `install.sh`, else the installed `piper` |
+| `PIPER_VOICES` | the folder with voices | the one from `install.sh`, else `~/.local/share/piper/voices` |
+| `PIPER_VOICE` | the voice to begin with | `en_US-hfc_male-medium` (non-commercial use only), or `en_US-john-medium` when only that is installed |
+
+**Tip for automatic language:** install the Hunspell word lists of your languages from your Linux distribution (for example
+`hunspell-en_us` and `hunspell-de`), and then run `./install.sh` again. With them, the program notices when it has heard the
+wrong language. This matters if you speak with an accent (see [the example](docs/BENCHMARK.md#an-accent-and-how-the-word-check-helps)).
+
+## Meet Ray
+
+![Ray's moods](../docs/media/ray/moods.png)
+
+| Waking up | A cocoa break during a long think | Solving a hard problem | Switching on a light |
+|---|---|---|---|
+| ![](../docs/media/ray/waking.gif) | ![](../docs/media/ray/cocoa-classic.gif) | ![](../docs/media/ray/work-cube.gif) | ![](../docs/media/ray/home-lamp.gif) |
+
+He is drawn by the code, dot by dot. There are no picture files, and he costs nothing while he is not on the screen.
+
+## What it cannot do yet
+
+- It was tested by one person, on one Linux computer. **Windows and macOS are not tested.** The installer is for Linux.
+- It runs in a web browser. **It has not been tried inside the window of Strata's desktop app.**
+- Three languages. TinyASR has models for more, but we only offer what we could check with our own ears.
+- The voice only speaks English. So Ray answers in English, whatever language you use. You can switch that off ("Reply only in
+  English"), but then an English voice reads the foreign words.
+- The voice cannot be interrupted by speaking. Press Escape first.
+
+## For developers
+
+```bash
+npm test
+cargo test --release --manifest-path recognizer/Cargo.toml
+```
+
+The tests need no graphics card, no model and no Strata server. The second one needs the source that `install.sh` has
+downloaded.
+
+- [How it works](docs/HOW_IT_WORKS.md): the way from your voice to the answer, and where to find each part.
+- [Benchmark](docs/BENCHMARK.md): how well it understands, and how we measured that.
+- [Licences](docs/LICENCES.md): what is ours, and what is not.
+
+The code is under the [MIT licence](LICENSE), and so is Ray's picture. His voice is not ours, and it is for non-commercial use only.

@@ -1,0 +1,118 @@
+/* The look of the demo page. It follows the light or dark theme of the system. */
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f4f6f8, #12161b);
+  --surface: light-dark(#ffffff, #1a2027);
+  --line: light-dark(#d3dae1, #323b46);
+  --text: light-dark(#17202a, #e6eaee);
+  --quiet: light-dark(#55626f, #9aa7b4);
+  --accent: light-dark(#0369a1, #38bdf8);
+  --on-accent: light-dark(#ffffff, #0b1620);
+  --alarm: light-dark(#b42318, #ff8a80);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+header { display: flex; align-items: baseline; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 1.1rem; margin: 0; }
+h2 { font-size: 1rem; margin: 20px 0 8px; }
+a { color: var(--accent); }
+
+main { flex: 1; min-height: 0; display: flex; }
+
+/* --- buttons and fields --- */
+
+button, select, input[type='text'], textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.main { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* --- the conversation --- */
+
+.chat { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 20px; }
+.messages { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.message { max-width: min(640px, 90%); padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); }
+.message.assistant { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); }
+.message pre { overflow-x: auto; margin: 8px 0; padding: 8px; border-radius: 6px; background: var(--page); }
+.speak { margin-top: 8px; padding: 2px 8px; font-size: 0.8rem; color: var(--quiet); }
+.note { margin: 0; font-size: 0.85rem; color: var(--quiet); }
+.note.error { color: var(--alarm); }
+
+.ask { position: relative; display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.ask textarea { flex: 1; min-width: 0; resize: none; max-height: 200px; }
+.status { min-height: 1.5em; margin: 4px 0 0; font-size: 0.85rem; color: var(--quiet); }
+
+#microphone[data-state='starting'], #microphone[data-state='finishing'] { opacity: 0.6; }
+#microphone[data-state='listening'] { background: var(--alarm); border-color: transparent; animation: pulse 1.4s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--alarm) 30%, transparent); } }
+
+/* --- Ray --- */
+
+/* He sits on the upper edge of the question box. He comes quickly and goes slowly (FADE_MS in avatar/ray.ts). */
+.ray {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% - 3px);
+  width: 138px;
+  height: 120px;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 700ms ease, transform 700ms ease;
+}
+.ray.is-here { opacity: 1; transform: none; transition-duration: 160ms; }
+.ray:not(.is-here) { pointer-events: none; }
+.ray canvas { display: block; width: 100%; height: 100%; }
+
+/* While he is there, the conversation leaves room for him, so he never covers the last message. */
+.chat:has(.ray.is-here) .messages { padding-bottom: 116px; }
+
+/* --- the settings --- */
+
+.settings { width: 290px; overflow-y: auto; padding: 16px 20px; border-left: 1px solid var(--line); }
+.settings fieldset { border: 0; padding: 0; margin: 0 0 20px; }
+.settings legend { font-weight: 600; padding: 0; }
+.settings label { display: block; margin-top: 10px; font-size: 0.9rem; }
+.settings select, .settings input:not([type='checkbox']) { display: block; width: 100%; margin-top: 4px; }
+.settings output { float: right; color: var(--quiet); }
+.settings small { color: var(--quiet); }
+
+/* --- the page with all animations --- */
+
+.stage { position: relative; width: 414px; max-width: 90vw; height: 360px; margin: 0 auto; border-bottom: 1px solid var(--line); }
+.stage .ray { position: static; width: 100%; height: 100%; }
+.animations { flex: 1; overflow-y: auto; padding: 16px 20px; }
+.animations p { max-width: 640px; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 760px) {
+  main { flex-direction: column; overflow-y: auto; }
+  .chat { flex: none; min-height: 75dvh; }
+  .settings { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ray, .ray.is-here { transition: none; }
+  #microphone[data-state='listening'] { animation: none; }
+}
