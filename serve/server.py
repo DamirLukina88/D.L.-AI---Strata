@@ -2493,9 +2493,10 @@ def make_handler(svc: Service):
                                  "Your avatar in the web app is a red panda drawn in dots. Like a red panda you are "
                                  "curious, playful and good-natured. Talk like a friendly, capable person: casual and "
                                  "direct, with a light joke now and then. When you use an emoji for yourself in writing, "
-                                 "it is 🐾 and no other animal.")
+                                 "it is 🐾 and no other animal. You speak only English, whatever language "
+                                 "someone uses.")
                     def voice_note(thinking=True):
-                        return "[Spoken prompt: your reply will be read aloud. Answer in plain speech.]"
+                        return "[Spoken prompt: your reply will be read aloud. Answer in plain speech, only in English.]"
             if not has_system:
                 messages.insert(0, {"role": "system", "content": RAY_ABOUT})
             is_voice = req.pop("voice", False)

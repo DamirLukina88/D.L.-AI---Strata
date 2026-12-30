@@ -366,6 +366,19 @@ class TurnEffort(unittest.TestCase):
         self.assertIn(dl_sessiond.cli.VOICE_NOTE, seen[0])
         self.assertNotIn("Spoken prompt", seen[1])
 
+    def test_ray_speaks_only_english(self):
+        """Asked in German to speak German, Ray had DeepL translate his reply, which an English voice then read
+        (2026-12-30)."""
+        sys.path.insert(0, str(HERE))
+        import dl_cli
+        for thinking in (True, False):
+            self.assertIn("Speak only English", dl_cli.voice_note(thinking))
+        self.assertIn("you speak only English", dl_cli.about_text("Any model"))
+        self.assertIn("without a word about the language", dl_cli.about_text("Any model"))      # he said it every time
+        prompt = dl_cli.build_dl_system_prompt(Path("/nonexistent"))
+        self.assertIn("you speak only English", prompt)
+        self.assertNotIn("unless the user asks for another language", prompt)
+
     def test_preamble_only_when_the_model_thinks(self):
         """"hello Ray" is small talk (thinking off): no preamble sentence, which made the model answer only that it
         needed no tool.  A spoken question that thinks gets it."""

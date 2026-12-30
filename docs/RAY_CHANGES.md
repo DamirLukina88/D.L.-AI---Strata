@@ -18,6 +18,16 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Ray speaks only English, 2026-12-30
+
+- **Why:** he understands Croatian and German, but the local model writes them badly and his voice is English. Asked in
+  German to speak German, he had DeepL translate his reply; once he began a reply in broken Croatian by himself.
+- **Change:** his instructions and the note on every spoken prompt say that his replies are always English, whatever
+  language is used, also when asked for another. A text the user asks for in another language (a translation, an email, a
+  document) still goes through DeepL (`tools/dl_prompt.py`).
+- He mentions it only when asked to speak another language: at first he began every such answer with it.
+- An open conversation keeps its earlier instructions until `/new`; the spoken note applies at once.
+
 ## Automatic language in dictation, 2026-12-30
 
 - **Change:** *Speech recognition language* has "Automatic", which detects which of TinyASR's installed languages is
