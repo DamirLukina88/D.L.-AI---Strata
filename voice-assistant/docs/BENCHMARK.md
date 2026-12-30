@@ -20,6 +20,8 @@ A "word error" is a word that is wrong, missing, or too much. Capital letters an
 
 Please read these numbers with care:
 
+- The talks were measured in the web app of our fork, which uses the same recognizer. This demo is a rewrite of it. On 192 test
+  recordings, both wrote exactly the same text.
 - It is one speaker for each language, and one minute of speech. That shows that it works. It is not a scientific study.
 - Captions are not always word for word. We did not correct them, so some "errors" may be right. The Croatian result was not
   checked by ear.

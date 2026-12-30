@@ -20,10 +20,17 @@ Windows some people report that it never connects
 
 ## Try it
 
-You need Linux, [Node](https://nodejs.org) 24.12 or newer (Strata needs it too), and [Rust](https://rustup.rs). Then it is two
-steps. The first one tells you if something is missing.
+You need Linux, [Node](https://nodejs.org) 24.12 or newer (Strata needs it too), and [Rust](https://rustup.rs). Then it is three
+steps.
 
-**1. Install everything:**
+**1. Get this folder:**
+
+```bash
+git clone --depth 1 https://github.com/DamirLukina88/D.L.-AI---Strata.git
+cd D.L.-AI---Strata/voice-assistant
+```
+
+**2. Install everything.** This tells you first if something is missing.
 
 ```bash
 ./install.sh
@@ -35,7 +42,7 @@ stays in the folder `downloads`. Delete that folder, and it is all gone.
 > **Ray's voice is for non-commercial use only** (its licence is CC BY-NC-SA 4.0). For any other use, install the voice "john",
 > which is in the public domain: `./install.sh --free-voice`
 
-**2. Start it**, and open <http://localhost:8600>:
+**3. Start it**, and open <http://localhost:8600>:
 
 ```bash
 npm start
