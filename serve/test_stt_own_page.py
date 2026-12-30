@@ -47,6 +47,19 @@ class SpeechUploadFromTheOwnPage(unittest.TestCase):
     def test_the_own_page_gets_past_the_content_type_check(self):
         self.assertNotIn(self.post(f"http://{self.host}"), (403, 415))   # whatever the transcriber says, not refused
 
+    def test_live_text_takes_json_from_the_own_page_only(self):
+        def ask(origin, ctype, body=b'{"language": "xx"}'):
+            req = urllib.request.Request(f"http://{self.host}/v1/audio/live", method="POST", data=body,
+                                         headers={"Content-Type": ctype, "Origin": origin})
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=30)
+            e.exception.close()
+            return e.exception.code
+        own = f"http://{self.host}"
+        self.assertEqual(ask(own, "application/json"), 409)              # reached: no such language
+        self.assertEqual(ask(own, "application/json", b"[]"), 400)
+        self.assertEqual(ask("https://evil.example", "text/plain"), 403)
+
     def test_another_page_is_still_refused(self):
         self.assertIn(self.post("https://evil.example"), (403, 415))
         self.assertEqual(self.post(f"http://localhost:{self.httpd.server_address[1] + 1}"), 415)

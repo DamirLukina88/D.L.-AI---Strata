@@ -18,6 +18,69 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Automatic language in dictation, 2026-12-30
+
+- **Change:** *Speech recognition language* has "Automatic", which detects which of TinyASR's installed languages is
+  spoken (Telegram's `tinylid`, 4.4 MB, in the same library). It is used without a choice when the browser's language is
+  one of them. German came with it (pack `fr-de.tzf`, 37 MB).
+- **How:** a dictation starts in English. From 1.5 s to 15 s of sound, and at the end of a shorter one, the detector
+  hears all of it again (9 ms, slowest 28 ms). When it hears another language, a new session takes all the sound from
+  the start, so the first words are written again. Under 5 s of sound it must be 30 % certain; after that the likeliest
+  language is enough, because sound from a room can leave every language under 10 %.
+- **Measured:** 80 English commands (half with noise) were all heard as English, from 1 s on. Made to start in Croatian,
+  30 of 30 English ones changed to English at 1.6 s. With all three languages installed, 42 real clips of just "Okay, Ray" and 20 noisy commands all ended in English.
+- **Real speech:** talks played on speakers into the microphone, up to 60 s each, against the videos' written captions:
+  German 5.5 % word errors (9 of 164), Croatian 21.7 % (36 of 166; not checked by ear, so it may include words the
+  captions changed), English 5.1 % and 7.8 % (two runs). One run each for German and Croatian. An earlier Croatian run
+  of 18.7 s stayed in English, when 30 % certainty was still needed at any length.
+- **Accents:** the detector goes by the sound, and three German sentences of a Croatian speaker were heard as Croatian (up
+  to 77 % sure) and written as nonsense. So after 3, 6, 10 and 15 s and at the end the words are checked too: when less
+  than 70 % of the text (by letters) is real words, the other languages write the sound as well, and one with clearly
+  more real words wins. The words alone cannot decide, as the Croatian model writes some English sentences in good
+  Croatian. It needs the Hunspell library and word lists (`en_US`, `hr_HR`, `de_DE`, each `.dic` and `.aff`) in
+  `~/.local/share/tinyasr/words/`; without them only the detector decides.
+- **Measured:** logged texts in the right language were 81 to 100 % real words, the misheard ones 0 to 52 %. 51 English
+  clips all stayed English. The last answer takes about 0.3 s, up to 1 s when all three languages write. Two
+  German sentences by the same speaker then came out in German (91 and 100 % real words), though the detector was 77 and
+  96 % sure of Croatian.
+- The server's log names the setting, what the detector heard, the shares of real words, the language and the
+  length of each live dictation, not its text.
+
+## Live text while dictating, 2026-12-30
+
+- **Change:** in TinyASR's languages the web app shows the words while the user speaks and corrects them as more is
+  heard, through TinyASR's live sessions. Before, it sent the whole recording again every 2.5 s or at a pause. Other
+  languages still do that.
+- **How:** an audio worklet (`serve/web/stt-worklet.js`) takes the microphone's sound at 16 kHz and `LiveText`
+  (`app-03-stt.js`) sends it in pieces of 320 ms or more to `POST /v1/audio/live`, one request at a time.
+  `serve/stt_live.py` keeps one TinyASR process per dictation: at most two, ended after 20 s without sound.
+- **The way back:** the recording runs beside it. If the worklet, a request or TinyASR fails, or the browser gives no
+  sound, the recording goes to `/v1/audio/transcriptions` as before.
+- **Measured** on the Ryzen 5 3600, the same 40 English commands: 4.2 % word errors, with noise 6.2 %, fewer than the
+  finished recording gives (5.5 % and 8.1 %), so the live text is also the final one. A session starts in 0.23 s and a
+  piece takes about 80 ms. Croatian is not measured, as below.
+- **"Hvala." out of nothing:** a Croatian session that ended on silence always added "Hvala.". So half a second of
+  silence goes in first, and the end adds words only when some were in progress. Of 14 clips without speech, 12 now
+  give nothing; faint noise and taps still give "Hvala.". English gives nothing on all 14.
+
+## TinyASR for English and Croatian dictation, 2026-12-30
+
+- **Change:** at the user's request the web app's microphone and audio files go to TinyASR (Telegram, Apache-2.0, INT4)
+  in English and Croatian; Whisper keeps every other language and steps in when TinyASR is missing or fails.
+  `serve/tinyasr.py` runs it as one short process per request, without the server's environment;
+  `tools/install_tinyasr.sh` downloads the pinned source and packs, checks their SHA-256 and builds the library.
+  `STRATA_STT_ENGINE=whisper` goes back.
+- **Processor only, one thread per real core** (the user's choice), read from the system's CPU topology. On the Ryzen 5
+  3600: 53 ms per command on the 6 real cores, 58 ms on 4 unpinned threads, 59 ms on all 12 hardware threads. A whole
+  request takes 0.34-0.37 s, most of it start and loading, against about 1.1 s for Whisper.
+- **English** (40 commands from four Piper voices, not a real speaker): word errors 5.5 %, with noise 8.1 %. Whisper with
+  its hint makes fewer: 1.3 % and 4.9 %.
+- **Names** go through TinyASR's context biasing, at strength 4 and with rare words only. The ten names Whisper gets put
+  "Claude", "Piper" or a repeated "Ray" into 9 of 42 real wake-word clips; the five in `NAMES` put none in, and all 24
+  names in the clean commands were right. Silence, noise, hum and taps give no text.
+- **Croatian is not measured:** there is no Croatian recording here, and TinyASR hears nothing in espeak-ng's voice, in
+  English either. Telegram's own figure is 8.7 % word errors on FLEURS. It gets no names: they replaced unclear words.
+
 ## Whisper gets a names hint, 2026-12-30
 
 - **Why:** Whisper base wrote "rock conversion" for "ROCm version" and "solid craft" for SolidCraft.
@@ -29,7 +92,7 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   24. On 14 clips of silence, noise, hum and taps no name was made up. On 42 real wake-word clips "Ray" was heard more
   often; one "Here we go" became "Here, Ray".
 - **TinyASR** (Telegram, INT4, English pack) on the same clips: 0.06 s against Whisper's 1.1 s per command, but 8.6 %
-  and 8.3 % word errors at its best hint strength. Not taken. Croatian was not tested on either.
+  and 8.3 % word errors at its best hint strength. Taken later the same day (above).
 
 ## A failed edit shows the file's current lines, 2026-12-30
 

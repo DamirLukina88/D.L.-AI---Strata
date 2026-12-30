@@ -1100,6 +1100,94 @@ assert.strictEqual(bridgeSim.resultPostedVal, "Phone flashlight turned ON.", "Br
   })().catch((e) => { console.error(e); process.exit(1); });
 }
 
-console.log("All STT, TTS Filter, Accessibility, Mobile Keyboard, Speaker Toggle, Cross-Device Audio Gating & Android Companion Bridge Tests Passed Successfully! (68/68)");
+// Test 69: Live text: pieces in order, one request at a time, and the recording as the way back
+const liveTextTest = (async () => {
+  const src = require("./web_app_source").appJsText();
+  const a = src.indexOf("const LIVE_RATE"), b = src.indexOf("// ------------------------------------------------------------------ Speech-to-Text");
+  const c = src.indexOf("const STTController"), d = src.indexOf("\n};", c) + 3;
+  assert.ok(a > 0 && b > a && d > c, "LiveText and STTController must be found in app-03-stt.js");
+  const page = (answer) => {
+    const sent = [], box = { value: "Note:", style: {}, setAttribute() {}, removeAttribute() {}, blur() {} };
+    let open = 0, most = 0;
+    class Tap { constructor() { this.port = {}; page.tap = this; } }
+    class Ctx {
+      constructor() { this.audioWorklet = { addModule: async () => {} }; }
+      createMediaStreamSource() { return { connect() {} }; }
+      async close() {}
+    }
+    const ctx = vm.createContext({
+      console, setTimeout, clearTimeout, AbortSignal, btoa, Uint8Array, DataView, Date, FormData: class { append() {} },
+      window: { AudioContext: Ctx, AudioWorkletNode: Tap }, AudioWorkletNode: Tap, document: {}, navigator: { language: "hr-HR" },
+      store: { get: (_, x) => x, set() {} }, headers: () => ({ Authorization: "k" }), toast(...t) { sent.push(["toast", ...t]); },
+      $: (id) => (id === "code-mobile-input" ? box : null), mergeSpeechTranscripts: (x, y) => (x && y ? `${x} ${y}` : x || y),
+      fetch: async (url, o) => {
+        most = Math.max(most, ++open);
+        await new Promise((r) => setTimeout(r, 5));
+        open--;
+        const body = url === "v1/audio/live" ? JSON.parse(o.body) : null;
+        sent.push([url, body]);
+        const r = answer(url, body, sent.length);
+        return { ok: r !== null, status: 500, json: async () => r || {} };
+      },
+    });
+    vm.runInContext(src.slice(a, b) + src.slice(c, d) + "\nthis.LiveText = LiveText; this.STT = STTController;", ctx);
+    return { ctx, sent, box, most: () => most };
+  };
+  const speak = async (live, blocks) => {
+    for (let i = 0; i < blocks; i++) {
+      page.tap.port.onmessage({ data: new Float32Array(1280).fill(i / 100) });     // 80 ms each
+      if (i % 4 === 3) await new Promise((r) => setTimeout(r, 3));
+    }
+  };
+  const record = async (p) => {
+    p.ctx.STT.live = new p.ctx.LiveText("hr-HR", (t) => { p.ctx.STT.interimText = t; p.ctx.STT.updateInput(); });
+    p.ctx.STT.baseText = "Note:";
+    const live = await p.ctx.STT.live.open();
+    live.connect({});
+    return live;
+  };
+  const texts = ["", "Upali", "Upali svjetlo"];
+  let p = page((url, body, n) => (url === "v1/audio/live" ? { id: "s", text: body.end ? "Upali svjetlo." : texts[Math.min(n - 1, 2)] } : { text: "recording" }));
+  let live = await record(p);
+  await speak(live, 20);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(p.box.value, "Note: Upali svjetlo", "the text must be in the box while speaking");
+  await p.ctx.STT.transcribeBlob({}, "code");
+  assert.strictEqual(p.box.value, "Note: Upali svjetlo.", "the last answer is the final text");
+  assert.strictEqual(p.most(), 1, "one request at a time");
+  assert.deepStrictEqual(p.sent[0], ["v1/audio/live", { language: "hr-HR" }]);
+  assert.ok(p.sent.every(([url]) => url === "v1/audio/live") && p.sent.at(-1)[1].end, "the recording is not sent when live text worked");
+  const pcm = Buffer.concat(p.sent.slice(1).map(([, body]) => Buffer.from(body.audio, "base64")));
+  assert.strictEqual(pcm.length, 20 * 1280 * 2, "every sample is sent once");
+  for (let i = 0; i < 20; i++) assert.strictEqual(pcm.readInt16LE(i * 2560), Math.trunc(Math.fround(i / 100) * 32767), "in order");
+
+  p = page((url, body, n) => (url === "v1/audio/live" ? (n < 3 ? { id: "s", text: "Upa" } : null) : { text: "Upali svjetlo." }));
+  live = await record(p);
+  await speak(live, 20);
+  await p.ctx.STT.transcribeBlob({}, "code");
+  assert.strictEqual(live.ok, false);
+  assert.deepStrictEqual([p.sent.at(-1)[0], p.box.value], ["v1/audio/transcriptions", "Note: Upali svjetlo."], "a failure sends the recording");
+
+  p = page((url) => (url === "v1/audio/live" ? { id: "s", text: "" } : { text: "Upali svjetlo." }));
+  live = await record(p);
+  live.since -= 3000;                                          // three seconds recorded, no sound from the context
+  await p.ctx.STT.transcribeBlob({}, "code");
+  assert.strictEqual(p.box.value, "Note: Upali svjetlo.", "a silent audio context must not lose the dictation");
+  // the language: "auto" when chosen or fitting the browser's, and only while the server can detect it
+  const lang = (chosen, browser, tiny) => {
+    p.ctx.store.get = (k, x) => (k === "stt_lang" ? chosen : x);
+    p.ctx.navigator.language = browser;
+    p.ctx.STT.tinyLanguages = tiny;
+    return p.ctx.STT.getLang();
+  };
+  const all = ["en", "hr", "auto"];
+  assert.deepStrictEqual([lang("", "en-US", all), lang("", "fr-FR", all), lang("auto", "fr-FR", all), lang("hr-HR", "en-US", all)],
+    ["auto", "fr-FR", "auto", "hr-HR"]);
+  assert.deepStrictEqual([lang("auto", "en-US", ["en"]), lang("", "hr-HR", [])], ["en-US", "hr-HR"]);
+  console.log("Test 69 (live text) passed");
+})();
+liveTextTest.catch((e) => { console.error(e); process.exit(1); });
+
+console.log("All STT, TTS Filter, Accessibility, Mobile Keyboard, Speaker Toggle, Cross-Device Audio Gating & Android Companion Bridge Tests Passed Successfully! (69/69)");
 
 

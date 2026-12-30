@@ -191,11 +191,20 @@ and seamlessly inspect or continue it from your terminal:
 - **Full transcript:** the session daemon writes every event to `~/.local/state/dl-ai/transcripts/<session>/<date>.jsonl` (`DL_TRANSCRIPT=0` turns it off). `/save full` exports the whole run since `/clear`; plain `/save` has only what is still in the context.
 - **Checks that see the whole run:** the browser check also finds pages a build script writes, and it runs at every YOLO auto-continue, not only when a request ends. The fresh-context reviewer reads every change since the request started, shell-command edits included (from the checkpoints). Its findings are shown on the Code tab, and its note survives handoffs while the agent works through it. An email that attaches a file changed in the request waits for that review first; findings hold it until fixed, so it goes out once.
 
-### 3. Local Whisper Speech-to-Text (STT) & Hands-Free Auto-Send
+### 3. Local Speech-to-Text (TinyASR, Whisper) & Hands-Free Auto-Send
 Dictate prompts privately with 100% offline speech recognition:
-- **Local Whisper Engine:** runs on the PC host via `whisper.cpp` (`ggml-base.bin`) through `POST /v1/audio/transcriptions` with zero cloud leaks.
-- **Names hint:** in English, Whisper is told the names it does not know (Ray, Strata, SolidCraft, ROCm, ...).
-  `STRATA_STT_HINT="name, name"` in the server's environment replaces the list; set to nothing, it turns the hint off.
+- **TinyASR for English, Croatian and German:** Telegram's small speech model runs on the PC's processor, one thread per real
+  core, about 0.4 s for a command (`serve/tinyasr.py`). `tools/install_tinyasr.sh` installs it (108 MB download, needs
+  cargo). It writes in the language chosen under *Speech recognition language*; **Automatic** detects which of
+  its languages is spoken after about 1.6 s and writes the start again if it began in the wrong one.
+  `STRATA_STT_ENGINE=whisper` in the server's environment turns it off.
+- **Live text** (English, Croatian and German): words appear while you speak and are corrected as more is heard ("rocket"
+  becomes "ROCm version"). The page sends the sound about three times a second to `POST /v1/audio/live`
+  (`serve/stt_live.py`); if anything there fails, the recording is transcribed as before.
+- **Local Whisper Engine:** every other language, and any time TinyASR is missing or fails, run on
+  the PC host via `whisper.cpp` (`ggml-base.bin`). Both answer `POST /v1/audio/transcriptions` with zero cloud leaks.
+- **Names hint:** in English, both are told names they do not know (Strata, SolidCraft, ROCm, ...).
+  `STRATA_STT_HINT="name, name"` in the server's environment replaces both lists; set to nothing, it turns the hint off.
 - **Real-Time Interim Speech:** progressive interim speech population renders in the composer while walking or talking.
 - **Dual-Mode Voice Typing:** click to toggle recording, or hold-to-talk with visual recording pulse.
 - **Easy Effects microphone:** Whisper recordings use the *Easy Effects Source* when the browser lists it, with the

@@ -329,16 +329,17 @@
         <div class="st-field android-hide" style="border-top:1px solid var(--st-line-soft);margin-top:16px;padding-top:14px;">
           <label class="st-label" for="stt-engine-select">Speech recognition engine (STT)</label>
           <select class="st-select" id="stt-engine-select" aria-label="Select speech recognition engine">
-            <option value="auto">Automatic (Local Whisper or Browser Native)</option>
-            <option value="whisper">Local Whisper (100% offline, works in Brave Desktop & all browsers)</option>
+            <option value="auto">Automatic (local, or the browser's own)</option>
+            <option value="whisper">Local: TinyASR or Whisper, by language (100% offline)</option>
             <option value="browser">Browser Native Speech (Web Speech API)</option>
           </select>
-          <div class="muted small" id="stt-engine-status" style="margin-top:4px;">Checking local Whisper engine...</div>
+          <div class="muted small" id="stt-engine-status" style="margin-top:4px;">Checking the local speech engine...</div>
         </div>
 
         <div class="st-field android-hide" style="margin-top:10px;">
           <label class="st-label" for="stt-lang-select">Speech recognition language (STT)</label>
           <select class="st-select" id="stt-lang-select" aria-label="Select speech recognition language">
+            <option value="auto" id="stt-lang-auto" hidden disabled>Automatic</option>
             <option value="en-US">English (United States)</option>
             <option value="en-GB">English (United Kingdom)</option>
             <option value="de-DE">Deutsch (Germany)</option>
@@ -802,7 +803,7 @@
 <script src="web/rayface.js?v=20261102-panda26"></script>
 <script src="web/app-01-util.js?v=20261115-split"></script>
 <script src="web/app-02-tts.js?v=20261115-split"></script>
-<script src="web/app-03-stt.js?v=20261115-split"></script>
+<script src="web/app-03-stt.js?v=20261230-auto"></script>
 <script src="web/app-04-tabs.js?v=20261115-split"></script>
 <script src="web/app-05-code.js?v=20261115-split"></script>
 <script src="web/app-06-access.js?v=20261206-localkey"></script>

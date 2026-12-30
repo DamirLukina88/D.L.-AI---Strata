@@ -1,4 +1,5 @@
-"""serve/transcribe.py - local speech-to-text audio transcription via whisper.cpp / whisper.
+"""serve/transcribe.py - local speech-to-text audio transcription: TinyASR for English and Croatian (serve/tinyasr.py),
+whisper.cpp / whisper for every other language and when TinyASR is missing or fails.
 
 Provides OpenAI-compatible audio transcription (POST /v1/audio/transcriptions)
 running 100% locally on the user's PC with zero cloud connections.
@@ -12,8 +13,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from serve import tinyasr
 
-# Names Whisper's base model does not know ("ROCm" came out as "rock conversion"), given to it as its prompt.
+
+# Names the speech models do not know (Whisper base wrote "rock conversion" for "ROCm version"), given as a hint.
 # STRATA_STT_HINT replaces the list; set to nothing, it turns the hint off.
 NAMES_HINT = "Ray, Strata, SolidCraft, ROCm, Zagreb, Home Assistant, Qwen, Piper, Claude, Antigravity."
 
@@ -44,21 +47,38 @@ def get_stt_status() -> dict:
     model_path = get_default_model_path()
     has_python_whisper = bool(shutil.which("whisper"))
 
-    available = bool(ffmpeg and (whisper_cli and model_path or has_python_whisper))
+    tiny = tinyasr.languages()
+
+    available = bool(ffmpeg and (whisper_cli and model_path or has_python_whisper or tiny))
     return {
         "available": available,
         "engine": "whisper-cli" if (whisper_cli and model_path) else ("openai-whisper" if has_python_whisper else None),
+        "tinyasr": tiny,                    # the languages TinyASR takes before Whisper is asked
         "model": os.path.basename(model_path) if model_path else None,
         "ffmpeg": bool(ffmpeg),
     }
 
 
-def names_hint(lang_code: str | None) -> str | None:
+def names_hint(lang_code: str | None, names: str = NAMES_HINT) -> str | None:
     """The names hint for a request without its own prompt.  English only (whisper-cli's default when no language is
     given): the hint is not tested with other languages."""
     if lang_code not in (None, "en"):
         return None
-    return os.environ.get("STRATA_STT_HINT", NAMES_HINT).strip() or None
+    return os.environ.get("STRATA_STT_HINT", names).strip() or None
+
+
+def tiny_hint(lang_code: str | None) -> str:
+    """TinyASR's names: a list of words it prefers, not a text to go on from (a request's own prompt is Whisper's)."""
+    return re.sub(r"[,.;\s]+", " ", names_hint(None if lang_code == "auto" else lang_code, tinyasr.NAMES) or "").strip()
+
+
+def language_code(language: str | None) -> str | None:
+    """"en-US" -> "en"; None when the request names no language; "auto" when TinyASR can detect it."""
+    if (language or "").strip().lower() == "auto" and tinyasr.ready("auto"):
+        return "auto"
+    if language and language.strip() and language.strip().lower() != "auto":
+        return language.strip().split("-")[0].split("_")[0].lower()
+    return None
 
 
 def clean_transcript(text: str) -> str:
@@ -84,12 +104,12 @@ def transcribe_audio(
     prompt: str | None = None,
     timeout_s: float = 30.0,
 ) -> str:
-    """Transcribes raw audio bytes (WebM, OGG, WAV, MP3, etc.) using local Whisper.
+    """Transcribes raw audio bytes (WebM, OGG, WAV, MP3, etc.) using local TinyASR or Whisper.
 
     Args:
         audio_bytes: Binary audio payload.
         language: Language code (e.g. 'en', 'en-US', 'de', 'hr') or None/'auto'.
-        prompt: Optional initial prompt for transcription context (default: names_hint).
+        prompt: Optional initial prompt for Whisper (default: names_hint); TinyASR gets names_hint only.
         timeout_s: Maximum execution duration in seconds.
 
     Returns:
@@ -126,12 +146,16 @@ def transcribe_audio(
         except subprocess.TimeoutExpired:
             raise TranscriptionError("ffmpeg audio transcoding timed out")
 
-        # Normalize language parameter (e.g. 'en-US' -> 'en')
-        lang_code = None
-        if language and language.strip() and language.strip().lower() != "auto":
-            lang_code = language.strip().split("-")[0].split("_")[0].lower()
+        lang_code = language_code(language)
 
-        # 2. Transcribe via whisper-cli (C++ engine) if model exists
+        # 2. TinyASR for its languages; no language is English, as in whisper-cli
+        if tinyasr.ready(lang_code or "en"):
+            try:
+                return tinyasr.transcribe(wav_path, lang_code or "en", tiny_hint(lang_code), timeout_s)
+            except tinyasr.TinyAsrError as e:
+                print(f"[strata] stt: TinyASR failed ({e}); using Whisper", flush=True)
+
+        # 3. Transcribe via whisper-cli (C++ engine) if model exists
         if whisper_cli and model_path:
             cmd = [whisper_cli, "-m", model_path, "-f", wav_path, "-nt", "-np"]
             if lang_code:
@@ -149,11 +173,11 @@ def transcribe_audio(
             except subprocess.TimeoutExpired:
                 raise TranscriptionError("whisper-cli transcription timed out")
 
-        # 3. Fallback to /usr/bin/whisper (Python CLI)
+        # 4. Fallback to /usr/bin/whisper (Python CLI)
         py_whisper = shutil.which("whisper")
         if py_whisper:
             cmd = [py_whisper, wav_path, "--output_dir", tmpdir, "--output_format", "txt"]
-            if lang_code:
+            if lang_code and lang_code != "auto":
                 cmd.extend(["--language", lang_code])
             try:
                 proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_s, text=True)
@@ -165,4 +189,4 @@ def transcribe_audio(
             except subprocess.TimeoutExpired:
                 raise TranscriptionError("whisper command timed out")
 
-        raise TranscriptionError("No local Whisper engine or model found on the system")
+        raise TranscriptionError("No local speech engine or model found on the system")

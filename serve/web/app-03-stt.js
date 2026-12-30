@@ -40,6 +40,115 @@ async function openRayMic(media) {
   return { stream, easyEffects: false };
 }
 
+// ------------------------------------------------------------------ Live text (serve/stt_live.py)
+// While the user speaks, the sound goes to the server about three times a second and the whole text so far comes back,
+// corrected as more is heard. One request at a time, so the pieces arrive in order; what is said meanwhile goes with
+// the next one. The recording goes on beside it: when anything here fails, finish() gives null and that is sent.
+const LIVE_RATE = 16000;
+const LIVE_PIECE = 5120;         // samples, 320 ms: what the model takes at a time
+
+class LiveText {
+  constructor(lang, onText) {
+    this.lang = lang;
+    this.onText = onText;
+    this.ctx = null;
+    this.id = null;
+    this.blocks = [];            // Float32Arrays not sent yet
+    this.waiting = 0;            // their samples
+    this.samples = 0;            // all samples so far
+    this.since = 0;
+    this.busy = null;            // the request on its way
+    this.ok = true;
+  }
+
+  // Before the microphone opens, so that no word is lost while the worklet and the model load.
+  async open() {
+    try {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: LIVE_RATE });
+      await this.ctx.audioWorklet.addModule("web/stt-worklet.js?v=20261230-live");
+      this.sendSound();
+    } catch (_) { this.fail(); }
+    return this;
+  }
+
+  connect(stream) {
+    if (!this.ok) return;
+    try {
+      const tap = new AudioWorkletNode(this.ctx, "ray-stt-tap", { numberOfOutputs: 0 });
+      tap.port.onmessage = (e) => this.hear(e.data);
+      this.ctx.createMediaStreamSource(stream).connect(tap);
+      this.since = Date.now();
+    } catch (_) { this.fail(); }
+  }
+
+  hear(block) {
+    if (!this.ok) return;
+    this.blocks.push(block);
+    this.waiting += block.length;
+    this.samples += block.length;
+    if (this.waiting >= LIVE_PIECE && !this.busy) this.sendSound();
+  }
+
+  takeSound() {
+    const bytes = new Uint8Array(this.waiting * 2), view = new DataView(bytes.buffer);
+    let at = 0;
+    for (const block of this.blocks) {
+      for (const s of block) { view.setInt16(at, Math.max(-1, Math.min(1, s)) * 32767, true); at += 2; }
+    }
+    this.blocks = [];
+    this.waiting = 0;
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(text);
+  }
+
+  // The text so far, or null when it failed.
+  sendSound(end = false) {
+    const body = this.id ? { id: this.id, audio: this.takeSound(), end } : { language: this.lang };
+    this.busy = (async () => {
+      try {
+        const res = await fetch("v1/audio/live", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const answer = await res.json();
+        this.id = answer.id;
+        if (this.ok && !end) this.onText(answer.text);
+        return answer.text;
+      } catch (_) {
+        this.fail();
+        return null;
+      } finally {
+        this.busy = null;
+      }
+    })();
+    return this.busy;
+  }
+
+  // The final text; null: send the recording instead.
+  async finish() {
+    const heardMs = this.samples / LIVE_RATE * 1000, spokenMs = Date.now() - this.since;
+    this.onText = () => {};
+    if (this.ctx) this.ctx.close().catch(() => {});
+    while (this.busy) await this.busy;
+    // a context the browser did not let run gives no sound, and "nothing was said" would be wrong
+    if (!this.ok || !this.since || heardMs < spokenMs * 0.8 - 500) { this.fail(); return null; }
+    return this.sendSound(true);
+  }
+
+  // Its session on the server ends by itself when no sound comes.
+  fail() {
+    if (this.ok && this.ctx) this.ctx.close().catch(() => {});
+    this.ok = false;
+    this.onText = () => {};
+    this.blocks = [];
+    this.waiting = 0;
+  }
+}
+
 // ------------------------------------------------------------------ Speech-to-Text (STT) Native Engine
 const STTController = {
   recognition: null,
@@ -64,10 +173,29 @@ const STTController = {
   lastTranscribedText: "",
   hasWhisper: false,
   whisperModel: null,
+  tinyLanguages: [],             // the languages the server gives to TinyASR (serve/tinyasr.py)
+  live: null,                    // LiveText while recording in one of them
 
-
+  // "auto": the server detects which of TinyASR's languages is spoken.  Also without a choice, when the browser is in one.
   getLang() {
-    return store.get("stt_lang", "") || navigator.language || "en-US";
+    const chosen = store.get("stt_lang", ""), browser = navigator.language || "en-US";
+    if (chosen && chosen !== "auto") return chosen;
+    if (!this.tinyLanguages.includes("auto")) return browser;
+    return chosen || this.tinyLanguages.includes(browser.slice(0, 2).toLowerCase()) ? "auto" : browser;
+  },
+
+  // The server's TinyASR languages: the choice "Automatic" names them, and is there only when it can detect them.
+  setTinyLanguages(codes) {
+    this.tinyLanguages = codes;
+    const select = $("stt-lang-select"), option = $("stt-lang-auto");
+    if (!select || !option) return;
+    const auto = codes.includes("auto");
+    const names = codes.filter((c) => c !== "auto").map((c) => new Intl.DisplayNames(["en"], { type: "language" }).of(c));
+    option.hidden = option.disabled = !auto;
+    if (auto) option.textContent = `Automatic (${names.join(", ")})`;
+    const now = this.getLang();
+    const match = [...select.options].find((o) => o.value === now) || [...select.options].find((o) => o.value.startsWith(now.slice(0, 2)));
+    if (match) select.value = match.value;
   },
 
   getEngine() {
@@ -171,7 +299,7 @@ const STTController = {
   },
 
   async transcribeInterimBlob(blob, target) {
-    if (!this.isRecording || this.isInterimTranscribing) return;
+    if (!this.isRecording || this.isInterimTranscribing || (this.live && this.live.ok)) return;
     this.isInterimTranscribing = true;
 
     const fd = new FormData();
@@ -277,6 +405,14 @@ const STTController = {
     this.finalText = "";
     this.interimText = "";
 
+    if (this.live) this.live.fail();
+    this.live = this.tinyLanguages.includes(this.getLang().split(/[-_]/)[0].toLowerCase()) && window.AudioWorkletNode
+      ? new LiveText(this.getLang(), (text) => {
+        if (text === this.interimText) return;        // no news: leave the box (and a cursor in it) alone
+        this.interimText = text;
+        this.updateInput();
+      }) : null;
+    const opening = this.live && this.live.open();
     try {
       const mic = await openRayMic(navigator.mediaDevices);
       this.mediaStream = mic.stream;
@@ -341,6 +477,7 @@ const STTController = {
 
     this.isRecording = true;
     this.updateMicUI(true);
+    if (opening) opening.then((live) => { if (this.live === live && this.mediaStream) live.connect(this.mediaStream); });
 
     let lastInterimTime = Date.now();
     this.vadCleanup = this.setupVAD(this.mediaStream, {
@@ -380,27 +517,31 @@ const STTController = {
     }
   },
 
-  async transcribeBlob(blob, target) {
-    this.isTranscribing = true;
-    this.updateTranscribingUI(true);
-
+  async transcribeRecording(blob) {
     const fd = new FormData();
     fd.append("file", blob, "recording.webm");
     const lang = this.getLang();
     if (lang) fd.append("language", lang);
+    const res = await fetch("v1/audio/transcriptions", {
+      method: "POST",
+      headers: headers(),
+      body: fd,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || `HTTP ${res.status}`);
+    }
+    return (await res.json()).text || "";
+  },
+
+  async transcribeBlob(blob, target) {
+    this.isTranscribing = true;
+    this.updateTranscribingUI(true);
 
     try {
-      const res = await fetch("v1/audio/transcriptions", {
-        method: "POST",
-        headers: headers(),
-        body: fd,
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message || `HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      const text = (data.text || "").trim();
+      const live = this.live;
+      this.live = null;
+      const text = ((live && await live.finish()) ?? await this.transcribeRecording(blob)).trim();
       if (text) {
         this.finalText = text;
         this.interimText = "";
@@ -466,7 +607,8 @@ const STTController = {
       const isAndroid = /Android/i.test(navigator.userAgent);
       this.recognition.continuous = !isAndroid;
       this.recognition.interimResults = true;
-      this.recognition.lang = this.getLang();
+      const lang = this.getLang();
+      this.recognition.lang = lang === "auto" ? navigator.language || "en-US" : lang;
 
       this.recognition.onstart = () => {
         this.isRecording = true;
@@ -666,6 +808,8 @@ const STTController = {
       this.mediaStream.getTracks().forEach((t) => t.stop());
       this.mediaStream = null;
     }
+    if (this.live) this.live.fail();
+    this.live = null;
     this.mediaRecorder = null;
     this.audioChunks = [];
     this.isRecording = false;
@@ -713,7 +857,7 @@ const STTController = {
     if (btn) {
       btn.classList.toggle("is-transcribing", transcribing);
       if (transcribing) {
-        btn.title = "Transcribing speech with Whisper...";
+        btn.title = "Transcribing speech...";
       }
     }
   },
@@ -750,10 +894,11 @@ const STTController = {
     }
     if (status) {
       if (this.hasWhisper) {
-        status.textContent = `Local Whisper ready (${this.whisperModel || "ggml-base.bin"}). 100% offline & private.`;
+        const tiny = this.tinyLanguages.length ? `TinyASR for ${this.tinyLanguages.filter((c) => c !== "auto").join(", ")}; ` : "";
+        status.textContent = `Local speech recognition ready (${tiny}${this.whisperModel ? "Whisper " + this.whisperModel : "no Whisper"}). 100% offline & private.`;
         status.style.color = "var(--st-accent, #0ea5e9)";
       } else {
-        status.textContent = "Local Whisper model not detected. Using Browser Web Speech API.";
+        status.textContent = "No local speech engine detected. Using Browser Web Speech API.";
         status.style.color = "var(--st-muted)";
       }
     }
@@ -878,14 +1023,7 @@ const STTController = {
     // Language selection
     const langSel = $("stt-lang-select");
     if (langSel) {
-      const savedLang = store.get("stt_lang", "");
-      if (savedLang) {
-        langSel.value = savedLang;
-      } else {
-        const browserLang = navigator.language || "en-US";
-        const match = [...langSel.options].find((o) => o.value === browserLang || o.value.startsWith(browserLang.slice(0, 2)));
-        if (match) langSel.value = match.value;
-      }
+      this.setTinyLanguages(this.tinyLanguages);
       langSel.onchange = () => {
         store.set("stt_lang", langSel.value);
         toast("info", "Dictation language", `Language set to ${langSel.options[langSel.selectedIndex]?.text || langSel.value}`);
@@ -954,6 +1092,7 @@ const STTController = {
         const st = await r.json();
         this.hasWhisper = !!st.available;
         this.whisperModel = st.model || null;
+        this.setTinyLanguages(Array.isArray(st.tinyasr) ? st.tinyasr : []);
       }
     } catch (e) {
       this.hasWhisper = false;

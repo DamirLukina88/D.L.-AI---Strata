@@ -1708,6 +1708,9 @@ def make_handler(svc: Service):
             if path in ("/v1/audio/transcriptions", "/audio/transcriptions"):
                 self._audio_transcriptions()
                 return
+            if path == "/v1/audio/live":
+                self._audio_live()
+                return
             if path == "/v1/audio/speech":
                 self._audio_speech()
                 return
@@ -1888,7 +1891,7 @@ def make_handler(svc: Service):
             self._json(200, gen.response(images, job, figures, f"{scheme}://{host}"))
 
         def _audio_transcriptions(self):
-            """POST /v1/audio/transcriptions (serve/transcribe.py): local Whisper audio transcription."""
+            """POST /v1/audio/transcriptions (serve/transcribe.py): local audio transcription (TinyASR, Whisper)."""
             if not self._authorized():
                 return
             content_type = self.headers.get("Content-Type", "")
@@ -1960,6 +1963,21 @@ def make_handler(svc: Service):
                 self._json(500, {"error": {"type": "server_error", "message": str(e)}})
             except Exception as e:
                 self._json(500, {"error": {"type": "server_error", "message": f"transcription failed: {e}"}})
+
+        def _audio_live(self):
+            """POST /v1/audio/live (serve/stt_live.py): live dictation text, one piece of sound per request."""
+            from serve import stt_live
+            try:
+                request = json.loads(self._body() or b"{}")
+            except ValueError:
+                request = None
+            if not isinstance(request, dict):
+                self._json(400, {"error": {"message": "send a JSON object"}})
+                return
+            try:
+                self._json(200, stt_live.handle(request))
+            except stt_live.LiveError as e:
+                self._json(e.status, {"error": {"message": str(e)}})
 
         def _audio_speech(self):
             """POST /v1/audio/speech (serve/speech.py): local Piper speech, OpenAI-style {"input", "voice", "speed",
