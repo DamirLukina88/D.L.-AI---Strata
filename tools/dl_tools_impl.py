@@ -4,6 +4,7 @@ Moved out of dl_cli.py without changes; see dl_cli.py for the entry point and th
 from __future__ import annotations
 
 from pathlib import Path
+import difflib
 import json
 import os
 import shutil
@@ -157,6 +158,98 @@ def stand_in_error(new_text: str, old_text: str, what: str) -> str:
             "from) and send the real text.")
 
 
+_LINE_NUMBER = re.compile(r"^\s*\d+:\s?")
+_CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+NEAREST_FILE_MAX = 2_000_000           # characters of a file the closest lines are looked for in
+NEAREST_LINES = 40                     # lines of the target compared, and the most lines shown
+NEAREST_CHARS = 4000                   # the most text shown
+
+
+def _squash(line: str) -> str:
+    """A line as the search compares it: no view_file number, no spacing, straight quotes."""
+    return re.sub(r"\s+", "", _LINE_NUMBER.sub("", line).translate(_CURLY))
+
+
+def _weight(squashed: str) -> float:
+    return 1.0 if len(squashed) >= 4 else 0.1 if squashed else 0.0        # "}" stands everywhere and proves little
+
+
+def _closest_window(want: list[str], flat: list[str], skip: set[int]) -> tuple[int, float]:
+    """(first line, score) of the place in flat that holds the most lines of want; lines in skip do not count."""
+    where: dict[str, list[int]] = {}
+    for i, line in enumerate(flat):
+        if line and i not in skip:
+            where.setdefault(line, []).append(i)
+    scores: dict[int, float] = {}
+    for k, line in enumerate(want):
+        if not line:
+            continue
+        hits = where.get(line, [])
+        if not hits and len(line) >= 8 and k in (0, len(want) - 1):       # a target may start or end inside a line
+            hits = [i for i, f in enumerate(flat) if i not in skip and line in f]
+        for i in hits:
+            scores[i - k] = scores.get(i - k, 0.0) + _weight(line)
+    if not scores:
+        return -1, 0.0
+    best = max(scores, key=lambda i: (scores[i], -i))
+    return max(best, 0), scores[best]
+
+
+def nearest_lines(text: str, target: str, replacement: str) -> str:
+    """What a failed replace_file_content says after "not found": the change is already in the file, or the closest
+    current lines.  Upstream's strata-edit-recovery (`nearest`, v0.2.46) does the same for its agent; the search for a
+    single line remembered slightly wrong is this fork's.  About 60 of 1,090 saved edits (2026-12-30) had failed with
+    the path alone."""
+    look = "\nview_file it and copy the exact lines to change."
+    if len(text) > NEAREST_FILE_MAX:
+        return look
+    text, target, replacement = (t.replace("\r\n", "\n") for t in (text, target, replacement))
+    lines, want = text.splitlines(), [_squash(line) for line in target.splitlines()]
+    while want and not want[0]:
+        want.pop(0)
+    while want and not want[-1]:
+        want.pop()
+    if not want or not lines:
+        return look
+    flat = [_squash(line) for line in lines]
+    there = set(flat)
+
+    done, taken = "", set()
+    stays = {_squash(line) for line in replacement.splitlines()}
+    gone = [line for line in want if len(line) >= 4 and line not in stays]
+    if len(replacement.strip()) >= 8 and replacement in text and not any(line in there for line in gone):
+        at = text.index(replacement)
+        first = len(text[:at].splitlines()) + (1 if at == 0 or text[at - 1] == "\n" else 0)
+        taken = set(range(first - 1, first + len(replacement.splitlines())))
+        done = (f"\nReplacementContent is already in the file, at line {first}: if that is the place you meant, the "
+                "change is made; do not send it again.")
+
+    want = want[:NEAREST_LINES]
+    best, score = _closest_window(want, flat, taken)
+    if done and score * 2 <= sum(map(_weight, want)):
+        return done
+    if score < 1:                                       # no line of it as written: its longest line, slightly different
+        k = max(range(len(want)), key=lambda i: len(want[i]))
+        near = difflib.get_close_matches(want[k], [f for f in there if 8 <= len(f) <= 2000], n=1, cutoff=0.6)
+        if not near:
+            return done or "\nNothing similar is in the file; view_file it and copy the exact lines to change."
+        best = max(flat.index(near[0]) - k, 0)
+
+    shown, size = [], 0
+    for i in range(best, min(best + len(want), len(lines))):
+        line = f"{i + 1}: {lines[i]}"
+        size += len(line) + 1
+        if size > NEAREST_CHARS:
+            break
+        shown.append(line)
+    excerpt = "\n".join(shown)
+    if not shown or not scan_secrets_in_text(excerpt)[0]:
+        return done or look
+    return (done + "\nThe closest current lines, numbered as in view_file:\n" + excerpt
+            + "\nCopy TargetContent exactly from the current lines, without the numbers"
+            + (" (view_file shows the rest)." if len(shown) < len(target.strip("\n").splitlines()) else "."))
+
+
 def tool_write_to_file(args: dict, workspace: Path) -> str:
     path_str = args.get("TargetFile") or args.get("path")
     if not path_str:
@@ -226,7 +319,8 @@ def tool_replace_file_content(args: dict, workspace: Path) -> str:
                 return (f"Error: TargetContent not found in {p}: it holds a trim stand-in "
                         f"(\"{STAND_IN.search(target).group(0)[:60]}...\"), not the file's text. view_file the "
                         "lines you want to change and copy them exactly.")
-            return f"Error: TargetContent not found in {p}"
+            return (f"Error: TargetContent not found in {p}"
+                    + nearest_lines(orig, str(args.get("TargetContent")), str(args.get("ReplacementContent") or "")))
         new_text = orig.replace(target, replacement, 1)
         err = stand_in_error(new_text, orig, "File modification")
         if err:

@@ -125,6 +125,77 @@ class ReplaceFileContent(unittest.TestCase):
         self.assertEqual(data, b"hello\n")
 
 
+class FailedEditShowsTheFile(unittest.TestCase):
+    """A target that was not found answered with the path alone (about 60 of 1,090 saved edits, 2026-12-30).  Now it
+    says that the change is already there, or shows the closest current lines; the file is never touched."""
+
+    CODE = ("function press(code) {\n"
+            "  IN.pressed.add(code);\n"
+            "  if (action === 'left') {\n"
+            "    IN.dasDir = DIR_OF[action]; IN.dasTimer = 0;\n"
+            "    applyAction(action);\n"
+            "  }\n"
+            "}\n")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = Path(self.tmp.name)
+
+    def miss(self, text: str, target: str, repl: str = "something else entirely") -> str:
+        p = self.ws / "f.txt"
+        p.write_bytes(text.encode())
+        out = impl.tool_replace_file_content({"TargetFile": str(p), "TargetContent": target,
+                                              "ReplacementContent": repl}, self.ws)
+        self.assertTrue(out.startswith(f"Error: TargetContent not found in {p}"), out)
+        self.assertEqual(p.read_bytes(), text.encode())
+        return out
+
+    def test_lines_changed_since_are_shown_with_their_numbers(self):
+        out = self.miss(self.CODE, "  if (action === 'left') {\n    const d = DIR_OF[action];\n    applyAction(action);\n")
+        self.assertIn("\n3:   if (action === 'left') {", out)
+        self.assertIn("\n4:     IN.dasDir = DIR_OF[action]; IN.dasTimer = 0;", out)
+        self.assertNotIn("already in the file", out)
+
+    def test_other_spacing_and_copied_line_numbers_find_the_place(self):
+        for target in ("      applyAction( action );", "5:   applyAction(action);\n6:   }"):
+            self.assertIn("\n5:     applyAction(action);", self.miss(self.CODE, target))
+
+    def test_one_line_remembered_slightly_wrong(self):
+        out = self.miss(self.CODE, "    IN.dasDir = DIR_OF[action]; IN.dasTimer = 10;")
+        self.assertIn("\n4:     IN.dasDir = DIR_OF[action]; IN.dasTimer = 0;", out)
+
+    def test_a_change_already_made_is_said(self):
+        out = self.miss(self.CODE, "  IN.pressed.push(code);", "  IN.pressed.add(code);")
+        self.assertIn("already in the file, at line 2", out)
+        self.assertIn("do not send it again", out)
+
+    def test_a_replacement_elsewhere_is_no_proof_while_the_old_lines_stand(self):
+        out = self.miss("log('ready now');\nfoo(1);\nlog('waiting');\n", "foo(1);\n  log('waiting');", "log('ready now');")
+        self.assertNotIn("already in the file", out)
+        self.assertIn("\n2: foo(1);\n3: log('waiting');", out)
+
+    def test_nothing_similar_and_brackets_alone(self):
+        self.assertIn("Nothing similar", self.miss(self.CODE, "SELECT name FROM customers WHERE id = 7"))
+        self.assertIn("Nothing similar", self.miss("}\n}\n", "}\nSELECT name FROM customers"))
+
+    def test_crlf_file(self):
+        out = self.miss("one = 1\r\ntwo = 2\r\n", "one = 1\nthree = 3\n")
+        self.assertIn("\n1: one = 1\n2: two = 2\n", out)
+
+    def test_a_long_place_is_cut(self):
+        text = "".join(f"line number {i} {'x' * 200}\n" for i in range(60))
+        out = self.miss(text, text.replace("number 5 ", "number five ", 1))
+        self.assertLess(len(out), impl.NEAREST_CHARS + 600)
+        self.assertIn("view_file shows the rest", out)
+
+    def test_lines_that_hold_a_secret_are_not_shown(self):
+        with mock.patch.object(impl, "scan_secrets_in_text", return_value=(False, "a key")):
+            out = self.miss(self.CODE, "      applyAction( action );")
+        self.assertNotIn("closest current lines", out)
+        self.assertIn("view_file it", out)
+
+
 class Context7Call(unittest.TestCase):
     """call_context7_mcp_raw read the server's stdout with no deadline (a hung server held the turn) and left the
     process unreaped."""

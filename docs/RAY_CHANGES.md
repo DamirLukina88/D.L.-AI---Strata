@@ -18,6 +18,21 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## A failed edit shows the file's current lines, 2026-12-30
+
+- **Why:** when `replace_file_content` did not find its TargetContent, Ray got the path and nothing else. In his saved
+  history about 60 of about 1,090 edits ended so.
+- **Change** (`nearest_lines`, `tools/dl_tools_impl.py`): the error now says that the replacement is already in the file
+  and at which line, or shows the closest current lines with their numbers (at most 40 lines or 4,000 characters), or
+  says that nothing similar is there. The comparison ignores spacing, curly quotes and line numbers copied from
+  `view_file`. The file is not touched, and lines that look like they hold a key are not shown.
+- The idea is upstream's `strata-edit-recovery` (its desktop agent, v0.2.46), written anew in Python. The search for a
+  single line remembered slightly wrong is this fork's.
+- **Checked:** six failed edits from the saved history, with the file rebuilt from the conversation: five showed the
+  right place and one said the change was already made. Nine new tests (`FailedEditShowsTheFile`,
+  `tools/test_dl_run_command.py`); Ray's fast suite passes (887). On an isolated daemon with a fake engine the three
+  answers reached the model as written. Whether Ray needs fewer tries was not measured.
+
 ## Releases reviewed and ported
 
 - **0.2.0-beta, 0.2.1 (2026-10-20):** reviewed, nothing merged.
