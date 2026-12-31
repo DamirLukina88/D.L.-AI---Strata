@@ -34,8 +34,15 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   The two engines word their answers differently, so part of the writing gain can come from the text itself.
 - `--prefill auto`, new upstream, gave no clear gain (16K prompts 5 % slower) and is not used.
 - **Watch:** upstream #12604 (answers break off with NaN logits on an RX 7900 XTX, engine 0.1.98) and #12662 (Qwen4
-  stops thinking on long prompts with tools, also on 0.1.99). Neither was seen here, but long sessions and answer
-  quality were not tested.
+  stops thinking on long prompts with tools, also on 0.1.99). Neither came with the new engine here, see the next point.
+- **Longer test, 2026-12-31** (same card and settings, 0.1.92 / 0.1.99): two tool conversations up to 88,000 tokens with
+  known answers, 34 / 35 of 36 right, nothing cut off; 75 quality questions at low effort, 59 / 59 right (0.1.92: the run
+  of 2026-12-30); the same fixed tool conversation asked 96 times per engine, no thinking in 23 / 24 answers, all of them
+  before a simple file read, none before a puzzle. `tools/strata_bench.py`: chat 54.0 / 55.0 tok/s, agent 51.4 / 54.8
+  tok/s, 32K prompt 1,810 / 1,763 tok/s, 4 clients 43.2 / 45.4 tok/s.
+- **One step back:** 0.1.99 reads conversations of up to about 4,400 tokens again in full, 0.1.92 continued them
+  (benchmark cache hit 58.5 % instead of 67.2 %, up to 1.6 s more to the first word). From about 6,700 tokens on both
+  continue them. The cause in the engine is not proven.
 - **Way back:** `ray-engine old`, a small command on this PC that changes only the engine in the settings file and
   restarts the server; `ray-engine new` switches forward again and `ray-engine` shows which one runs.
 
