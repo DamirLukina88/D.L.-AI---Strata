@@ -45,8 +45,13 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   by turn is therefore read again in full each time (3,027-token turn: 1.8 s instead of 0.7 s; benchmark cache hit 58.5 %
   instead of 67.2 %). It applies only when prompt plus reply limit stay within 4,064 tokens, so not to Ray's own
   conversations (about 6,100 tokens and up). `STRATA_SIDE_REQ_INPLACE=0` turns it off (cache hit 67.3 %); it is not set here.
-- **Way back:** `ray-engine old`, a small command on this PC that changes only the engine in the settings file and
-  restarts the server; `ray-engine new` switches forward again and `ray-engine` shows which one runs.
+- **Fixed in this fork's engine, 2026-12-31:** the short chat is now stored before the long one comes back (commit
+  `18ffc50aa` on branch `fix/side-request-park`; upstream issue #12734, draft pull request #12762). Ray runs on it. Measured
+  0.1.99 / fixed: 3,027-token turn 1.84 / 0.74 s, benchmark cache hit 58.5 / 67.2 %, next request in the long chat
+  0.28 / 0.34 s; 40 of 40 answers the same as with the hold off. Like the problem, it does not touch Ray's own conversations.
+- **Way back:** `ray-engine new` (0.1.99 as released) or `ray-engine old` (0.1.92), a small command on this PC that changes
+  only the engine in the settings file and restarts the server; `ray-engine fixed` switches forward again and `ray-engine`
+  shows which one runs.
 
 ## Ray speaks only English, 2026-12-30
 
