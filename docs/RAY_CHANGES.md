@@ -40,9 +40,11 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   of 2026-12-30); the same fixed tool conversation asked 96 times per engine, no thinking in 23 / 24 answers, all of them
   before a simple file read, none before a puzzle. `tools/strata_bench.py`: chat 54.0 / 55.0 tok/s, agent 51.4 / 54.8
   tok/s, 32K prompt 1,810 / 1,763 tok/s, 4 clients 43.2 / 45.4 tok/s.
-- **One step back:** 0.1.99 reads conversations of up to about 4,400 tokens again in full, 0.1.92 continued them
-  (benchmark cache hit 58.5 % instead of 67.2 %, up to 1.6 s more to the first word). From about 6,700 tokens on both
-  continue them. The cause in the engine is not proven.
+- **One step back, cause found 2026-12-31:** while a chat of 4,096 tokens or more is live, 0.1.99 answers a short unrelated
+  request beside it and then puts the long chat back, without keeping the short one. A short conversation that grows turn
+  by turn is therefore read again in full each time (3,027-token turn: 1.8 s instead of 0.7 s; benchmark cache hit 58.5 %
+  instead of 67.2 %). It applies only when prompt plus reply limit stay within 4,064 tokens, so not to Ray's own
+  conversations (about 6,100 tokens and up). `STRATA_SIDE_REQ_INPLACE=0` turns it off (cache hit 67.3 %); it is not set here.
 - **Way back:** `ray-engine old`, a small command on this PC that changes only the engine in the settings file and
   restarts the server; `ray-engine new` switches forward again and `ray-engine` shows which one runs.
 
