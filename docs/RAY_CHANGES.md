@@ -18,6 +18,27 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Newer engine: upstream v0.2.47, 2026-12-31
+
+- **Change:** at the user's request Qwen4 runs on upstream's engine 0.1.99 (v0.2.47, built for gfx1102 with
+  `-DSTRATA_GEOMETRY=q4_lite`) and its picture reader, instead of 0.1.92 (v0.2.40). Model and settings are the same.
+- **Measured** (RX 7600 XT, 2 alternating rounds, the picture reader loaded):
+
+  | | 0.1.92 | 0.1.99 |
+  |---|---|---|
+  | Writing, all requests | 55.2 tok/s | 57.5 tok/s |
+  | Reading 4K / 16K / 60K tokens | 1381 / 1788 / 1782 tok/s | 1367 / 1745 / 1767 tok/s |
+  | Free video memory, everything loaded | 1350 MiB | 3332 MiB |
+  | Picture question, two turns | 3.7 s, 1.8 s, both right | 3.7 s, 1.8 s, both right |
+
+  The two engines word their answers differently, so part of the writing gain can come from the text itself.
+- `--prefill auto`, new upstream, gave no clear gain (16K prompts 5 % slower) and is not used.
+- **Watch:** upstream #12604 (answers break off with NaN logits on an RX 7900 XTX, engine 0.1.98) and #12662 (Qwen4
+  stops thinking on long prompts with tools, also on 0.1.99). Neither was seen here, but long sessions and answer
+  quality were not tested.
+- **Way back:** `ray-engine old`, a small command on this PC that changes only the engine in the settings file and
+  restarts the server; `ray-engine new` switches forward again and `ray-engine` shows which one runs.
+
 ## Ray speaks only English, 2026-12-30
 
 - **Why:** he understands Croatian and German, but the local model writes them badly and his voice is English. Asked in
