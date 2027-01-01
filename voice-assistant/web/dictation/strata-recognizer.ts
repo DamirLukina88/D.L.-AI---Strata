@@ -42,24 +42,25 @@ export class LocalRecognizer {
   private reported = '';
 
   start(): void {
+    this.dictation?.cancel();
     this.reported = '';
-    this.dictation = new Dictation({
-      language: this.lang.split('-')[0]!.toLowerCase(), // "de-DE" -> "de"
+    const dictation = new Dictation({
+      language: this.lang.split('-')[0]!.toLowerCase() || 'auto', // "de-DE" -> "de"
       stopOnSilence: false, // Strata has its own rule for silence
-      onState: (state) => state === 'listening' && this.onstart?.(),
+      onState: (state) => {
+        if (state === 'listening') this.onstart?.();
+        // Every dictation ends with this, whatever has happened. The last text or the error comes right before it. Only
+        // when a new one has begun meanwhile, nobody wants to hear about the old one.
+        if (state === 'finished') queueMicrotask(() => this.dictation === dictation && this.onend?.());
+      },
       onSpeech: () => this.onspeechstart?.(),
       onPause: () => this.onspeechend?.(),
       onText: (text) => this.report(text, false),
-      onFinished: (heard) => {
-        this.report(heard.text, true);
-        this.onend?.();
-      },
-      onProblem: (problem) => {
-        this.onerror?.({ error: BROWSER_NAMES[problem] });
-        this.onend?.();
-      },
+      onFinished: (heard) => this.report(heard.text, true),
+      onProblem: (problem) => this.onerror?.({ error: BROWSER_NAMES[problem] }),
     });
-    void this.dictation.start();
+    this.dictation = dictation;
+    void dictation.start();
   }
 
   stop(): void {
@@ -67,9 +68,7 @@ export class LocalRecognizer {
   }
 
   abort(): void {
-    const running = this.dictation?.active;
     this.dictation?.cancel();
-    if (running) this.onend?.();
   }
 
   /**

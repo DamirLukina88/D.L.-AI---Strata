@@ -13,13 +13,17 @@ use crate::language::{self, CHECK_WORDS_AT, LISTEN_FROM};
 use crate::models::Models;
 use crate::sound::{from_16_bit, samples, short_silence};
 
-/// The longest piece we accept: one minute of sound. Anything longer is a mistake in the input.
-const LONGEST_PIECE: usize = 60 * 16_000 * 2;
+/// The longest piece we accept, in bytes: 65 seconds of sound, as in `server/dictation.ts`. Anything longer is a
+/// mistake in the input.
+const LONGEST_PIECE: usize = 65 * 16_000 * 2;
+
+/// So many seconds are kept while nobody speaks. The first word may begin in them.
+const BEFORE_SPEECH: f32 = 1.0;
 
 /// Listens until the speaker has finished. `language` is a code, or "auto" to find out.
 ///
-/// With "auto", we begin in the first installed language and keep all the sound. If another language turns out to be
-/// right, a new recognition hears everything again from the start, so not a word is lost.
+/// With "auto", we begin in the first installed language and keep the sound. If another language turns out to be right,
+/// a new recognition hears everything again from the first word, so nothing is lost.
 pub fn listen(models: &mut Models, language: &str) -> Result<(), String> {
     let automatic = language == "auto";
     let first = if automatic { models.first_language() } else { models.installed_language(language)? };
@@ -32,7 +36,7 @@ pub fn listen(models: &mut Models, language: &str) -> Result<(), String> {
     while let Some(piece) = next_piece()? {
         let finished = piece.is_empty();
         let changed = match &mut chooser {
-            Some(chooser) => chooser.hear(models, &piece, finished, writer.language, &mut heard)?,
+            Some(chooser) => chooser.hear(models, &piece, finished, &writer, &mut heard)?,
             None => None,
         };
 
@@ -72,7 +76,7 @@ fn next_piece() -> Result<Option<Vec<f32>>, String> {
     }
     let length = u32::from_le_bytes(length) as usize;
     if length > LONGEST_PIECE {
-        return Err("a piece of sound is longer than one minute".to_string());
+        return Err("a piece of sound is too long".to_string());
     }
     let mut bytes = vec![0; length];
     if input.read_exact(&mut bytes).is_err() {
@@ -84,33 +88,54 @@ fn next_piece() -> Result<Option<Vec<f32>>, String> {
 /// Decides on the language while the sound comes in.
 #[derive(Default)]
 struct Chooser {
-    /// All the sound so far.
+    /// All the sound since somebody began to speak, and the second before that.
     sound: Vec<f32>,
+    /// Whether anybody has spoken yet.
+    somebody_spoke: bool,
     /// How many of the planned word checks (`CHECK_WORDS_AT`) are behind us.
     checks_done: usize,
 }
 
 impl Chooser {
-    /// Hears one more piece. Returns the new language if it should change from `current`.
+    /// Hears one more piece. Returns the new language if it should change from the one that is being written.
     fn hear(
         &mut self,
         models: &mut Models,
         piece: &[f32],
         finished: bool,
-        current: &'static str,
+        writer: &Writer,
         heard: &mut String,
     ) -> Result<Option<&'static str>, String> {
         self.sound.extend_from_slice(piece);
+
+        // People press the button and then think about what to say. That time must not count: with all checks used up
+        // in silence, the language would stay the first one, whatever somebody says afterwards.
+        self.somebody_spoke = self.somebody_spoke || writer.has_words() || models.hears_speech(&self.sound)?;
+        if !self.somebody_spoke {
+            self.forget_silence();
+            return Ok(None);
+        }
+
         let (judge_sound, check_words) = what_to_do(self.sound.len(), self.checks_done, finished);
         if !judge_sound {
             return Ok(None);
         }
-        let mut language = language::by_sound(models, &self.sound, current, heard)?;
+        let mut language = language::by_sound(models, &self.sound, writer.language, heard)?;
         if check_words {
-            language = language::by_words(models, &self.sound, language, heard)?;
+            let Some(checked) = language::by_words(models, &self.sound, language, heard)? else {
+                self.forget_silence(); // it was only a cough, or some other noise
+                return Ok(None);
+            };
+            language = checked;
             self.checks_done = CHECK_WORDS_AT.iter().filter(|&&at| samples(at) <= self.sound.len()).count();
         }
-        Ok((language != current).then_some(language))
+        Ok((language != writer.language).then_some(language))
+    }
+
+    /// Nobody has said a word yet: keeps only the newest sound.
+    fn forget_silence(&mut self) {
+        self.somebody_spoke = false;
+        self.sound.drain(..self.sound.len().saturating_sub(samples(BEFORE_SPEECH)));
     }
 
     /// After the last planned check the language stays as it is.
@@ -143,6 +168,11 @@ struct Writer {
 impl Writer {
     fn start(models: &mut Models, language: &'static str) -> Result<Writer, String> {
         Ok(Writer { language, session: models.start_session(language)?, fixed: Vec::new(), open: Vec::new() })
+    }
+
+    /// Whether anything has been written yet.
+    fn has_words(&self) -> bool {
+        !self.fixed.is_empty() || !self.open.is_empty()
     }
 
     /// Hears more sound and updates the words.

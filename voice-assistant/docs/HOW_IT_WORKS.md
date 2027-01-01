@@ -43,8 +43,9 @@ never have to say it twice.
 - *Are the written words real words?* Speech that was written in the wrong language is mostly nonsense, and a dictionary
   notices that.
 
-The sound makes the first choice, and the words can overrule it. The code is in
-[language.rs](../recognizer/src/language.rs).
+The sound makes the first choice, and the words can overrule it. Two things do not count. A text of nothing but numbers fits every
+language, so it proves nothing. And the time before the first word is forgotten, so you may think as long as you like. The code is
+in [language.rs](../recognizer/src/language.rs) and [live.rs](../recognizer/src/live.rs).
 
 **How fast?** The recognizer uses one thread for each real core of the processor. A second thread on the same core did not make it
 faster (53 ms for a short command on 6 real cores, 59 ms on all 12 threads). It does not use the graphics card.
@@ -57,7 +58,7 @@ The answer comes in small bits of text. Three steps turn them into speech:
    are complete. An assistant with tools also writes many short notes such as "Let me look at the log". Of those, you hear at
    most one every 15 seconds. The real answer is always read in full.
 2. **Make it speakable** ([clean-text.ts](../web/voice/clean-text.ts)). "**Done!** ~40 g at 21 °C" becomes "Done! about 40 g at
-   21 degrees Celsius". Code, links and emojis are left out.
+   21 degrees Celsius", and "$1.5M" becomes "1.5 million dollars". Code, links and emojis are left out.
 3. **Play without gaps** ([player.ts](../web/voice/player.ts)). While one piece plays, Piper already makes the next one.
 
 The voice only speaks English. So every question goes to Strata with the instruction to answer in English, whatever language you

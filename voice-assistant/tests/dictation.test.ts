@@ -4,7 +4,7 @@ import { mock, test } from 'node:test';
 
 import { TapOrHold } from '../web/dictation/push-to-talk.ts';
 import { SilenceDetector } from '../web/dictation/silence.ts';
-import { to16Bit, toWav } from '../web/dictation/sound.ts';
+import { RateConverter, to16Bit, toWav } from '../web/dictation/sound.ts';
 
 test('silence only ends a dictation after somebody has spoken', () => {
   const detector = new SilenceDetector();
@@ -50,6 +50,27 @@ test('a tap switches, holding talks for as long as it is held', () => {
   press.release();
   assert.deepEqual(done, ['start', 'stop']);
   mock.timers.reset();
+});
+
+test('sound with other rates becomes 16,000 samples a second, and high tones do not come back as low ones', () => {
+  const tone = (rate: number, pitch: number) =>
+    Float32Array.from({ length: rate / 2 }, (_, n) => Math.sin((2 * Math.PI * pitch * n) / rate));
+  for (const rate of [48_000, 44_100]) {
+    const convert = (pitch: number) => {
+      const converter = new RateConverter(rate);
+      const sound = tone(rate, pitch);
+      const pieces: number[] = [];
+      for (let at = 0; at < sound.length; at += 128) pieces.push(...converter.convert(sound.subarray(at, at + 128)));
+      return pieces;
+    };
+    const speech = convert(1000);
+    assert.ok(Math.abs(speech.length - 8000) < 30); // half a second, without the last moment
+    const wanted = tone(16_000, 1000);
+    const worst = Math.max(...speech.slice(100).map((value, n) => Math.abs(value - wanted[n + 100]!)));
+    assert.ok(worst < 0.001, `1,000 Hz stays as it is, but it is off by ${worst}`);
+    const ghost = Math.max(...convert(12_000).slice(100).map(Math.abs)); // would otherwise come back as 4,000 Hz
+    assert.ok(ghost < 0.001, `12,000 Hz should disappear, but it is still at ${ghost}`);
+  }
 });
 
 test('sound becomes a WAV file, and too loud sound is limited', async () => {

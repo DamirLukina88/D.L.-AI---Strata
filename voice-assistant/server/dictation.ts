@@ -4,9 +4,10 @@
  * One recognizer program runs for each dictation. The web page sends a piece of sound about three times a second, and
  * every time gets the whole text so far as the answer. The recognizer's side of this is in recognizer/src/live.rs.
  */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
 
 import { canRun, type Settings } from './settings.ts';
 import { WebError } from './web-errors.ts';
@@ -24,14 +25,19 @@ export interface Heard {
 /** Sound is 16 kHz, one channel, 16-bit: two bytes for each of the 16,000 samples of a second. */
 const BYTES_PER_SECOND = 16_000 * 2;
 
-/** The longest dictation in one go. The web page stops by itself after a minute. */
-export const LONGEST_SOUND = 60 * BYTES_PER_SECOND;
+/**
+ * The longest dictation in one go. The web page stops by itself after a minute, but in a hidden tab its clock can be
+ * late. Without some room for that, a whole minute of speech would be refused.
+ */
+export const LONGEST_SOUND = 65 * BYTES_PER_SECOND;
 
 /** How many dictations may run at once. A new one ends the oldest: a closed browser tab never says goodbye. */
 const MOST_DICTATIONS = 2;
 
 /** A dictation ends when nothing arrives for this long. It is also the longest we wait for one answer. */
 const PATIENCE_MS = 20_000;
+/** A whole recording takes longer. The web page gives up at the same time (see web/dictation/live-text.ts). */
+const PATIENCE_FOR_RECORDING_MS = 60_000;
 
 /**
  * The recognizer needs nothing from our environment, so it does not get to see any keys or passwords in it. On Windows,
@@ -122,13 +128,25 @@ export function findDictation(id: string): LiveDictation {
   return dictation;
 }
 
-/** Writes down a finished recording (a WAV file). This is the safety net for when live text fails halfway. */
-export async function writeRecording(settings: Settings, recording: Buffer, language: string, names: string): Promise<Heard> {
+/** A finished recording (a WAV file), and how it should be written down. */
+export interface Recording {
+  sound: Buffer;
+  language: string;
+  names: string;
+}
+
+/**
+ * Writes down a finished recording. This is the safety net for when live text fails halfway. `gone` ends the work when
+ * nobody is waiting for it any more.
+ */
+export async function writeRecording(settings: Settings, recording: Recording, gone: AbortSignal): Promise<Heard> {
+  const { sound, language, names } = recording;
   const program = startRecognizer(settings, checkLanguage(language), 'recording', checkNames(names));
-  const patience = setTimeout(() => program.kill(), PATIENCE_MS);
+  const patience = setTimeout(() => program.kill(), PATIENCE_FOR_RECORDING_MS);
+  gone.addEventListener('abort', () => program.kill());
   try {
     program.stdin.on('error', () => {});
-    program.stdin.end(recording);
+    program.stdin.end(sound);
     let answer = '';
     for await (const piece of program.stdout.setEncoding('utf8')) answer += piece;
     if (!answer) throw new WebError(422, 'The recording could not be written down.');
@@ -138,14 +156,31 @@ export async function writeRecording(settings: Settings, recording: Buffer, lang
   }
 }
 
-/** The languages that can be dictated here, with "auto" in front when there is more than one to choose from. */
-export async function dictationLanguages(settings: Settings): Promise<string[]> {
-  if (!canRun(settings.recognizer)) return [];
-  const program = spawn(settings.recognizer, [settings.models, 'list'], { env: EMPTY_ENVIRONMENT });
-  let answer = '';
-  for await (const piece of program.stdout.setEncoding('utf8')) answer += piece;
-  const languages = answer.split(/\s+/).filter(Boolean);
-  return languages.length > 1 ? ['auto', ...languages] : languages;
+/** Whether dictation works on this computer. 'cannot start': it is installed, but the system refuses to run it. */
+export type DictationState = 'ready' | 'not installed' | 'cannot start';
+
+/** Starts a program, waits for its end, and returns what it has written. Every kind of failure becomes an error. */
+const run = promisify(execFile);
+
+/**
+ * Finds out whether dictation works, and in which languages. "auto" comes first when there is more than one to choose
+ * from.
+ *
+ * A virus scanner can block the recognizer, because it was built on this very computer and nobody else knows it. Then
+ * the page should say so, and everything else should go on working.
+ */
+export async function checkDictation(settings: Settings): Promise<{ dictation: DictationState; languages: string[] }> {
+  if (!canRun(settings.recognizer)) return { dictation: 'not installed', languages: [] };
+  try {
+    const options = { env: EMPTY_ENVIRONMENT, timeout: PATIENCE_MS };
+    const { stdout } = await run(settings.recognizer, [settings.models, 'list'], options);
+    const languages = stdout.split(/\s+/).filter(Boolean);
+    if (languages.length > 1) languages.unshift('auto');
+    return { dictation: languages.length > 0 ? 'ready' : 'not installed', languages };
+  } catch (problem) {
+    console.error(`The recognizer does not start: ${problem instanceof Error ? problem.message : problem}`);
+    return { dictation: 'cannot start', languages: [] };
+  }
 }
 
 /** Starts the recognizer program. */

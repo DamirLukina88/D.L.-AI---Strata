@@ -4,9 +4,11 @@
 #     install.bat -FreeVoice    with the voice "john", free for every use
 #     install.bat -NoVoice      only the dictation
 #
+# It can be started again at any time. Without an option, a free voice that was chosen earlier stays.
+#
 # Everything goes into the folder "downloads" beside this file, and nothing else on the computer is changed. To remove
 # it, delete that folder. If something fails, start the script again: finished downloads are kept.
-# Only when the path to this folder has special letters, building needs another place for a moment (see Get-BuildFolder).
+# Only when the path to this folder is long or has special letters, building needs another place (see New-BuildFolder).
 #
 # This is the Windows version of install.sh and fetches the same versions. Two things are different:
 #   - Rust is fetched here as well, only for building, and is deleted afterwards. The usual Rust for Windows also needs
@@ -16,6 +18,11 @@
 # Please keep this file free of special letters: the PowerShell that comes with Windows would misread them.
 param([switch]$FreeVoice, [switch]$NoVoice)
 
+if ($args) {
+    # Without this, PowerShell would silently ignore a mistyped option, and fetch the voice that nobody wanted.
+    Write-Host 'Use: install.bat [-FreeVoice | -NoVoice]' -ForegroundColor Red
+    exit 1
+}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bars of Windows PowerShell make everything much slower
 
@@ -65,7 +72,12 @@ function Test-Sum([string]$sum, [string]$file) {
 # Downloads one file, unless it is there already.
 function Get-File([string]$address, [string]$file) {
     if (Test-Path -LiteralPath $file) { return }
-    curl.exe --fail --silent --show-error --location --retry 2 --output "$file.part" $address
+    # curl is started in the right folder and only gets the name of the file. Older versions misread special letters.
+    Push-Location -LiteralPath ([IO.Path]::GetDirectoryName($file))
+    try {
+        $name = [IO.Path]::GetFileName($file)
+        curl.exe --fail --silent --show-error --location --retry 2 --output "$name.part" $address
+    } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "This could not be downloaded: $address" }
     Move-Item -LiteralPath "$file.part" -Destination $file # only a complete file gets its real name
 }
@@ -79,17 +91,29 @@ function Expand-Gz([string]$packed, [string]$file) {
     Remove-Item -LiteralPath $packed
 }
 
-# Copies a word list as UTF-8, the only kind of text the recognizer reads. The German one of LibreOffice is older.
+# Makes a folder, and all folders above it. Unlike New-Item, this accepts every letter in a path, such as "[".
+function New-Folder([string]$folder) { [void][IO.Directory]::CreateDirectory($folder) }
+
+# Removes a folder. A virus scanner may still be reading a new program in it, so we try it a few times. What cannot be
+# removed only takes up space, and is no reason to stop.
+function Remove-Folder([string]$folder) {
+    for ($try = 1; $try -le 5 -and (Test-Path -LiteralPath $folder); $try++) {
+        if ($try -gt 1) { Start-Sleep -Seconds 2 }
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $folder) { Write-Host "     Please delete this folder yourself, it is not needed: $folder" }
+}
+
+# Copies a word list as UTF-8, the only kind of text the recognizer reads. The German one of LibreOffice, for example, is
+# older. The file with the rules (.aff) names the kind of text. If it does not, the text is ISO8859-1.
 function Copy-WordList([string]$from, [string]$to) {
-    $latin = [Text.Encoding]::GetEncoding('iso-8859-1')
-    $isOld = $latin.GetString([IO.File]::ReadAllBytes("$from.aff")) -match '(?m)^SET ISO8859-1\s*$'
+    $rules = [Text.Encoding]::GetEncoding('iso-8859-1').GetString([IO.File]::ReadAllBytes("$from.aff"))
+    $kind = if ($rules -match '(?m)^(?:\xEF\xBB\xBF)?SET\s+(\S+)') { $Matches[1] } else { 'ISO8859-1' }
+    $encoding = [Text.Encoding]::GetEncoding(($kind -replace '^ISO8859', 'iso-8859'))
     foreach ($ending in 'aff', 'dic') {
-        if ($isOld) {
-            $text = $latin.GetString([IO.File]::ReadAllBytes("$from.$ending")) -replace '(?m)^SET ISO8859-1', 'SET UTF-8'
-            [IO.File]::WriteAllText("$to.$ending", $text, (New-Object Text.UTF8Encoding $false))
-        } else {
-            Copy-Item -LiteralPath "$from.$ending" -Destination "$to.$ending"
-        }
+        $text = $encoding.GetString([IO.File]::ReadAllBytes("$from.$ending")).TrimStart([char]0xFEFF)
+        $text = $text -replace '(?m)^SET\s+\S+', 'SET UTF-8'
+        [IO.File]::WriteAllText("$to.$ending", $text, (New-Object Text.UTF8Encoding $false))
     }
 }
 
@@ -104,9 +128,8 @@ function Install-Everything {
     if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { $missing += 'curl, which comes with Windows 10 (since 2018) and 11' }
     if ($missing) { throw "Please install this first, and then start install.bat again:`n  - " + ($missing -join "`n  - ") }
 
-    foreach ($folder in 'tinyasr\src\lid', 'models\words', 'bin', 'voices') {
-        New-Item -ItemType Directory -Force -Path (Join-Path $downloads $folder) | Out-Null
-    }
+    foreach ($folder in 'tinyasr\src\lid', 'models\words', 'bin', 'voices') { New-Folder "$downloads\$folder" }
+    Remove-Folder "$downloads\build" # an interrupted start has left it behind
 
     Write-Host '1/5  TinyASR, the speech recognition (source code)'
     foreach ($file in $sourceFiles) { Get-File "$sourceUrl/$file" "$downloads\tinyasr\$file" }
@@ -148,42 +171,66 @@ function Install-Everything {
     else {
         Write-Host '4/5  Building the recognizer (this fetches Rust, 160 MB, and deletes it afterwards)'
         Build-Recognizer
+        if (-not (Test-Start)) {
+            Write-Host '     It was built, but Windows does not let it start. Perhaps a virus scanner has blocked it:'
+            Write-Host "     $downloads\bin\voice-recognizer.exe"
+            Write-Host '     Everything else works without it.'
+        }
     }
 
     if ($NoVoice) { Write-Host '5/5  No voice, as you wished' } else { Install-Voice }
     Write-Host 'Done. Start with: start.bat'
 }
 
-# Whether the recognizer is there, and newer than everything it is built from.
+# Whether the recognizer is there, newer than everything it is built from, and not damaged.
 function Test-Recognizer {
     $program = Get-Item -LiteralPath "$downloads\bin\voice-recognizer.exe" -ErrorAction SilentlyContinue
     if (-not $program) { return $false }
     $parts = Get-ChildItem -LiteralPath "$PSScriptRoot\recognizer", "$downloads\tinyasr" -Recurse -File
-    return -not ($parts | Where-Object { $_.LastWriteTime -gt $program.LastWriteTime })
+    if ($parts | Where-Object { $_.LastWriteTime -gt $program.LastWriteTime }) { return $false }
+    return Test-Start
 }
 
-# The folder for building. Rust's small linker cannot handle letters such as umlauts or Chinese characters in a path. If
-# there are any in ours, for example in the name of the user, we build in the folder that Windows has for all programs.
-function Get-BuildFolder {
-    if ($downloads -match '^[\x20-\x7E]+$') { return "$downloads\build" }
-    return Join-Path $env:ProgramData 'strata-voice-assistant-build'
+# Whether Windows lets the recognizer start. It only has to name its languages.
+function Test-Start {
+    try { & "$downloads\bin\voice-recognizer.exe" "$downloads\models" list | Out-Null } catch { return $false }
+    return $LASTEXITCODE -eq 0
 }
 
-# Fetches Rust into our own folder, builds the recognizer with it, and removes it again. A Rust that is installed on this
-# computer is neither used nor changed.
+# Makes an empty folder for building, and returns its path.
+#
+# Rust's small linker handles neither special letters in a path, such as umlauts or Chinese characters, nor a path with more
+# than 260 letters. Rust's own files need 150 of those. Our folder can have both problems, for example because of the name
+# of the user. Then we build in the place that Windows has for the data of all programs.
+#
+# But there, every user of this computer may create files, and we are going to start programs from this folder. So it gets a
+# name that nobody can guess, and nobody but us may open it.
+function New-BuildFolder {
+    if ($downloads -match '^[\x20-\x7E]{1,100}$') {
+        New-Folder "$downloads\build"
+        return "$downloads\build"
+    }
+    $folder = Join-Path $env:ProgramData ('voice-build-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $folder | Out-Null # this is an error when it exists already
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    icacls.exe $folder /inheritance:r /grant:r "*${me}:(OI)(CI)F" | Out-Null
+    if ($LASTEXITCODE -ne 0 -or (Get-ChildItem -LiteralPath $folder -Force)) {
+        throw "A safe folder for building could not be made. Please move the demo to a short path, such as C:\voice."
+    }
+    return $folder
+}
+
+# Fetches Rust, builds the recognizer with it, and removes it again. A Rust that is installed on this computer is neither
+# used nor changed.
 function Build-Recognizer {
     $program = "$downloads\bin\voice-recognizer.exe"
-    $build = Get-BuildFolder
+    $build = New-BuildFolder
     $rust = "$build\rust"
-    New-Item -ItemType Directory -Force -Path $rust | Out-Null
-    Get-File $rustupUrl "$rust\rustup-init.exe"
-    Test-Sum $rustupSum "$rust\rustup-init.exe"
-
     $before = @{}
     $ours = @{
         CARGO_HOME = "$rust\cargo"; RUSTUP_HOME = "$rust\rustup"; RUSTUP_TOOLCHAIN = $rustVersion
         RUSTUP_INIT_SKIP_PATH_CHECK = 'yes'
-        # The compiler has a remark about TinyASR's code that helps nobody here, so its remarks are switched off. Errors still show.
+        # The compiler has a remark about TinyASR's code that helps nobody here. Its remarks are off, errors still show.
         RUSTFLAGS = '--cap-lints allow'
     }
     foreach ($name in $ours.Keys) {
@@ -191,29 +238,41 @@ function Build-Recognizer {
         [Environment]::SetEnvironmentVariable($name, $ours[$name])
     }
     try {
+        New-Folder $rust
+        Get-File $rustupUrl "$rust\rustup-init.exe"
+        Test-Sum $rustupSum "$rust\rustup-init.exe"
         & "$rust\rustup-init.exe" -y --quiet --no-modify-path --profile minimal --default-toolchain $rustVersion
         if ($LASTEXITCODE -ne 0) { throw 'Rust could not be fetched. The lines above say why.' }
-        & "$rust\cargo\bin\cargo.exe" build --release --locked --quiet --manifest-path "$PSScriptRoot\recognizer\Cargo.toml" --target-dir "$build\target"
+        $places = '--manifest-path', "$PSScriptRoot\recognizer\Cargo.toml", '--target-dir', "$build\target"
+        & "$rust\cargo\bin\cargo.exe" build --release --locked --quiet @places
         if ($LASTEXITCODE -ne 0) { throw 'The recognizer could not be built. The lines above say why.' }
+        Copy-Item -LiteralPath "$build\target\release\voice-recognizer.exe" -Destination "$program.part"
+        Move-Item -LiteralPath "$program.part" -Destination $program -Force # only a complete file gets its real name
     } finally {
         foreach ($name in $ours.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
+        Remove-Folder $build # only needed while building
     }
-    Copy-Item -LiteralPath "$build\target\release\voice-recognizer.exe" -Destination $program -Force
-    Remove-Item -LiteralPath $build -Recurse -Force # only needed while building
 }
 
 # Fetches Piper and one voice.
 function Install-Voice {
-    $voice = if ($FreeVoice) { 'john' } else { 'hfc_male' }
+    $hasFree = Test-Path -LiteralPath "$downloads\voices\en_US-john-medium.onnx.json"
+    $hasRays = Test-Path -LiteralPath "$downloads\voices\en_US-hfc_male-medium.onnx.json"
+    $voice = if ($FreeVoice -or ($hasFree -and -not $hasRays)) { 'john' } else { 'hfc_male' }
     Write-Host "5/5  Piper and the voice `"$voice`" (90 MB)"
-    if (-not $FreeVoice) {
+    if ($voice -eq 'hfc_male') {
         Write-Host "     Ray's voice is for NON-COMMERCIAL USE ONLY (CC BY-NC-SA 4.0)."
         Write-Host '     For any other use: install.bat -FreeVoice'
     }
     if (-not (Test-Path -LiteralPath "$downloads\piper\piper.exe")) {
         Get-File $piperUrl "$downloads\piper.zip"
         Test-Sum $piperSum "$downloads\piper.zip"
-        Expand-Archive -LiteralPath "$downloads\piper.zip" -DestinationPath $downloads -Force
+        # Unpacked in another place first, so that a folder with the name "piper" is always complete.
+        foreach ($folder in 'unpacking', 'piper') { Remove-Folder "$downloads\$folder" }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory("$downloads\piper.zip", "$downloads\unpacking")
+        Move-Item -LiteralPath "$downloads\unpacking\piper" -Destination "$downloads\piper"
+        Remove-Folder "$downloads\unpacking"
         Remove-Item -LiteralPath "$downloads\piper.zip"
     }
     $sums = @{
@@ -225,6 +284,10 @@ function Install-Voice {
     foreach ($file in "en_US-$voice-medium.onnx", "en_US-$voice-medium.onnx.json") {
         Get-File "$voicesUrl/$voice/medium/$file" "$downloads\voices\$file"
         Test-Sum $sums[$file] "$downloads\voices\$file"
+    }
+    if ($FreeVoice -and $hasRays) {
+        foreach ($ending in 'onnx', 'onnx.json') { Remove-Item -LiteralPath "$downloads\voices\en_US-hfc_male-medium.$ending" }
+        Write-Host "     Ray's own voice was removed, so that only the free one is left."
     }
 }
 

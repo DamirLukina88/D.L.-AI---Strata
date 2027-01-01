@@ -10,12 +10,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, folder: 'C:\voice', option: '' }
-          - { os: windows-2022, folder: 'C:\Voice Test 語音', option: '-FreeVoice' }
+          # a normal folder; special letters and brackets; a path that is just short enough; a path that is too long
+          - { os: windows-2025, name: plain, folder: 'C:\voice' }
+          - { os: windows-2022, name: letters, folder: 'C:\Voice [1] 語音 Čedo' }
+          - { os: windows-2025, name: limit, folder: 'C:\Users\runneradmin\Downloads\D.L.-AI---Strata-main\D.L.-AI---Strata-main' }
+          - { os: windows-2022, name: long, folder: 'C:\Users\runneradmin\Downloads\A-very-long-folder-name-for-the-Strata-demo\A-very-long-folder-name-for-the-Strata-demo\Strata' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      FOLDER: ${{ matrix.folder }}
+      FOLDER: ${{ matrix.folder }}\voice-assistant
       VOICE_NO_PAUSE: 1
       VOICE_PORT: 8600
     steps:
@@ -23,47 +26,79 @@ jobs:
         with: { sparse-checkout: "voice-assistant\n.github" }
       - uses: actions/setup-node@v4
         with: { node-version: '24.12.0' }
-      - name: Copy the folder to its place, and hide the Rust of this computer
+      - name: Copy the folder to its place, and hide all compilers
         shell: pwsh
         run: |
-          Copy-Item voice-assistant $env:FOLDER -Recurse
-          Get-Command cargo, rustup -ErrorAction SilentlyContinue | ForEach-Object { Rename-Item $_.Source "$($_.Source).hidden" }
-          # a normal PC has no compiler either
+          [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($env:FOLDER))
+          Copy-Item -LiteralPath voice-assistant -Destination $env:FOLDER -Recurse
+          Write-Host "The folder 'downloads' will have a path of $("$env:FOLDER\downloads".Length) letters"
+          Get-Command cargo, rustup, rustc -ErrorAction SilentlyContinue | ForEach-Object { Rename-Item $_.Source "$($_.Source).hidden" }
           'C:\mingw64', 'C:\Strawberry', 'C:\msys64' | Where-Object { Test-Path $_ } | ForEach-Object { Rename-Item $_ "$_.hidden" }
           Get-Command gcc, x86_64-w64-mingw32-gcc, cargo, rustc -ErrorAction SilentlyContinue | Format-Table Source
-      - name: Install
-        shell: cmd
-        run: |
-          cd /d "%FOLDER%"
-          call install.bat ${{ matrix.option }}
-      - name: Put LibreOffice's word lists where LibreOffice keeps them
-        shell: pwsh
-        run: |
+          # LibreOffice's word lists, where LibreOffice keeps them
           $from = 'https://raw.githubusercontent.com/LibreOffice/dictionaries/master'
-          $to = "$env:ProgramFiles\LibreOffice\share\extensions"
           foreach ($list in 'en/en_US', 'hr_HR/hr_HR', 'de/de_DE_frami') {
-            $folder = "$to\dict-$($list.Substring(0, 2))"
-            New-Item -ItemType Directory -Force $folder | Out-Null
-            foreach ($ending in 'aff', 'dic') { curl.exe -sSfL -o "$folder\$(($list -split '/')[1]).$ending" "$from/$list.$ending" }
+            $to = "$env:ProgramFiles\LibreOffice\share\extensions\dict-$($list.Substring(0, 2))"
+            New-Item -ItemType Directory -Force $to | Out-Null
+            foreach ($ending in 'aff', 'dic') { curl.exe -sSfL -o "$to\$(($list -split '/')[1]).$ending" "$from/$list.$ending" }
           }
-      - name: Install again (nothing should be downloaded or built twice)
-        shell: cmd
-        run: |
-          cd /d "%FOLDER%"
-          call install.bat ${{ matrix.option }} -NoVoice
-      - name: What was installed
+      - name: A mistyped option is refused
         shell: pwsh
-        run: Get-ChildItem (Join-Path $env:FOLDER downloads) -Recurse -Depth 1 | Select-Object FullName, Length | Format-Table -AutoSize -Wrap
+        run: |
+          & cmd.exe /c "`"$env:FOLDER\install.bat`" --free-voice"
+          if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath "$env:FOLDER\downloads")) { throw 'It was not refused' }
+          exit 0
+      - name: Install
+        shell: pwsh
+        run: |
+          # an interrupted start has left half of Piper and a build folder behind
+          [void][IO.Directory]::CreateDirectory("$env:FOLDER\downloads\unpacking\piper"); [void][IO.Directory]::CreateDirectory("$env:FOLDER\downloads\build\rust")
+          & cmd.exe /c "`"$env:FOLDER\install.bat`""
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $left = @(Get-ChildItem $env:ProgramData -Filter 'voice-build-*') + @('build', 'unpacking', 'piper.zip' | Where-Object { Test-Path -LiteralPath "$env:FOLDER\downloads\$_" })
+          if ($left) { throw "Left behind: $left" }
+      - name: Switch to the free voice (nothing is built twice), and start again without an option
+        shell: pwsh
+        run: |
+          foreach ($option in '-FreeVoice', '') {
+            & cmd.exe /c "`"$env:FOLDER\install.bat`" $option"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $voices = (Get-ChildItem -LiteralPath "$env:FOLDER\downloads\voices").Name -join ' '
+            Write-Host "Voices: $voices"
+            if ($voices -match 'hfc_male' -or $voices -notmatch 'john') { throw 'The wrong voice is installed' }
+          }
       - name: The demo's own tests
-        shell: cmd
-        run: |
-          cd /d "%FOLDER%"
-          call npm test
-      - name: Speak, and understand what was spoken
         shell: pwsh
         run: |
-          Start-Process (Join-Path $env:FOLDER start.bat) -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\errors.log" -WindowStyle Hidden
-          node "$env:GITHUB_WORKSPACE\.github\voice-windows-check.mjs"
+          Set-Location -LiteralPath $env:FOLDER
+          npm.cmd test
+          exit $LASTEXITCODE
+      - name: Settings in a file that PowerShell has written, then speak and understand
+        shell: powershell
+        run: |
+          Set-Location -LiteralPath $env:FOLDER
+          Remove-Item Env:VOICE_PORT
+          'VOICE_PORT=8655' > .env
+          Start-Process cmd.exe -ArgumentList '/c', "`"`"$env:FOLDER\start.bat`"`"" -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\errors.log" -WindowStyle Hidden
+          node "$env:GITHUB_WORKSPACE\.github\voice-windows-check.mjs" 8655
           $result = $LASTEXITCODE
           Get-Content "$env:RUNNER_TEMP\server.log", "$env:RUNNER_TEMP\errors.log"
+          if (Select-String -Path "$env:RUNNER_TEMP\errors.log" -Pattern 'cannot be used') { throw 'A word list cannot be used' }
           exit $result
+  firefox:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2025, ubuntu-24.04] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "voice-assistant\n.github" }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24.12.0' }
+      - name: The dictation in a real Firefox
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser" && cd "$RUNNER_TEMP/browser" && npm init -y > /dev/null && npm install --silent playwright
+          npx playwright install --with-deps firefox
+          cp "$GITHUB_WORKSPACE/.github/voice-firefox-check.mjs" . && node --disable-warning=ExperimentalWarning voice-firefox-check.mjs "$GITHUB_WORKSPACE/voice-assistant"

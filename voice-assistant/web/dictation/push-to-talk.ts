@@ -74,7 +74,7 @@ export function listenToButton(button: HTMLElement, actions: TalkActions): void 
 export function listenToKey(code: string, actions: TalkActions): void {
   const press = new TapOrHold(actions);
   document.addEventListener('keydown', (event) => {
-    if (event.code !== code) return;
+    if (event.code !== code || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
     event.preventDefault();
     press.press();
   });

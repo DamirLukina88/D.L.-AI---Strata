@@ -23,7 +23,8 @@ struct Language {
 
 /// The languages we have tested with real speakers. "Automatic" begins with the first one that is installed.
 ///
-/// TinyASR has models for many more. To add one, put its file here, in both installers (`install.sh`, `install.ps1`), and on the web page's list.
+/// TinyASR has models for many more. To add one, put its file here, in both installers (`install.sh`, `install.ps1`),
+/// and on the web page's list.
 const LANGUAGES: [Language; 3] = [
     Language { code: "en", model: "en-ru-uk.tzf", words: "en_US" },
     Language { code: "hr", model: "bg-sr-hr-bs-sl-mk.tzf", words: "hr_HR" },
@@ -136,28 +137,40 @@ impl Models {
     /// when there is no detector or only one language to choose from.
     pub fn sounds_like(&mut self, sound: &[f32]) -> Result<Option<(&'static str, f32)>, String> {
         let languages = self.languages();
-        let file = self.folder.join(LANGUAGE_DETECTOR);
-        if languages.len() < 2 || !file.is_file() {
+        if languages.len() < 2 {
             return Ok(None);
         }
-        if self.language_detector.is_none() {
+        let answer = self.language_detector()?.and_then(|detector| detector.detect(sound, &languages));
+        Ok(answer.and_then(|(code, sure)| Some((languages.into_iter().find(|&known| known == code)?, sure))))
+    }
+
+    /// Whether somebody speaks in this sound. Without a detector we cannot know, so we assume it.
+    pub fn hears_speech(&mut self, sound: &[f32]) -> Result<bool, String> {
+        let speech = self.language_detector()?.and_then(|detector| detector.speech_ranges(sound));
+        Ok(speech.is_none_or(|ranges| !ranges.is_empty()))
+    }
+
+    /// The language detector, loaded on first use. Nothing when it is not installed.
+    fn language_detector(&mut self) -> Result<Option<&lid::Model>, String> {
+        let file = self.folder.join(LANGUAGE_DETECTOR);
+        if self.language_detector.is_none() && file.is_file() {
             let speech_detector = std::fs::read(self.folder.join(SPEECH_DETECTOR)).map_err(|e| e.to_string())?;
             let mut detector = lid::Model::from_file(&file)?;
             detector.set_vad(&speech_detector)?; // so that it judges the speech and not the pauses
             detector.set_threads(self.threads);
             self.language_detector = Some(detector);
         }
-        let answer = self.language_detector.as_ref().and_then(|detector| detector.detect(sound, &languages));
-        Ok(answer.and_then(|(code, sure)| Some((languages.into_iter().find(|&known| known == code)?, sure))))
+        Ok(self.language_detector.as_ref())
     }
 
-    /// How much of the text is real words of the language, from 0 to 1. Nothing when it has no word list.
+    /// How much of the text is real words of the language, from 0 to 1. Nothing when it has no word list, or when there
+    /// is no word to judge.
     pub fn real_words(&mut self, text: &str, language: &'static str) -> Option<f32> {
         let folder = self.folder.join("words");
         let names: Vec<&str> = self.names.split_whitespace().chain([ASSISTANT]).collect();
         let loaded = self.languages.iter_mut().find(|known| known.about.code == language)?;
         let words = loaded.words.get_or_insert_with(|| WordList::load(&folder, loaded.about.words));
-        words.as_ref().map(|list| list.real_share(text, &names))
+        words.as_ref().and_then(|list| list.real_share(text, &names))
     }
 
     /// The names are English or international words, and only the English model knows how to spell those.

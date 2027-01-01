@@ -38,22 +38,31 @@ export async function* askStrata(messages: Message[], wishes: Wishes, stop: Abor
   // The answer arrives as lines that begin with "data:". A line can be cut in two on its way, so the last, unfinished
   // one waits for the next piece.
   let unfinished = '';
+  let complete = false;
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   for (let piece = await reader.read(); !piece.done; piece = await reader.read()) {
     const lines = (unfinished + piece.value).split('\n');
     unfinished = lines.pop()!;
     for (const line of lines) {
+      complete ||= isLastLine(line);
       const event = readLine(line);
       if (event) yield event;
     }
   }
+  // Half an answer can say the opposite of the whole one, so nobody should take it for complete.
+  if (!complete && !isLastLine(unfinished)) throw new Error('The answer breaks off here: Strata has stopped.');
+}
+
+/** Every complete answer ends with this line. */
+function isLastLine(line: string): boolean {
+  return /^data:\s*\[DONE\]\s*$/.test(line);
 }
 
 /** Reads one line of the answer. Lines without anything for us give null. */
 export function readLine(line: string): AnswerEvent | null {
   if (!line.startsWith('data:')) return null;
   const data = line.slice('data:'.length).trim();
-  if (data === '[DONE]') return null;
+  if (!data || data === '[DONE]') return null;
   const answer = JSON.parse(data);
   if (answer.error) throw new Error(answer.error.message ?? 'Strata stopped with an error.');
   const news = answer.choices?.[0]?.delta;
@@ -96,6 +105,7 @@ async function* write(text: string, stop: AbortSignal): AsyncGenerator<AnswerEve
 /** Waits, unless somebody presses stop. */
 function wait(ms: number, stop: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    stop.throwIfAborted(); // somebody has pressed it already
     const timer = setTimeout(resolve, ms);
     stop.addEventListener('abort', () => {
       clearTimeout(timer);

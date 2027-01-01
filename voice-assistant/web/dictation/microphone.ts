@@ -16,8 +16,11 @@ const SHAPE = { channelCount: 1, sampleRate: 16_000 };
 export async function openMicrophone(chosen = ''): Promise<MediaStream> {
   const best = chosen || (await findEasyEffects());
   if (best) {
-    // If it was unplugged since, we fall through to the default microphone.
-    const stream = await open(best).catch(() => null);
+    // If it was unplugged since, we fall through to the default microphone. But a "no" of the user counts for all.
+    const stream = await open(best).catch((error: Error) => {
+      if (error.name === 'NotAllowedError') throw error;
+      return null;
+    });
     if (stream) return stream;
   }
 

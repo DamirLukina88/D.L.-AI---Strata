@@ -20,7 +20,8 @@ const PIECE = 5120;
 
 /** How long one answer may take before we count it as failed. */
 const PATIENCE_MS = 10_000;
-const PATIENCE_FOR_RECORDING_MS = 30_000;
+/** A whole minute takes 3 seconds on a fast processor. Older ones should get their chance too. */
+const PATIENCE_FOR_RECORDING_MS = 60_000;
 
 export class LiveText {
   private readonly language: string;
@@ -38,6 +39,7 @@ export class LiveText {
   private request: Promise<Heard | null> | null = null;
   private failed = false;
   private finished = false;
+  private cancelled = false;
 
   constructor(options: { language: string; names: string; onText: (heard: Heard) => void }) {
     this.language = options.language;
@@ -71,13 +73,14 @@ export class LiveText {
   async finish(): Promise<Heard> {
     this.finished = true;
     while (this.request) await this.request;
+    if (this.cancelled) return { language: '', text: '' }; // nobody wants it any more
     const heard = this.failed ? null : await this.sendNext(true);
     return heard ?? this.sendRecording();
   }
 
   /** Forgets everything. The server ends its side by itself when no more sound comes. */
   cancel(): void {
-    this.finished = true;
+    this.finished = this.cancelled = true;
     this.recording.length = 0;
   }
 
