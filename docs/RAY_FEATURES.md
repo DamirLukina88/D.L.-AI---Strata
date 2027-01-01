@@ -206,7 +206,8 @@ Dictate prompts privately with 100% offline speech recognition:
 - **Names hint:** in English, both are told names they do not know (Strata, SolidCraft, ROCm, ...).
   `STRATA_STT_HINT="name, name"` in the server's environment replaces both lists; set to nothing, it turns the hint off.
 - **Real-Time Interim Speech:** progressive interim speech population renders in the composer while walking or talking.
-- **Dual-Mode Voice Typing:** click to toggle recording, or hold-to-talk with visual recording pulse.
+- **Dual-Mode Voice Typing:** click to toggle recording, or hold-to-talk with visual recording pulse. Send or Enter while it
+  still listens ends it, and the message goes with its last words.
 - **Easy Effects microphone:** Whisper recordings use the *Easy Effects Source* when the browser lists it, with the
   browser's own echo cancelling, noise suppression and gain control off (Easy Effects' chain does that); without Easy
   Effects, or if its source will not open, the default microphone with the browser's processing. The browser's own

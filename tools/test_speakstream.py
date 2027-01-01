@@ -57,6 +57,11 @@ class SpeakStreamTest(unittest.TestCase):
         out = run(["push", "Use a light colour, e.g. warm white at 3.5 W per bulb. "], ["push", "x"], ["end"])
         self.assertEqual(out[0], "Use a light colour, e.g. warm white at 3.5 W per bulb.")
 
+    def test_a_list_number_is_not_the_end_of_a_sentence(self):
+        out = run(["push", "You need these things from the shop:\n1. Milk\n2. Eggs and a loaf of bread.\n\nThat is all. "],
+                  ["end"])
+        self.assertEqual(out[0], "You need these things from the shop:\n1. Milk\n2. Eggs and a loaf of bread.")
+
     def test_code_block_waits_until_closed(self):
         out = run(["push", "Here is the fix for the parser.\n```python\nx = 1. y = 2. z = 3. w = 4. v = 5. "])
         self.assertEqual(out, ["Here is the fix for the parser."])     # nothing from inside the open fence

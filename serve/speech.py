@@ -10,6 +10,7 @@ Settings (environment): STRATA_PIPER (the piper program), STRATA_PIPER_VOICES (t
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import subprocess
 import tempfile
 import threading
 import unicodedata
+import wave
 from pathlib import Path
 
 DEFAULT_VOICE = "en_US-hfc_male-medium"
@@ -29,6 +31,9 @@ SENTENCE_SILENCE = 0.25              # seconds after each sentence, as speech-di
 OPUS_BITRATE = "32k"
 OPUS_EFFORT = "5"
 _slots = threading.BoundedSemaphore(2)
+# the HTML that models write; anything else in such brackets is none: "a < b", or a type such as List<String>
+HTML = ("a|b|br|code|del|details|div|em|h[1-6]|hr|i|img|kbd|li|mark|ol|p|pre|s|small|span|strong|sub|summary|sup|table|td|"
+        "th|tr|u|ul")
 
 
 class SpeechError(Exception):
@@ -74,9 +79,11 @@ def get_tts_status(env=None) -> dict:
 
 def clean_for_speech(text: str) -> str:
     """Prepares text for natural speech synthesis: removes emojis, pictograms, code blocks,
-    markdown formatting, and translates numbers/units to plain spoken words."""
+    markdown formatting, and translates numbers/units to plain spoken words.  The web app (app-02-tts.js) and the phone
+    (SpeechCleaner.kt) have the same steps; tools/test_speech_text.py compares this one with the web app's."""
     if not text:
         return ""
+    text = re.sub(r"\r\n?", "\n", text)
     # 1. Remove thinking / reasoning blocks
     text = re.sub(r"(?is)<think>.*?</think>", "", text)
     text = re.sub(r"(?is)<think>.*$", "", text)
@@ -88,8 +95,11 @@ def clean_for_speech(text: str) -> str:
     # 3. Strip Markdown Headings (# Header)
     text = re.sub(r"(?m)^#{1,6}\s+", "", text)
 
-    # 4. Strip Bold and Italics
-    text = re.sub(r"[*_]{1,3}([^*_]+)[*_]{1,3}", r"\1", text)
+    # 4. Strip Bold and Italics; but a star between two numbers is a sum, and a line inside a word belongs to a name
+    # ("turn_on_light", which step 14 makes three words)
+    text = re.sub(r"(\d) ?\* ?(?=\d)", r"\1 times ", text)
+    text = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", text)
+    text = re.sub(r"(?<!\w)_{1,3}([^_]+)_{1,3}(?!\w)", r"\1", text)
 
     # 5. Strip Blockquotes (> quote)
     text = re.sub(r"(?m)^>\s*", "", text)
@@ -110,20 +120,35 @@ def clean_for_speech(text: str) -> str:
     # 10. Strip horizontal rules
     text = re.sub(r"(?m)^[-*_]{3,}\s*$", "", text)
 
-    # 11. Currency, percentages, temperatures
-    text = re.sub(r"\$(\d+(?:\.\d+)?)", r"\1 dollars", text)
+    text = re.sub(rf"(?i)</?(?:{HTML})\b[^>]*>", " ", text)
+
+    # 11. Formulas between dollar signs (a sign such as "=" in it says that it is not money), currency ("$1,299.99",
+    # "$5 million", "$20k"), percentages, temperatures, ranges ("10–15"), fractions and dates, the real minus sign
+    text = re.sub(r"\$(?! )([^$\n]*[=+^\\][^$\n]*)(?<! )\$(?!\d)", r"\1", text)
+    for short, word in (("k", "thousand"), ("mn?", "million"), ("bn?", "billion")):
+        text = re.sub(rf"(?i)(\$\d[\d,.]*) ?{short}\b", rf"\1 {word}", text)
+    text = re.sub(r"(?i)\$(\d+(?:,\d{3})*(?:\.\d+)?)( (?:thousand|million|billion|trillion)\b)?", r"\1\2 dollars", text)
     text = re.sub(r"(\d+)\s*%", r"\1 percent", text)
     text = re.sub(r"%", " percent ", text)
     text = re.sub(r"(?i)(\d+)\s*°\s*C\b", r"\1 degrees Celsius", text)
     text = re.sub(r"(?i)(\d+)\s*°\s*F\b", r"\1 degrees Fahrenheit", text)
     text = re.sub(r"°", " degrees ", text)
     text = re.sub(r"~(\d+)", r"about \1", text)
+    text = re.sub(r"(\d) ?\u2013 ?(?=\d)", r"\1 to ", text)
+    text = re.sub(r"(\d)/(?=\d)", r"\1 slash ", text)
+    text = re.sub(r"\u2212 ?(?=\d)", "minus ", text)
 
     # 12. Translate speech-friendly symbols
     text = re.sub(r"&", " and ", text)
     text = re.sub(r"->|→|=>|⇒", ", ", text)
+    text = re.sub(r"< ?(?=\d)", " less than ", text)
+    text = re.sub(r"> ?(?=\d)", " more than ", text)
     text = re.sub(r"\s*\+\s*", " plus ", text)
     text = re.sub(r"\s*=\s*", " equals ", text)
+
+    # the dollar signs that are left belong to short formulas: "$x$"
+    text = re.sub(r"\$\$([^$]+)\$\$", r"\1", text)
+    text = re.sub(r"\$([^$]+)\$", r"\1", text)
 
     # 13. Strip emojis, pictograms, variation selectors, skin tone modifiers
     chars = []
@@ -132,7 +157,7 @@ def clean_for_speech(text: str) -> str:
         cp = ord(ch)
         # So: Symbol other (emojis, pictograms)
         # Sk: Symbol modifier
-        if cat in ("So", "Sk") or cp in (0xFE0E, 0xFE0F, 0x200D) or (0x1F300 <= cp <= 0x1FAFF) or (0x2600 <= cp <= 0x27BF):
+        if (cat in ("So", "Sk") and ch != "^") or cp in (0xFE0E, 0xFE0F, 0x200D) or (0x1F300 <= cp <= 0x1FAFF) or (0x2600 <= cp <= 0x27BF):
             continue
         chars.append(ch)
     text = "".join(chars)
@@ -149,7 +174,7 @@ def clean_for_speech(text: str) -> str:
     # 17. Collapse duplicate whitespace and commas
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"(\s*,)+", ",", text)
-    text = re.sub(r"\s*,\s*", ", ", text)
+    text = re.sub(r"((?<=\d),(?=\d))|\s*,\s*", lambda m: m[1] or ", ", text)     # but "1,500" is one number
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 
@@ -178,9 +203,11 @@ def _piper_command(text: str, voice: str | None, speed: float, env, output: list
 
 
 def synthesize(text: str, voice: str | None = None, speed: float = 1.0, env=None, timeout: float = 60) -> bytes:
-    """WAV bytes (16-bit mono, the voice's own rate) for `text`; `speed` 1.0 is the voice's normal pace.  Piper writes
-    one WAV per line of `text`, one after the other, and players stop at the end of the first."""
-    cmd, data, _ = _piper_command(text, voice, speed, env, ["-f", "-"])
+    """WAV bytes (16-bit mono, the voice's own rate) for `text`; `speed` 1.0 is the voice's normal pace.  Piper's own
+    WAV output is one file per line of `text`, and players stop at the end of the first: of a list only its first line
+    was heard (2027-01-01).  So it gives its raw samples, every line after the other, and the header is made here."""
+    cmd, data, model = _piper_command(text, voice, speed, env, ["--output_raw"])
+    rate = _sample_rate(model)
     with _slots:
         try:
             r = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
@@ -188,9 +215,22 @@ def synthesize(text: str, voice: str | None = None, speed: float = 1.0, env=None
             raise SpeechError("piper took too long") from None
         except OSError as e:
             raise SpeechError(f"piper could not start: {e}") from None
-    if r.returncode != 0 or r.stdout[:4] != b"RIFF":
+    if r.returncode != 0 or not r.stdout:
         raise SpeechError(f"piper failed: {r.stderr.decode('utf-8', 'replace').strip()[:200] or r.returncode}")
-    return r.stdout
+    whole = io.BytesIO()
+    with wave.open(whole, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(r.stdout)
+    return whole.getvalue()
+
+
+def _sample_rate(model: Path) -> int:
+    try:
+        return int(json.loads(model.with_name(model.name + ".json").read_text(encoding="utf-8"))["audio"]["sample_rate"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise SpeechError(f"the voice's sample rate is unknown: {e!r}") from None
 
 
 def synthesize_opus(text: str, voice: str | None = None, speed: float = 1.0, env=None, timeout: float = 60) -> bytes:
@@ -201,10 +241,7 @@ def synthesize_opus(text: str, voice: str | None = None, speed: float = 1.0, env
     ffmpeg = ffmpeg_path(env)
     if not ffmpeg:
         raise SpeechError("opus needs ffmpeg, which is not installed")
-    try:
-        rate = int(json.loads(model.with_name(model.name + ".json").read_text(encoding="utf-8"))["audio"]["sample_rate"])
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        raise SpeechError(f"the voice's sample rate is unknown: {e!r}") from None
+    rate = _sample_rate(model)
     encode = [ffmpeg, "-v", "error", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", "pipe:0", "-c:a", "libopus",
               "-b:a", OPUS_BITRATE, "-application", "audio", "-compression_level", OPUS_EFFORT, "-f", "ogg", "pipe:1"]
     # the text comes from a file: a pipe could wait on piper while piper waits on ffmpeg

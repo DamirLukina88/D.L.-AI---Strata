@@ -86,6 +86,7 @@ class SpeakStream {
       if ((head.match(/```/g) || []).length % 2) continue;             // inside a code block still open
       if (m[1] && /\b(e\.g|i\.e|vs|dr|mr|mrs|ms|etc|approx)\.$/i.test(head)) continue;
       if (m[1] && /\d\.$/.test(head) && /^\s*\d/.test(this.buf.slice(end))) continue;
+      if (m[1] && /\n\s*\d+\.$/.test(head)) continue;                  // "You need:\n1. Milk": its text is to come
       if (head.trim().length < min) continue;                         // too short: join it to the next sentence
       cut = end;
       break;

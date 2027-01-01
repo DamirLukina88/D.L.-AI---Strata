@@ -803,8 +803,10 @@ function checkRayAndroidCompanion() {
     STTController.updateMicUI(false);
     STTController.restoreKeyboard(STTController.currentTarget);
     if (!/no speech|didn't catch|no match|timeout/i.test(String(message || ""))) {
+      STTController.sendWhenDone = false;              // the last words are missing: the user decides
       toast("warn", "Voice input stopped", String(message || ""), 3000);
     }
+    STTController.sendIfAsked();
   };
   startPhoneCompanionBridge();
 }

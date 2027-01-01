@@ -18,6 +18,32 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Dictation, voice and avatar: the demo's faults were Ray's too, 2027-01-01
+
+The voice assistant demo ([voice-assistant/](../voice-assistant/README.md)) was made from Ray's own code. Three audits of
+it found faults that Ray had as well:
+
+- **Waiting before the first word** (`serve/tinyasr.py`): the checks for the language counted from the start of the
+  recording. After 15 s of quiet all were used up, and German or Croatian came out as English nonsense or not at all.
+  They now count from when somebody begins to speak. Tried with 2, 4, 8, 12, 16 and 25 s of quiet before German: right
+  each time (before: not at 16 and 25 s). 44 older recordings give the same text as before, live and as a whole.
+- **Only numbers:** TinyASR writes them as digits, which counted as "no real words", so "Seven, eight, nine, ten." once
+  became "Sedam, osam, devet, deset.". A text without any word now says nothing about the language.
+- **Lists were cut off after their first line:** Piper's WAV output is one file per line, and a player stops at the end
+  of the first. "You need: milk, eggs, bread", a line each, was 1.4 s of sound in the browser and is 5.2 s now. The
+  server takes Piper's raw samples and writes one header (`serve/speech.py`), as the phone's Opus already did.
+- **Numbers read wrong**, on the server, in the web app and on the phone: "−5 °C" lost its minus, "$5 million" was "5
+  dollars million", "1,500 files" was "1, 500 files", "10–15" was "10, 15". Formulas, fractions, names such as
+  `turn_on_light` and types such as `List<String>` are read better too. `tools/test_speech_text.py` holds the server and
+  the web app to one list of examples; the phone gets it with its next installed app.
+- **Microphone** (`app-03-stt.js`): two quick taps opened two microphones and one stayed on, and a hold that ended before
+  the microphone was open left it on.
+- **Send while he still listens** sent half the message, and all of it came back into the box (with auto-send it went
+  twice). Now it goes once, with its last words.
+- **Smaller ones:** a dictated question with one corrected word is answered aloud again; a list number ("1.") no longer
+  ends a spoken piece; Stop holds while the browser switches its sound on; his question mark is blue on a light page,
+  where white could not be seen; the cube keeps its colours in the pause after a turn.
+
 ## Newer engine: upstream v0.2.47, 2026-12-31
 
 - **Change:** at the user's request Qwen4 runs on upstream's engine 0.1.99 (v0.2.47, built for gfx1102 with
@@ -68,8 +94,8 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
 - **Change:** *Speech recognition language* has "Automatic", which detects which of TinyASR's installed languages is
   spoken (Telegram's `tinylid`, 4.4 MB, in the same library). It is used without a choice when the browser's language is
   one of them. German came with it (pack `fr-de.tzf`, 37 MB).
-- **How:** a dictation starts in English. From 1.5 s to 15 s of sound, and at the end of a shorter one, the detector
-  hears all of it again (9 ms, slowest 28 ms). When it hears another language, a new session takes all the sound from
+- **How:** a dictation starts in English. From 1.5 s to 15 s of sound (since 2027-01-01 counted from when somebody begins
+  to speak), and at the end of a shorter one, the detector hears all of it again (9 ms, slowest 28 ms). When it hears another language, a new session takes all the sound from
   the start, so the first words are written again. Under 5 s of sound it must be 30 % certain; after that the likeliest
   language is enough, because sound from a room can leave every language under 10 %.
 - **Measured:** 80 English commands (half with noise) were all heard as English, from 1 s on. Made to start in Croatian,

@@ -33,6 +33,11 @@ LISTEN_FROM_S, SURE, SETTLED_S = 1.5, 0.3, 5.0
 # the right language 0.81 to 1 was real words, in the wrong one mostly 0 to 0.5 (2026-12-30).  The words alone cannot
 # decide: the Croatian model writes some English sentences in good Croatian.
 CHECK_WORDS_S, REAL, MARGIN = (3.0, 6.0, 10.0, 15.0), 0.7, 0.2
+# These times count from when somebody begins to speak.  The time people take to think must not: with 15 s of quiet first
+# every check was used up, and German after that gave no text at all (2027-01-01).  At least BEFORE_SPEECH samples (1 s)
+# are kept from before, because the first word may begin in them.  The rest goes in whole BLOCKs, what the model takes at
+# a time: then the text stays exactly the one of the uncut sound.
+BEFORE_SPEECH, BLOCK = 16000, 5120
 WORDS = {"en": "en_US", "hr": "hr_HR", "de": "de_DE"}      # Hunspell word lists in the folder's words/; none: no check
 # The names given to its context biasing, English only.  Rare words only: with "Ray", "Claude", "Piper" and "Home
 # Assistant" in the list it wrote them into 9 of 42 real clips where nobody said them; with these, into none.
@@ -126,6 +131,7 @@ def _library(path: Path):
             ("tinylid_load", ptr, [text, ctypes.c_size_t]),
             ("tinylid_set_vad", ctypes.c_int32, [ptr, text, ctypes.c_size_t]),
             ("tinylid_set_threads", None, [ptr, ctypes.c_uint32]),
+            ("tinylid_speech", ctypes.c_int64, [ptr, ptr, ctypes.c_size_t, ptr]),
             ("tinylid_detect", ctypes.c_int32, [ptr, ptr, ctypes.c_size_t, text, text, ctypes.c_size_t, ptr])):
         f = getattr(lib, name)
         f.restype, f.argtypes = result, args
@@ -173,11 +179,13 @@ class Words:
         except UnicodeEncodeError:
             return False
 
-    def share(self, text: str, lang: str) -> float:
-        """0 (no real words, or no text) to 1, by letters.  The hint's names count for nothing: they get into misheard
-        text too."""
-        words = [w for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", text) if w not in ("Ray", *NAMES.split())]
-        return sum(len(w) for w in words if self._real(w, lang)) / max(1, sum(map(len, words)))
+    def share(self, text: str, lang: str) -> float | None:
+        """0 (no real words) to 1, by letters.  The hint's names count for nothing: they get into misheard text too.
+        None when no word is left to judge.  Numbers are written as digits, and "7, 8, 9, 10." fits every language: as
+        0 it lost to the Croatian text of the same sound, "Sedam, osam, devet, deset." (2027-01-01)."""
+        names = {"ray", *NAMES.lower().split()}
+        words = [w for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", text) if w.lower() not in names]
+        return sum(len(w) for w in words if self._real(w, lang)) / sum(map(len, words)) if words else None
 
 
 class Models:
@@ -207,21 +215,28 @@ class Models:
             set_context(job, hint.encode(), None, None, HINT_STRENGTH)
         return job
 
-    def spoken(self, sound, otherwise: str) -> str:
-        """The installed language spoken in the sound; otherwise when nobody speaks or it is not sure."""
+    def _detector(self):
         if self.detector is None:
             model, vad = (self.d / DETECTOR).read_bytes(), (self.d / VAD).read_bytes()
             self.detector = self._or_exit(self.lib.tinylid_load(model, len(model)))
             self.lib.tinylid_set_vad(self.detector, vad, len(vad))
             self.lib.tinylid_set_threads(self.detector, self.threads)
+        return self.detector
+
+    def speech(self, sound) -> bool:
+        """Whether somebody speaks in the sound."""
+        only_speech = (ctypes.c_float * len(sound))()
+        return bool(sound) and self.lib.tinylid_speech(self._detector(), sound.buffer_info()[0], len(sound), only_speech) != 0
+
+    def spoken(self, sound, otherwise: str) -> str:
+        """The installed language spoken in the sound; otherwise when nobody speaks or it is not sure."""
         lang, sure = ctypes.create_string_buffer(32), ctypes.c_float()
-        found = self.lib.tinylid_detect(self.detector, sound.buffer_info()[0], len(sound),
+        found = self.lib.tinylid_detect(self._detector(), sound.buffer_info()[0], len(sound),
                                         ",".join(_installed(self.d)).encode(), lang, 32, ctypes.byref(sure))
         if found != 1:
             return otherwise
         self.sounds_like = f"{lang.value.decode()} {sure.value:.2f}"          # for the server's log
         return lang.value.decode() if sure.value >= SURE or len(sound) >= SETTLED_S * 16000 else otherwise
-
 
     def text(self, sound, lang: str, hint: str) -> str:
         """All of the sound as text, in one go."""
@@ -235,20 +250,29 @@ class Models:
         lib.tinyasr_file_free(job)
         return " ".join(words)
 
-    def best(self, sound, lang: str, hint: str) -> str:
-        """lang, which the detector heard, or the language whose text of the sound has clearly more real words."""
+    def best(self, sound, lang: str, hint: str) -> str | None:
+        """lang, which the detector heard, or the language whose text of the sound has clearly more real words.  None
+        when there is no text in any of them: then nobody has said a word."""
         if self.words is None:
             self.words = Words(self.d)
         lists = self.words.lists
         if lang not in lists:
             return lang
-        real = {lang: self.words.share(self.text(sound, lang, hint), lang)}
+        text = self.text(sound, lang, hint)
+        share = self.words.share(text, lang)
+        if text and share is None:                    # only numbers or names: nothing but the sound to go by
+            return lang
+        # no text is 0: the English model, for example, can miss a whole German sentence
+        real, said = {lang: share or 0.0}, bool(text)
         if real[lang] < REAL:
             for other in _installed(self.d):
                 if other != lang and other in lists:
                     text = self.text(sound, other, hint)
+                    said = said or bool(text)
                     # a word or two can be anything
-                    real[other] = self.words.share(text, other) if len(text.split()) > 2 else 0.0
+                    real[other] = self.words.share(text, other) or 0.0 if len(text.split()) > 2 else 0.0
+        if not said:
+            return None
         self.sounds_like += "; words " + ", ".join(f"{k} {v:.2f}" for k, v in real.items())
         most = max(real, key=real.get)
         return most if real[most] >= max(REAL, real[lang] + MARGIN) else lang
@@ -258,7 +282,8 @@ def recording(d: Path, lang: str, wav_path: str, hint: str) -> None:
     """Writes the text of a WAV file."""
     pcm, models = _samples(wav_path), Models(d)
     if lang == "auto":
-        lang = models.best(pcm, models.spoken(pcm, _installed(d)[0]), hint)
+        spoken = models.spoken(pcm, _installed(d)[0])
+        lang = models.best(pcm, spoken, hint) or spoken
     sys.stdout.buffer.write(models.text(pcm, lang, hint).encode("utf-8"))
 
 
@@ -299,11 +324,12 @@ def live(d: Path, lang: str, hint: str) -> None:
     the detector last heard].
 
     "auto": when the detector hears another language than the one it writes in, or the words show one, a new session
-    takes all the sound.  From the first check of the words on, the language changes only at a check."""
+    takes all the sound since somebody began to speak.  From the first check of the words on, the language changes only
+    at a check."""
     import array
     models, detect = Models(d), lang == "auto"
     session = Session(models, _installed(d)[0] if detect else lang, hint)
-    everything, size, checks = array.array("f"), -1, list(CHECK_WORDS_S)
+    everything, size, checks, began = array.array("f"), -1, list(CHECK_WORDS_S), False
     while size:
         print(json.dumps([session.lang, " ".join(session.done + session.may_change), models.sounds_like]), flush=True)
         head = sys.stdin.buffer.read(4)
@@ -313,12 +339,17 @@ def live(d: Path, lang: str, hint: str) -> None:
         sound = _floats(array.array("h", sys.stdin.buffer.read(size)))
         if detect:
             everything.extend(sound)
+            written = bool(session.done or session.may_change)
+            began = began or written or models.speech(everything)
             # the end is the last chance for a command shorter than LISTEN_FROM_S
             check = not size or len(everything) >= checks[0] * 16000
-            if check or len(checks) == len(CHECK_WORDS_S) and len(everything) >= LISTEN_FROM_S * 16000:
+            if began and (check or len(checks) == len(CHECK_WORDS_S) and len(everything) >= LISTEN_FROM_S * 16000):
                 spoken = models.spoken(everything, session.lang)
                 if check:
-                    spoken = models.best(everything, spoken, hint)
+                    best = models.best(everything, spoken, hint)
+                    began = bool(best or written)     # else it was only a cough, or some other noise
+                    spoken = best or session.lang
+                if check and began:
                     checks = [s for s in checks if s * 16000 > len(everything)]
                 if spoken != session.lang and not size:
                     print(json.dumps([spoken, models.text(everything, spoken, hint), models.sounds_like]), flush=True)
@@ -327,6 +358,8 @@ def live(d: Path, lang: str, hint: str) -> None:
                     models.lib.tinyasr_session_free(session.job)
                     session, sound = Session(models, spoken, hint), everything
                 detect = bool(checks)
+            if not began:
+                del everything[:max(0, len(everything) - BEFORE_SPEECH) // BLOCK * BLOCK]
         if len(sound):
             session.push(sound)
     session.finish()

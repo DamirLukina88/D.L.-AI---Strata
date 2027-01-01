@@ -3,9 +3,11 @@
 "use strict";
 
 // ------------------------------------------------------------------ Text-to-Speech (TTS) Engine
+// The server cleans the text again (serve/speech.py, the same steps): the phone and other programs send it as it is.
+// tools/test_speech_text.py compares the two.
 function cleanForSpeech(rawText, codeMode = "skip") {
   if (!rawText) return "";
-  let text = String(rawText);
+  let text = String(rawText).replace(/\r\n?/g, "\n");
 
   // 1. Remove thinking / reasoning blocks (<think>...</think>)
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
@@ -28,8 +30,11 @@ function cleanForSpeech(rawText, codeMode = "skip") {
   // 3. Strip Markdown Headings (# Header)
   text = text.replace(/^#{1,6}\s+/gm, "");
 
-  // 4. Strip Bold and Italics (**bold**, *italic*, __bold__, _italic_)
-  text = text.replace(/[*_]{1,3}([^*_]+)[*_]{1,3}/g, "$1");
+  // 4. Strip Bold and Italics (**bold**, *italic*, __bold__, _italic_); but a star between two numbers is a sum, and a
+  // line inside a word belongs to a name ("turn_on_light", which step 17 makes three words)
+  text = text.replace(/(\d) ?\* ?(?=\d)/g, "$1 times ");
+  text = text.replace(/\*{1,3}([^*]+)\*{1,3}/g, "$1");
+  text = text.replace(/(?<!\w)_{1,3}([^_]+)_{1,3}(?!\w)/g, "$1");
 
   // 5. Strip Blockquotes (> quote)
   text = text.replace(/^>\s*/gm, "");
@@ -50,27 +55,39 @@ function cleanForSpeech(rawText, codeMode = "skip") {
   // 10. Strip horizontal rules (---, ***, ___)
   text = text.replace(/^[-*_]{3,}\s*$/gm, "");
 
-  // 11. Strip HTML tags (only tags starting with a-z or /)
-  text = text.replace(/<[a-zA-Z\/][^>]*>/g, " ");
+  // 11. Strip HTML tags, those that models write; anything else in such brackets is none: "a < b", or List<String>
+  const html = "a|b|br|code|del|details|div|em|h[1-6]|hr|i|img|kbd|li|mark|ol|p|pre|s|small|span|strong|sub|summary|" +
+    "sup|table|td|th|tr|u|ul";
+  text = text.replace(new RegExp(`</?(?:${html})\\b[^>]*>`, "gi"), " ");
 
-  // 12. Currency, percentages, temperatures, and numbers with units (before LaTeX/math stripping)
-  text = text.replace(/\$(\d+(?:\.\d+)?)/g, (_, num) => `${num} dollars`);
+  // 12. Formulas between dollar signs (a sign such as "=" in it says that it is not money), currency ("$1,299.99",
+  // "$5 million", "$20k"), percentages, temperatures, ranges ("10–15"), fractions and dates, the real minus sign
+  text = text.replace(/\$(?! )([^$\n]*[=+^\\][^$\n]*)(?<! )\$(?!\d)/g, "$1");
+  for (const [short, word] of [["k", "thousand"], ["mn?", "million"], ["bn?", "billion"]]) {
+    text = text.replace(new RegExp(`(\\$\\d[\\d,.]*) ?${short}\\b`, "gi"), `$1 ${word}`);
+  }
+  text = text.replace(/\$(\d+(?:,\d{3})*(?:\.\d+)?)( (?:thousand|million|billion|trillion)\b)?/gi, "$1$2 dollars");
   text = text.replace(/(\d+)\s*%/g, (_, num) => `${num} percent`);
   text = text.replace(/%/g, " percent ");
   text = text.replace(/(\d+)\s*°\s*C\b/gi, (_, num) => `${num} degrees Celsius`);
   text = text.replace(/(\d+)\s*°\s*F\b/gi, (_, num) => `${num} degrees Fahrenheit`);
   text = text.replace(/°/g, " degrees ");
   text = text.replace(/~(\d+)/g, (_, num) => `about ${num}`);
+  text = text.replace(/(\d) ?\u2013 ?(?=\d)/g, "$1 to ");
+  text = text.replace(/(\d)\/(?=\d)/g, "$1 slash ");
+  text = text.replace(/\u2212 ?(?=\d)/g, "minus ");
 
   // 13. Translate speech-friendly symbols into natural words
   text = text.replace(/&/g, " and ");
   text = text.replace(/@([a-zA-Z0-9_]+)/g, (_, handle) => `at ${handle}`);
   text = text.replace(/@/g, " at ");
   text = text.replace(/->|→|=>|⇒/g, ", ");
+  text = text.replace(/< ?(?=\d)/g, " less than ");
+  text = text.replace(/> ?(?=\d)/g, " more than ");
   text = text.replace(/\s*\+\s*/g, " plus ");
   text = text.replace(/\s*=\s*/g, " equals ");
 
-  // 14. Normalize LaTeX / Math formulas ($x^2$, $$formula$$)
+  // 14. The dollar signs that are left belong to short formulas ($x$, $$x$$)
   text = text.replace(/\$\$([^$]+)\$\$/g, "$1");
   text = text.replace(/\$([^$]+)\$/g, "$1");
 
@@ -139,7 +156,8 @@ function chunkText(text, maxLen = 240) {
         } else {
           if (cur) chunks.push(cur);
           if (clause.length > maxLen) {
-            const words = clause.split(/\s+/);
+            // something without any gap (a very long number, Chinese text) is cut too: the server takes 4000 letters
+            const words = clause.split(/\s+/).flatMap((w) => w.match(new RegExp(`.{1,${maxLen}}`, "gsu")) || []);
             let wCur = "";
             for (const w of words) {
               if ((wCur + " " + w).trim().length <= maxLen) {
@@ -716,6 +734,7 @@ const TTSController = {
         console.warn("AudioContext resume blocked by browser autoplay policy:", e);
         return;
       }
+      if (!this.speaking || this.queue !== queue || i !== this.currentIndex) return;   // stopped meanwhile
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;

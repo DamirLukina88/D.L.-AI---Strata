@@ -1,4 +1,4 @@
-import json, os, shutil, stat, subprocess, tempfile, time, unittest, urllib.error, urllib.request
+import io, json, os, shutil, stat, subprocess, tempfile, time, unittest, urllib.error, urllib.request, wave
 from pathlib import Path
 from unittest import mock
 from serve import speech
@@ -7,13 +7,10 @@ from serve.server import ByteTokenizer, MockEngine, Service, serve
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_SECOND = 22050 * 2               # a second of the fake piper's 16-bit mono samples
-# as piper: a WAV header for the file form, or with --output_raw headerless samples, one second per line of the text
+# as piper with --output_raw: headerless samples, one second per line of the text
 FAKE_PIPER = """#!/bin/sh
 echo "$@" > {args}
-case " $* " in
-  *" --output_raw "*) while IFS= read -r line || [ -n "$line" ]; do head -c 44100 /dev/zero; done ;;
-  *) cat > /dev/null; printf 'RIFFfakeWAVE' ;;
-esac
+while IFS= read -r line || [ -n "$line" ]; do head -c 44100 /dev/zero; done
 """
 FAKE_FFMPEG = """#!/bin/sh
 echo "$@" > {args}
@@ -28,13 +25,20 @@ def script(path, text):
     return path
 
 
+def seconds(wav: bytes) -> float:
+    """The length of what a player plays: the first file of it."""
+    with wave.open(io.BytesIO(wav)) as w:
+        assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 22050)
+        return w.getnframes() / w.getframerate()
+
+
 def has_opus():
     exe = shutil.which("ffmpeg")
     return bool(exe) and b"libopus" in subprocess.run([exe, "-hide_banner", "-encoders"], capture_output=True).stdout
 
 
 class Fakes(unittest.TestCase):
-    """A fake piper that writes a WAV header and records its arguments, and a fake ffmpeg."""
+    """A fake piper that writes a second of silence per line and records its arguments, and a fake ffmpeg."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -62,17 +66,28 @@ class Speech(Fakes):
     @unittest.skipIf(os.name == "nt", "POSIX only")
     def test_synthesize_default_voice_and_speed(self):
         wav = speech.synthesize("Hello there.", speed=2.0, env=self.env)
-        self.assertEqual(wav, b"RIFFfakeWAVE")
+        self.assertEqual(seconds(wav), 1)
         args = self.args.read_text()
         self.assertIn("en_US-hfc_male-medium.onnx", args)
         self.assertIn("--length_scale 0.500", args)
 
     @unittest.skipIf(os.name == "nt", "POSIX only")
-    def test_wav_runs_piper_as_it_always_did(self):
-        self.assertEqual(speech.synthesize("Hello.\n\nAgain.", env=self.env), b"RIFFfakeWAVE")
+    def test_wav_has_every_line(self):
+        """Piper's own WAV is one file per line, and only the first was heard: of a list, Ray read the first line."""
+        wav = speech.synthesize("You need:\n- milk\n- eggs", env=self.env)
+        self.assertEqual((seconds(wav), wav.count(b"RIFF")), (3, 1))
         model = self.dir / "voices" / "en_US-hfc_male-medium.onnx"
-        self.assertEqual(self.args.read_text().split(), ["-q", "-m", str(model), "-f", "-", "--length_scale", "1.000",
+        self.assertEqual(self.args.read_text().split(), ["-q", "-m", str(model), "--output_raw", "--length_scale", "1.000",
                                                          "--sentence_silence", "0.250"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX only")
+    def test_wav_failures(self):
+        script(self.dir / "piper", "#!/bin/sh\nhead -c 44100 /dev/zero\necho broken voice >&2\nexit 3\n")
+        with self.assertRaisesRegex(speech.SpeechError, "broken voice"):        # half a sentence is no answer
+            speech.synthesize("hi", env=self.env)
+        script(self.dir / "piper", "#!/bin/sh\ncat > /dev/null\n")
+        with self.assertRaisesRegex(speech.SpeechError, "piper failed"):
+            speech.synthesize("hi", env=self.env)
 
     @unittest.skipIf(os.name == "nt", "POSIX only")
     def test_opus_sends_piper_raw_samples_through_ffmpeg(self):
@@ -165,7 +180,8 @@ class Http(Fakes):
 
     def test_wav_stays_the_default(self):
         for body in ({"input": "Hello."}, {"input": "Hello.", "response_format": "wav"}):
-            self.assertEqual(self.post(**body), (200, "audio/wav", b"RIFFfakeWAVE"))
+            status, kind, wav = self.post(**body)
+            self.assertEqual((status, kind, seconds(wav)), (200, "audio/wav", 1))
 
     def test_opus_is_an_ogg_file(self):
         self.assertEqual(self.post(input="Hello.", response_format="opus"), (200, "audio/ogg", b"OggSfake"))

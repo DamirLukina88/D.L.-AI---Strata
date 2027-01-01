@@ -590,9 +590,21 @@ async function codeOp(op, extra = {}) {
   }
 }
 
+// Whether a message was spoken: the dictated words are in it, or still most of them (a wrong one was corrected by hand).
+function wasSpoken(text, dictated) {
+  text = text.toLowerCase();
+  dictated = dictated.toLowerCase();
+  if (text.includes(dictated) || dictated.includes(text)) return true;
+  const words = (s) => s.match(/[\p{L}\p{N}]+/gu) || [];
+  const now = new Set(words(text)), said = words(dictated);
+  return said.filter((w) => now.has(w)).length >= Math.max(1, said.length / 2);
+}
+
 async function codeSend(text) {
   if (typeof STTController !== "undefined") {
     STTController.cancelAutoSendTimer();
+    // he still listens: the message goes with its last words, which would land in the empty box
+    if (text === undefined && STTController.holdSend()) return;
   }
   const ta = $("code-mobile-input");
   text = (text ?? (ta ? ta.value : "")).trim();
@@ -602,14 +614,8 @@ async function codeSend(text) {
     TTSController.stop();
   }
 
-  let fromVoice = false;
-  if (STTController.lastInputWasVoice && STTController.lastTranscribedText) {
-    const spokenLower = STTController.lastTranscribedText.toLowerCase();
-    const textLower = text.toLowerCase();
-    if (textLower.includes(spokenLower) || spokenLower.includes(textLower)) {
-      fromVoice = true;
-    }
-  }
+  let fromVoice = Boolean(STTController.lastInputWasVoice && STTController.lastTranscribedText) &&
+    wasSpoken(text, STTController.lastTranscribedText);
   STTController.lastInputWasVoice = false;
   STTController.lastTranscribedText = "";
   if (!fromVoice && typeof TTSController !== "undefined" && TTSController.isSpeakToggleOn() && !/^[\/!]/.test(text)) {

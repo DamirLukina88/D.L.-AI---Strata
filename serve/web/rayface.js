@@ -596,14 +596,14 @@ const RayFace = (() => {
       const F = blank(), sc = pop(ph);
       let state = CUBE.states[0], move = null, q = 0, lookX = 0;
       if (ph.name === "turns") {
-        let t = ph.p * this.core[0][1], n = 0;
+        let t = ph.p * this.core[0][1], n = 0, turned = false;
         for (; n < CUBE.moves.length; n++) {
           if (t < CUBE.turn) { move = CUBE.moves[n]; q = t / CUBE.turn; break; }
           t -= CUBE.turn;
-          if (t < CUBE.gaps[n]) break;
+          if (t < CUBE.gaps[n]) { turned = true; break; }         // the pause after a turn: its colours stay
           t -= CUBE.gaps[n];
         }
-        state = CUBE.states[Math.min(n + (move && q >= 0.5 ? 1 : 0), CUBE.states.length - 1)];
+        state = CUBE.states[Math.min(n + (turned || move && q >= 0.5 ? 1 : 0), CUBE.states.length - 1)];
         const m = CUBE.moves[Math.min(n, CUBE.moves.length - 1)];
         lookX = m.col ? (m.k - 1) * 0.5 : 0;
       } else if (ph.name === "solved" || (ph.name === "scramble" && ph.p < 0.5)) state = CUBE.states[CUBE.states.length - 1];
@@ -1125,11 +1125,12 @@ const RayFace = (() => {
       if (name) work = {name, t0: now};
       else workRestUntil = now + WORK_REST * 1000;                   // not this time: a cocoa break may come instead
     }
-    let wp = work && workPhase(WORKS[work.name], (now - work.t0) / 1000);
+    // (a click can come a few ms after the time of this frame: a break that has not begun yet would count as over)
+    let wp = work && workPhase(WORKS[work.name], Math.max(0, now - work.t0) / 1000);
     if (work && !wp) { work = null; workRestUntil = now + WORK_REST * 1000; }
     wf = wp ? WORKS[work.name].frame(wp, now) : null;
     if (mode === "think" && !brk && !work && now >= breakDue) startBreak(now);
-    sip = brk ? breakAt(STYLES[brk.style], brk.phases, (now - brk.t0) / 1000, now) : null;
+    sip = brk ? breakAt(STYLES[brk.style], brk.phases, Math.max(0, now - brk.t0) / 1000, now) : null;
     if (brk && !sip) brk = null;
     if (sip) {
       pose.cup = sip.cup; pose.pawL = sip.pawL; pose.pawR = sip.pawR;
@@ -1174,7 +1175,7 @@ const RayFace = (() => {
   // the page colour behind him (read again now and then, so a theme switch follows).  The gaps between his dots take a
   // darker shade of each dot's own colour and the dots are large, so he stays solid and saturated instead of washed out
   // by white gaps or sunk into dark ones; on a light page a thin dark line follows his edge, on a dark page nothing
-  let bgAt = 0, lightPage = false;
+  let bgAt = -Infinity, lightPage = false;
   const shadeCache = {};
   function deeper(hex) {
     if (!shadeCache[hex]) {
@@ -1292,7 +1293,7 @@ const RayFace = (() => {
     const thinkingNow = mode === "think" && pose.paw > 0.5 && (sip ? sip.q : !mugOut) && !wf;
     const qt = ((now - thinkAt) / 1000 % 2.6) / 2.6, qa = thinkingNow ? Math.sin(Math.PI * qt) : 0, qy = 3 - qt * 2;
     if (qa > 0.25) {
-      g.fillStyle = qa > 0.6 ? C.white : C.rim;
+      g.fillStyle = qa > 0.6 ? (lightPage ? "rgb(2,132,199)" : C.white) : C.rim;   // white would vanish on a light page
       for (let j = 0; j < ROWS; j++) {
         for (let i = 34; i < COLS; i++) {
           if (!qmarkCell(i + 0.5, j + 0.5, 39.5, qy)) continue;

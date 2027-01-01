@@ -25,7 +25,12 @@ async function openRayMic(media) {
   });
   let id = await findEasyEffectsMic(media);
   if (id) {
-    try { return { stream: await easyEffects(id), easyEffects: true }; } catch (_) { /* gone: the default below */ }
+    try {
+      return { stream: await easyEffects(id), easyEffects: true };
+    } catch (e) {
+      if (e.name === "NotAllowedError") throw e;      // the user's "no" counts for every microphone
+      /* gone: the default below */
+    }
   }
   const stream = await media.getUserMedia({ audio: { ...shape, echoCancellation: true, noiseSuppression: true } });
   if (id) return { stream, easyEffects: false };
@@ -158,9 +163,11 @@ const STTController = {
   audioChunks: [],
   vadCleanup: null,
   maxTimer: null,
+  starting: null,                // {} while the microphone opens; .stopped: let go or tapped again meanwhile
   isRecording: false,
   isPushToTalk: false,
   isTranscribing: false,
+  sendWhenDone: false,           // Send was pressed while he still listened: the message goes with its last words
   currentTarget: null, // "code" (the only prompt box since the Chat tab went, 2026-10-23)
   baseText: "",
   finalText: "",
@@ -333,6 +340,7 @@ const STTController = {
     if (!AudioCtx) return null;
     try {
       const ctx = new AudioCtx();
+      ctx.resume().catch(() => {});        // some browsers begin with the sound switched off: no silence would be noticed
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -382,6 +390,7 @@ const STTController = {
   },
 
   async startMediaRecorder(target) {
+    if (this.starting) return;                         // a second microphone would stay on
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
       toast("warn", "Microphone recording unsupported", "Your browser does not support local audio recording via MediaRecorder.");
       return;
@@ -413,15 +422,19 @@ const STTController = {
         this.updateInput();
       }) : null;
     const opening = this.live && this.live.open();
+    const starting = this.starting = {};
     try {
       const mic = await openRayMic(navigator.mediaDevices);
       this.mediaStream = mic.stream;
       this.micIsEasyEffects = mic.easyEffects;
     } catch (err) {
+      this.starting = null;
       toast("warn", "Microphone access blocked", "Please allow microphone access in your browser settings to use voice typing.");
       this.cleanup();
       return;
     }
+    this.starting = null;
+    if (starting.stopped) { this.cleanup(); return; }  // nobody waits for it any more: the microphone goes off again
 
     let mimeType = "";
     const types = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
@@ -470,6 +483,7 @@ const STTController = {
       const blob = new Blob(chunks, { type: this.mediaRecorder?.mimeType || mimeType || "audio/webm" });
       if (blob.size < 500) {
         this.cleanup();
+        this.sendIfAsked();
         return;
       }
       await this.transcribeBlob(blob, target);
@@ -538,10 +552,12 @@ const STTController = {
     this.isTranscribing = true;
     this.updateTranscribingUI(true);
 
+    let send = false;
     try {
       const live = this.live;
       this.live = null;
       const text = ((live && await live.finish()) ?? await this.transcribeRecording(blob)).trim();
+      send = Boolean(text && this.autoSend);
       if (text) {
         this.finalText = text;
         this.interimText = "";
@@ -559,19 +575,34 @@ const STTController = {
           } catch (_) {}
         }
 
-        if (this.autoSend) {
-          this.scheduleAutoSend(targetToSend);
-        } else {
-          this.finalText = "";
-        }
+        this.finalText = "";
       }
     } catch (e) {
+      this.sendWhenDone = false;                       // the last words are missing: the user decides
       toast("error", "Transcription error", e.message || String(e));
     } finally {
       this.isTranscribing = false;
       this.updateTranscribingUI(false);
       this.cleanup();
     }
+    this.sendIfAsked(send);
+  },
+
+  // Send or Enter while he still listens or writes the last words (codeSend): they belong to the message.  True: it goes
+  // by itself as soon as they are there.
+  holdSend() {
+    if (this.starting) this.stop();                    // not listening yet: nothing was said
+    if (!this.isRecording && !this.isTranscribing) return false;
+    this.sendWhenDone = true;
+    if (this.isRecording) this.stop();
+    return true;
+  },
+
+  // the dictation is over: the message goes, when auto-send is on (and something was said) or Send was pressed meanwhile
+  sendIfAsked(now = false) {
+    const send = now || this.sendWhenDone;
+    this.sendWhenDone = false;
+    if (send) this.scheduleAutoSend();
   },
 
   async startBrowserSpeech(target) {
@@ -642,6 +673,7 @@ const STTController = {
       this.recognition.onerror = async (event) => {
         const err = event.error;
         if (err === "no-speech") return;
+        this.sendWhenDone = false;                     // the last words are missing: the user decides
 
         let isBrave = false;
         try {
@@ -705,16 +737,13 @@ const STTController = {
           }
 
           this.cleanup();
-
-          if (this.autoSend) {
-            this.scheduleAutoSend(targetWas);
-          } else {
-            this.finalText = "";
-          }
+          this.finalText = "";
+          this.sendIfAsked(this.autoSend);
           return;
         }
 
         this.cleanup();
+        this.sendIfAsked();
       };
 
       this.recognition.start();
@@ -745,6 +774,7 @@ const STTController = {
 
   stop() {
     this.clearSilenceTimer();
+    if (this.starting) { this.starting.stopped = true; return; }
     if (typeof window !== "undefined" && window.RayAndroid && typeof window.RayAndroid.stopListening === "function") {
       try { window.RayAndroid.stopListening(); } catch (_) {}
       this.isRecording = false;
@@ -788,9 +818,7 @@ const STTController = {
       this.updateMicUI(false);
       // the phone's recognizer has no cleanup() of its own: give the keyboard back (dismissKeyboard took it away)
       this.restoreKeyboard(target);
-      if (this.autoSend) {
-        this.scheduleAutoSend(target);
-      }
+      this.sendIfAsked(this.autoSend);
     }
   },
 
@@ -832,7 +860,7 @@ const STTController = {
     if (this.isTranscribing) return;
     this.cancelAutoSendTimer();
     this.dismissKeyboard(target);
-    if (this.isRecording && this.currentTarget === target) {
+    if (this.starting || this.isRecording && this.currentTarget === target) {
       this.stop();
     } else {
       this.start(target);
@@ -936,7 +964,7 @@ const STTController = {
       if (isHold) {
         isHold = false;
         this.isPushToTalk = false;
-        if (this.isRecording && this.currentTarget === target) {
+        if (this.starting || this.isRecording && this.currentTarget === target) {
           this.stop();
         }
         didAction = true;
@@ -989,7 +1017,7 @@ const STTController = {
       } else if (isHold) {
         isHold = false;
         this.isPushToTalk = false;
-        if (this.isRecording && this.currentTarget === target) this.stop();
+        if (this.starting || this.isRecording && this.currentTarget === target) this.stop();
       }
     });
   },
