@@ -73,13 +73,14 @@ async function answer(settings: Settings, strata: Strata, request: IncomingMessa
     return;
   }
   if (address.pathname === '/api/dictation') {
-    const { language, names } = await readJson(request);
-    const dictation = await startDictation(settings, String(language), String(names ?? ''));
+    const { language, names, conversation } = await readJson(request);
+    const wishes = { language: String(language), names: String(names ?? ''), conversation: String(conversation ?? '') };
+    const dictation = await startDictation(settings, wishes);
     return sendJson(response, { id: dictation.id });
   }
   if (address.pathname === '/api/recording') {
     const sound = await readBody(request, LONGEST_SOUND + WAV_HEADER);
-    const recording = { sound, language: option('language'), names: option('names') };
+    const recording = { sound, language: option('language'), names: option('names'), conversation: option('conversation') };
     return sendJson(response, await writeRecording(settings, recording, gone.signal));
   }
   if (dictationId) {

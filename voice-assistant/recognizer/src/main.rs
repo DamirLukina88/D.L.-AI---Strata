@@ -13,6 +13,7 @@
 //! voice-recognizer <models folder> list                               which languages are installed
 //! ```
 //!
+//! Words of the conversation can follow as one more argument: those that are in no dictionary are expected as names too.
 //! `<language>` is `en`, `hr`, `de`, or `auto` to find out by listening. `[names]` are unusual words to expect,
 //! separated by spaces, such as "ROCm Zagreb".
 //!
@@ -40,7 +41,8 @@ use answer::Answer;
 use models::Models;
 
 /// What to print when the program is started with the wrong arguments.
-const USAGE: &str = "usage: voice-recognizer <models folder> list | <language or auto> <live, recording or a WAV file> [names]";
+const USAGE: &str = "usage: voice-recognizer <models folder> list | <language or auto> <live, recording or a WAV file> \
+     [names] [words of the conversation]";
 
 /// Starts here. A problem is written to standard error in one line, and the exit code says that it failed.
 fn main() -> ExitCode {
@@ -69,6 +71,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     };
     let names = argument(3).unwrap_or("");
     let mut models = Models::new(folder, names)?;
+    models.expect_names(argument(4).unwrap_or(""));
 
     if source == "live" {
         live::listen(&mut models, language)

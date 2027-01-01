@@ -47,6 +47,11 @@ The sound makes the first choice, and the words can overrule it. Two things do n
 language, so it proves nothing. And the time before the first word is forgotten, so you may think as long as you like. The code is
 in [language.rs](../recognizer/src/language.rs) and [live.rs](../recognizer/src/live.rs).
 
+**Unusual names.** Nobody can spell "Mikrotik" who has never seen it. But if the conversation is about it, the word is already on
+the screen. So the page sends words that may be names ([conversation-names.ts](../web/dictation/conversation-names.ts)), and the
+recognizer expects those that are in none of its dictionaries ([models.rs](../recognizer/src/models.rs)). In a test with computer
+voices, 32 of 40 names were right instead of 12. This works in English only, and needs the word lists from the README.
+
 **How fast?** The recognizer uses one thread for each real core of the processor. A second thread on the same core did not make it
 faster (53 ms for a short command on 6 real cores, 59 ms on all 12 threads). It does not use the graphics card.
 

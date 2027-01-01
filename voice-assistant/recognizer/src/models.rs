@@ -42,6 +42,13 @@ const LANGUAGE_DETECTOR: &str = "tinylid.bin";
 /// sometimes written twice. At 8, the text was ruined.
 const NAME_STRENGTH: f32 = 4.0;
 
+/// The same when names from the conversation join in, and how many of them may.
+///
+/// Tried on 2027-01-01 with 10 names in 40 spoken sentences: 12 were right without this, and 32 with it. At 4, some names
+/// were written where nobody had said them: "Show me" became "Xiaomi". At 3, that never happened, in 64 recordings.
+const CONVERSATION_STRENGTH: f32 = 3.0;
+const MOST_FROM_CONVERSATION: usize = 12;
+
 /// What people call the assistant. It is said all the time and is in no dictionary, so the word check skips it. It is not
 /// one of the preferred names: with "Ray" among them, it was written into recordings where nobody had said it.
 const ASSISTANT: &str = "Ray";
@@ -51,6 +58,7 @@ pub struct Models {
     folder: PathBuf,
     /// Unusual words to expect, separated by spaces.
     names: String,
+    name_strength: f32,
     /// How many threads to use: one for each real core.
     threads: usize,
     languages: Vec<Loaded>,
@@ -89,10 +97,34 @@ impl Models {
         Ok(Models {
             folder: folder.to_path_buf(),
             names: names.to_string(),
+            name_strength: NAME_STRENGTH,
             threads: cores::use_real_cores(),
             languages,
             language_detector: None,
         })
+    }
+
+    /// Adds names from the conversation. `words` are candidates, oldest first. Only words that are in none of the
+    /// dictionaries count, because a name that sounds like an everyday word would be written in its place.
+    pub fn expect_names(&mut self, words: &str) {
+        let mut rare: Vec<&str> = Vec::new();
+        for word in words.split_whitespace().filter(|word| word.chars().count() >= 4) {
+            let known = rare.contains(&word) || self.names.split_whitespace().any(|name| name.eq_ignore_ascii_case(word));
+            if !known && self.is_rare(word) {
+                rare.push(word);
+            }
+        }
+        let newest = &rare[rare.len().saturating_sub(MOST_FROM_CONVERSATION)..];
+        if !newest.is_empty() {
+            self.names = format!("{} {}", self.names, newest.join(" ")).trim().to_string();
+            self.name_strength = CONVERSATION_STRENGTH;
+        }
+    }
+
+    /// Whether no dictionary has this word. Without any dictionary we cannot know, and then no word is rare.
+    fn is_rare(&mut self, word: &str) -> bool {
+        let shares: Vec<f32> = self.languages().into_iter().filter_map(|code| self.real_words(word, code)).collect();
+        !shares.is_empty() && shares.iter().all(|&share| share == 0.0)
     }
 
     /// The language that "automatic" begins with.
@@ -114,7 +146,7 @@ impl Models {
     pub fn start_session(&mut self, language: &'static str) -> Result<Session<'static>, String> {
         let mut session = Session::new(self.model(language)?, language, Default::default())?;
         if self.uses_names(language) {
-            session.set_context(&[(&self.names, 2.0)], NAME_STRENGTH);
+            session.set_context(&[(&self.names, 2.0)], self.name_strength);
         }
         Ok(session)
     }
@@ -123,7 +155,7 @@ impl Models {
     pub fn write_all(&mut self, sound: &[f32], language: &'static str) -> Result<String, String> {
         let mut transcription = Transcription::new(self.model(language)?, language, DEFAULT_BEAM)?;
         if self.uses_names(language) {
-            transcription.set_context(&[(&self.names, 2.0)], NAME_STRENGTH);
+            transcription.set_context(&[(&self.names, 2.0)], self.name_strength);
         }
         transcription.push(sound);
         transcription.push(&short_silence());
