@@ -143,11 +143,11 @@ test('a recording may be a little longer than a minute, because clocks can be la
   assert.equal((await post('/api/recording?language=en', seconds(70))).status, 413);
 });
 
-test('Piper gets one line of text and the right pace', withPrograms, async () => {
-  const answer = await post('/api/speech', JSON.stringify({ text: 'Two\nlines', voice: '', speed: 2 }));
+test('Piper gets every line of a list, and the right pace', withPrograms, async () => {
+  const answer = await post('/api/speech', JSON.stringify({ text: 'Two \n\n  lines', voice: '', speed: 2 }));
   assert.equal(answer.headers.get('content-type'), 'audio/wav');
   const sound = Buffer.from(await answer.arrayBuffer());
-  assert.match(sound.subarray(44).toString(), /--length_scale 0\.500 .* Two lines$/);
+  assert.match(sound.subarray(44).toString(), /--length_scale 0\.500 .* Two\nlines$/);
   // the header in front of the sound: its size, and the 16,000 samples a second from the voice's description
   assert.equal(sound.subarray(0, 4).toString(), 'RIFF');
   assert.equal(sound.readUInt32LE(24), 16_000);
