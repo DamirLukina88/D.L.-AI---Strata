@@ -29,7 +29,7 @@ $rustupUrl = 'https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-pc-windo
 $rustupSum = '3363f8d4543cb7fc4fccd01acfd3cab48d17d6c2243e4fd8e8cc82db71ad5def'
 
 $piperUrl = 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip'
-$piperSum = 'PIPER_SUM_NOT_SET'
+$piperSum = 'f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea'
 # Newer versions of these voices need a newer Piper, so this one is fixed as well.
 $voicesUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/en/en_US'
 
@@ -143,18 +143,37 @@ function Install-Everything {
         else { Write-Host "     No word list for $language. It works without, but may mix up languages more often (see README.md)." }
     }
 
-    Write-Host '4/5  Building the recognizer (this fetches Rust, 160 MB, and deletes it afterwards)'
-    Build-Recognizer
+    if (Test-Recognizer) { Write-Host '4/5  The recognizer is built already' }
+    else {
+        Write-Host '4/5  Building the recognizer (this fetches Rust, 160 MB, and deletes it afterwards)'
+        Build-Recognizer
+    }
 
     if ($NoVoice) { Write-Host '5/5  No voice, as you wished' } else { Install-Voice }
     Write-Host 'Done. Start with: start.bat'
+}
+
+# Whether the recognizer is there, and newer than everything it is built from.
+function Test-Recognizer {
+    $program = Get-Item -LiteralPath "$downloads\bin\voice-recognizer.exe" -ErrorAction SilentlyContinue
+    if (-not $program) { return $false }
+    $parts = Get-ChildItem -LiteralPath "$PSScriptRoot\recognizer", "$downloads\tinyasr" -Recurse -File
+    return -not ($parts | Where-Object { $_.LastWriteTime -gt $program.LastWriteTime })
+}
+
+# The folder for building. Rust's small linker cannot handle letters such as umlauts or Chinese characters in a path. If
+# there are any in ours, for example in the name of the user, we build in the folder that Windows has for all programs.
+function Get-BuildFolder {
+    if ($downloads -match '^[\x20-\x7E]+$') { return "$downloads\build" }
+    return Join-Path $env:ProgramData 'strata-voice-assistant-build'
 }
 
 # Fetches Rust into our own folder, builds the recognizer with it, and removes it again. A Rust that is installed on this
 # computer is neither used nor changed.
 function Build-Recognizer {
     $program = "$downloads\bin\voice-recognizer.exe"
-    $rust = "$downloads\rust"
+    $build = Get-BuildFolder
+    $rust = "$build\rust"
     New-Item -ItemType Directory -Force -Path $rust | Out-Null
     Get-File $rustupUrl "$rust\rustup-init.exe"
     Test-Sum $rustupSum "$rust\rustup-init.exe"
@@ -173,13 +192,13 @@ function Build-Recognizer {
     try {
         & "$rust\rustup-init.exe" -y --quiet --no-modify-path --profile minimal --default-toolchain $rustVersion
         if ($LASTEXITCODE -ne 0) { throw 'Rust could not be fetched. The lines above say why.' }
-        & "$rust\cargo\bin\cargo.exe" build --release --locked --quiet --manifest-path "$PSScriptRoot\recognizer\Cargo.toml" --target-dir "$downloads\build"
+        & "$rust\cargo\bin\cargo.exe" build --release --locked --quiet --manifest-path "$PSScriptRoot\recognizer\Cargo.toml" --target-dir "$build\target"
         if ($LASTEXITCODE -ne 0) { throw 'The recognizer could not be built. The lines above say why.' }
     } finally {
         foreach ($name in $ours.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
     }
-    Copy-Item -LiteralPath "$downloads\build\release\voice-recognizer.exe" -Destination $program -Force
-    Remove-Item -LiteralPath "$downloads\build", $rust -Recurse -Force # only needed while building
+    Copy-Item -LiteralPath "$build\target\release\voice-recognizer.exe" -Destination $program -Force
+    Remove-Item -LiteralPath $build -Recurse -Force # only needed while building
 }
 
 # Fetches Piper and one voice.

@@ -28,17 +28,15 @@ jobs:
         run: |
           Copy-Item voice-assistant $env:FOLDER -Recurse
           Get-Command cargo, rustup -ErrorAction SilentlyContinue | ForEach-Object { Rename-Item $_.Source "$($_.Source).hidden" }
-          curl.exe -sSfL -o piper.zip https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip
-          $sum = (Get-FileHash piper.zip).Hash.ToLower()
-          Write-Host "Piper for Windows: $sum"
-          $file = Join-Path $env:FOLDER install.ps1
-          [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('PIPER_SUM_NOT_SET', $sum))
+          # a normal PC has no compiler either
+          'C:\mingw64', 'C:\Strawberry', 'C:\msys64' | Where-Object { Test-Path $_ } | ForEach-Object { Rename-Item $_ "$_.hidden" }
+          Get-Command gcc, x86_64-w64-mingw32-gcc, cargo, rustc -ErrorAction SilentlyContinue | Format-Table Source
       - name: Install
         shell: cmd
         run: |
           cd /d "%FOLDER%"
           call install.bat ${{ matrix.option }}
-      - name: Install again (nothing should be downloaded twice except Rust)
+      - name: Install again (nothing should be downloaded or built twice)
         shell: cmd
         run: |
           cd /d "%FOLDER%"
@@ -54,8 +52,8 @@ jobs:
       - name: Speak, and understand what was spoken
         shell: pwsh
         run: |
-          $server = Start-Process cmd -ArgumentList '/c', "`"$env:FOLDER\start.bat`" > `"$env:RUNNER_TEMP\server.log`" 2>&1" -PassThru -WindowStyle Hidden
+          Start-Process (Join-Path $env:FOLDER start.bat) -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\errors.log" -WindowStyle Hidden
           node "$env:GITHUB_WORKSPACE\.github\voice-windows-check.mjs"
           $result = $LASTEXITCODE
-          Get-Content "$env:RUNNER_TEMP\server.log"
+          Get-Content "$env:RUNNER_TEMP\server.log", "$env:RUNNER_TEMP\errors.log"
           exit $result

@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import type { Settings } from './settings.ts';
 import { WebError } from './web-errors.ts';
@@ -53,7 +53,7 @@ export async function speak(settings: Settings, text: string, voice: string, spe
   const pace = Math.min(3, Math.max(0.3, speed || 1));
   const options = [
     '--quiet',
-    '--model', file,
+    ...voiceOptions(settings.piper, file),
     '--output_raw', // give the bare sound back to us instead of writing a file (see `wavFile`)
     '--length_scale', (1 / pace).toFixed(3),
     '--sentence_silence', (PAUSE_AFTER_SENTENCE / pace).toFixed(3),
@@ -68,9 +68,23 @@ export async function speak(settings: Settings, text: string, voice: string, spe
   }
 }
 
+/**
+ * Tells Piper which voice to use.
+ *
+ * On Windows, Piper cannot open files whose path has letters from another alphabet, such as a Chinese user name. So we
+ * start it in its own folder (see `runPiper`) and describe the way from there, which has only plain letters.
+ */
+function voiceOptions(program: string, voiceFile: string): string[] {
+  if (process.platform !== 'win32') return ['--model', voiceFile];
+  const folder = dirname(program);
+  // what Piper knows about pronunciation lies beside it, and it would look for that with the full path as well
+  const pronunciation = existsSync(join(folder, 'espeak-ng-data')) ? ['--espeak_data', 'espeak-ng-data'] : [];
+  return ['--model', relative(folder, voiceFile), ...pronunciation];
+}
+
 /** Runs Piper once and collects the bare sound. */
 async function runPiper(program: string, options: string[], line: string): Promise<Buffer> {
-  const piper = spawn(program, options);
+  const piper = spawn(program, options, process.platform === 'win32' ? { cwd: dirname(program) } : {});
   const patience = setTimeout(() => piper.kill(), PATIENCE_MS);
   try {
     let problem = '';
