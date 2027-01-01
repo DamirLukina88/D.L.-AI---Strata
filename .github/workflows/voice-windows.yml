@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   windows:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +101,54 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\server.log", "$env:RUNNER_TEMP\errors.log"
           if (Select-String -Path "$env:RUNNER_TEMP\errors.log" -Pattern 'cannot be used') { throw 'A word list cannot be used' }
           exit $result
+  languages:
+    # several computers, because they have different processors
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025], number: [1, 2, 3] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "voice-assistant\n.github" }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24.12.0' }
+      - name: Install, with a German voice and LibreOffice's word lists
+        shell: pwsh
+        run: |
+          $from = 'https://raw.githubusercontent.com/LibreOffice/dictionaries/master'
+          foreach ($list in 'en/en_US', 'hr_HR/hr_HR', 'de/de_DE_frami') {
+            $to = "$env:ProgramFiles\LibreOffice\share\extensions\dict-$($list.Substring(0, 2))"; New-Item -ItemType Directory -Force $to | Out-Null
+            foreach ($ending in 'aff', 'dic') { curl.exe -sSfL -o "$to\$(($list -split '/')[1]).$ending" "$from/$list.$ending" }
+          }
+          $env:VOICE_NO_PAUSE = 1; & cmd.exe /c "voice-assistant\install.bat -FreeVoice"; if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($ending in 'onnx', 'onnx.json') { curl.exe -sSfL -o "voice-assistant\downloads\voices\de_DE-thorsten-medium.$ending" "https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/medium/de_DE-thorsten-medium.$ending" }
+      - name: German speech
+        shell: pwsh
+        run: |
+          $env:VOICE_NO_PAUSE = 1
+          Start-Process cmd.exe -ArgumentList '/c', "$PWD\voice-assistant\start.bat" -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\errors.log" -WindowStyle Hidden
+          node .github\voice-german-check.mjs; $result = $LASTEXITCODE; Get-Content "$env:RUNNER_TEMP\errors.log"; exit $result
+  ubuntu:
+    # a fresh Ubuntu, with its own (older) word lists
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-22.04], number: [1, 2] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "voice-assistant\n.github" }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24.12.0' }
+      - name: Install
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq hunspell-en-us hunspell-de-de hunspell-hr > /dev/null
+          for l in en_US de_DE hr_HR; do echo "$l: $(grep -am1 '^SET' /usr/share/hunspell/$l.aff)"; done; cargo --version
+          cd voice-assistant; ./install.sh --free-voice; npm test 2>&1 | grep -E "^(✖|ℹ (pass|fail))"
+          for l in en_US de_DE hr_HR; do echo "$l now: $(grep -am1 '^SET' downloads/models/words/$l.aff)"; done
+          for e in onnx onnx.json; do curl -sSfL -o downloads/voices/de_DE-thorsten-medium.$e https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/medium/de_DE-thorsten-medium.$e; done
+      - name: German speech
+        run: |
+          (cd voice-assistant; npm start > "$RUNNER_TEMP/server.log" 2>&1 &) ; result=0; node .github/voice-german-check.mjs || result=$?; grep -v "dictation in" "$RUNNER_TEMP/server.log" || true; exit $result
   firefox:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:

@@ -131,8 +131,9 @@ He is drawn by the code, dot by dot. There are no picture files, and he costs no
 
 - It was tested by one person, on one Linux computer. **The Windows version has only been tested automatically**, without a
   microphone, loudspeakers or Strata. **macOS is not tested**, and has no installer.
-- It runs in a web browser, and was tried in Chrome. Edge works the same way. **Firefox has only been imitated in a test**, because it
-  treats microphones differently. **It has not been tried inside the window of Strata's desktop app.**
+- It runs in a web browser, and was tried in Chrome. Edge works the same way. In Firefox, only automatic tests have run so far, with
+  an imitated microphone. (Firefox needs a loudspeaker or headphones, even to listen.) **It has not been tried inside the window of
+  Strata's desktop app.**
 - It has no password. Other websites cannot use it, and other computers cannot reach it. But somebody else who is logged in on the
   same computer at the same time could.
 - Three languages. TinyASR has models for more, but we only offer what we could check with our own ears.
