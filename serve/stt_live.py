@@ -2,6 +2,7 @@
 
 POST /v1/audio/live, JSON, sent by serve/web/app-03-stt.js one request at a time:
   {"language": "hr-HR"} or "auto"            starts a session  -> {"id": ..., "text": "", "language": "hr"}
+   and "names": "Tuchlauben ..."             words of the conversation that may be names (transcribe.spoken_names)
   {"id": ..., "audio": <base64 sound>}       the next piece    -> {"id": ..., "text": everything said so far}
   {"id": ..., "audio": ..., "end": true}     the last piece    -> the final text; the session is gone
 Sound: 16 kHz mono 16-bit little endian.  TinyASR's languages only (serve/tinyasr.py); without this the web app sends
@@ -30,12 +31,12 @@ class LiveError(Exception):
 
 
 class Session:
-    def __init__(self, lang: str, hint: str):
+    def __init__(self, lang: str, hint: str, names: str = ""):
         self.id = secrets.token_urlsafe(16)
         self.lock = threading.Lock()
         self.asked, self.language, self.text, self.sounds_like, self.samples = lang, lang, "", "", 0
         self.timer: threading.Timer | None = None
-        self.process = subprocess.Popen(tinyasr.command(lang, "--live", hint), env=tinyasr.ENV, stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(tinyasr.command(lang, "--live", hint, names), env=tinyasr.ENV, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self._wait_again()
         self._answer()                                # loaded
@@ -86,11 +87,12 @@ LOCK = threading.Lock()
 SESSIONS: dict[str, Session] = {}
 
 
-def _start(language: str | None) -> Session:
+def _start(language: str | None, names: str = "") -> Session:
     lang = transcribe.language_code(language) or "en"
     if not tinyasr.ready(lang):
         raise LiveError(409, f"no live text for {lang}")
-    session = Session(lang, transcribe.tiny_hint(lang))
+    hint = transcribe.tiny_hint(lang)
+    session = Session(lang, hint, transcribe.spoken_names(names, hint))
     with LOCK:
         SESSIONS[session.id] = session
         old = list(SESSIONS.values())[:-MAX_SESSIONS]
@@ -113,6 +115,6 @@ def handle(request: dict) -> dict:
         if session is None:
             raise LiveError(404, "no such live session")
     else:
-        session = _start(request.get("language"))
+        session = _start(request.get("language"), request.get("names"))
     text = session.push(pcm, bool(request.get("end")))
     return {"id": session.id, "text": text, "language": session.language}

@@ -271,8 +271,9 @@ class LiveText(unittest.TestCase):
 
     def setUp(self):
         self.asked = []
-        def command(lang, wav_path, hint):
+        def command(lang, wav_path, hint, names=""):
             self.asked.append((lang, wav_path, hint))
+            self.names = names
             return [sys.executable, "-c", FAKE_LIVE]
         for patch in (mock.patch.object(tinyasr, "command", command),
                       mock.patch.object(tinyasr, "languages", return_value=["en", "hr"])):
@@ -302,6 +303,15 @@ class LiveText(unittest.TestCase):
     def test_english_gets_the_names(self):
         stt_live.handle({"language": "en-US"})
         self.assertEqual(self.asked, [("en", "--live", tinyasr.NAMES)])
+
+    def test_the_conversation_s_words_go_with_english_only(self):
+        words = "Tuchlauben, Graz2 abc " + "x" * 30
+        stt_live.handle({"language": "en-US", "names": words})
+        self.assertTrue(self.names.startswith("Tuchlauben"))
+        stt_live.handle({"language": "hr-HR", "names": words})
+        self.assertEqual(self.names, "")
+        stt_live.handle({"language": "en", "names": ["not", "text"]})
+        self.assertEqual(self.names, "")
 
     def test_what_is_refused(self):
         self.assertEqual(self.refused({"language": "de-DE"}), 409)
@@ -389,7 +399,7 @@ class LiveText(unittest.TestCase):
             models.d, models.sounds_like = Path("."), "x 0.50"
             models.text = lambda sound, lang, hint: texts.get(lang, "")
             models.words = mock.Mock(lists={"en": 1, "hr": 1, "de": 1})
-            def share(text: str, lang: str) -> float | None:
+            def share(text: str, lang: str, hint: str) -> float | None:
                 real = [w.islower() for w in text.split() if not w.isdigit()]
                 return sum(real) / len(real) if real else None
             models.words.share = share
@@ -413,6 +423,9 @@ class LiveText(unittest.TestCase):
         self.assertLess(words.share("Can stubitet Deutschmit minch prehem.", "hr"), 0.3)
         self.assertEqual(words.share("Qwen let Zagreb Zolans", "en"), words.share("let Zolans", "en"))
         self.assertIsNone(words.share("7, 8, 9, 10. Ray, rocm!", "en"))
+        self.assertIsNone(words.share("Jellyfin.", "en", "Jellyfin"))
+        # only words that no list knows: not English, German or Croatian ones, whatever their capitals
+        self.assertEqual(words.rare("Jellyfin Kitchen Wetter Kakvo Jellyfin Mikrotik"), ["Jellyfin", "Mikrotik"])
         self.assertEqual(tinyasr.Words(Path("/nonexistent")).lists, {})
 
     def test_automatic_decides_a_short_command_at_its_end(self):

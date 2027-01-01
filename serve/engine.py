@@ -672,6 +672,7 @@ class StrataEngine:
         start_wait_s = calculate_start_wait(getattr(self, "cfg", None), self.model_path)
         ready_deadline = None if start_wait_s is None or start_wait_s <= 0 else time.monotonic() + start_wait_s
         timed_out = False
+        ready_err: list[str] = []
         while True:
             left = None if ready_deadline is None else ready_deadline - time.monotonic()
             if left is not None and left <= 0:
@@ -687,6 +688,18 @@ class StrataEngine:
                 for kv in line.split()[1:]:
                     k, _, v = kv.partition("=")
                     self.info[k] = int(v) if v.lstrip("-").isdigit() else v
+            elif line.startswith("ERR") or line.startswith(FATAL_PREFIXES):
+                # Capture fatal/init ERR stdout lines before READY into the per-model log and last_err so
+                # startup failures are never masked behind a benign stderr tail + exit code 1.
+                clean_line = line.rstrip()
+                ready_err.append(clean_line)
+                self.last_err = (clean_line[4:].strip() if clean_line.startswith("ERR") else clean_line)
+                if self.log not in (None, subprocess.DEVNULL):
+                    try:
+                        self.log.write(f"[strata] {time.strftime('%Y-%m-%d %H:%M:%S')} native {clean_line}\n")
+                        self.log.flush()
+                    except (OSError, ValueError):
+                        pass
             if line.startswith("READY"):
                 f = line.split()
                 self.max_context = int(f[1])
@@ -732,9 +745,12 @@ class StrataEngine:
             note = "" if timed_out else start_exit_note(proc.returncode)
             tail = start_log_tail(log, log_start)
             lines = [x for x in tail.split("\n")[2:] if x.strip()]
-            if tail and lines and all(x.strip().startswith("[strata]") for x in lines):
+            if tail and lines and all(x.strip().startswith("[strata]") for x in lines) and not ready_err:
                 tail += "\n  (those are the launcher's own lines: the engine itself wrote nothing)"
-            raise EngineDied(why + (f" (see {log})" if log else "") + note +
+            err_suffix = ""
+            if ready_err and ready_err[-1] not in tail:
+                err_suffix = f"\n  engine error: {ready_err[-1]}"
+            raise EngineDied(why + (f" (see {log})" if log else "") + note + err_suffix +
                              start_failure_hint(log, log_start) + tail)
         self.known_ctx = self.max_context   # survives a failed restart: requests keep their limit and restart it
         # (from PR #41, midhatn) a locally built engine can sit next to another release's BUILD.json: engines that

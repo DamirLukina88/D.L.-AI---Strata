@@ -45,6 +45,11 @@ NAMES = "Strata SolidCraft ROCm Zagreb Qwen"
 # How strongly the hint's names are preferred (2026-12-30, 40 commands): at 3 "SolidCraft" and "ROCm" are still missed,
 # at 5 names are written twice, at 8 the text is ruined.
 HINT_STRENGTH = 4.0
+# The web app sends the capitalised words of the open conversation too.  Of these, only the newest MOST_NAMES of 4 letters
+# and more that are in none of the word lists join the hint (Words.rare): names that sound like everyday words get
+# written where nobody said them.  Measured 2027-01-01 with 10 names in 40 sentences and 48 other clips: 13 of 40 names right
+# without them; with them 34 at strength 4, with a wrong name in some clips; 36 at strength 3, and never a wrong one.
+MOST_NAMES, NAMES_STRENGTH = 12, 3.0
 CPUS = Path("/sys/devices/system/cpu")
 
 
@@ -79,15 +84,16 @@ def ready(lang: str) -> bool:
 ENV = {"LANG": "C.UTF-8"}                             # the process's own: the server's holds the API key
 
 
-def command(lang: str, wav_path: str, hint: str | None) -> list[str]:
-    """The process for one recognition; wav_path "--live" reads sound from its input instead (live())."""
-    return [sys.executable, "-I", "-S", os.path.abspath(__file__), str(folder()), lang, wav_path, hint or ""]
+def command(lang: str, wav_path: str, hint: str | None, names: str = "") -> list[str]:
+    """The process for one recognition; wav_path "--live" reads sound from its input instead (live()).  names: words of
+    the conversation that may be names (Words.rare chooses)."""
+    return [sys.executable, "-I", "-S", os.path.abspath(__file__), str(folder()), lang, wav_path, hint or "", names]
 
 
-def transcribe(wav_path: str, lang: str, hint: str | None = None, timeout_s: float = 30.0) -> str:
+def transcribe(wav_path: str, lang: str, hint: str | None = None, timeout_s: float = 30.0, names: str = "") -> str:
     """The text of a 16 kHz mono 16-bit WAV; "" when nobody speaks in it."""
     try:
-        r = subprocess.run(command(lang, wav_path, hint), capture_output=True, timeout=timeout_s, env=ENV)
+        r = subprocess.run(command(lang, wav_path, hint, names), capture_output=True, timeout=timeout_s, env=ENV)
     except subprocess.TimeoutExpired:
         raise TinyAsrError("timed out") from None
     except OSError as e:
@@ -179,11 +185,17 @@ class Words:
         except UnicodeEncodeError:
             return False
 
-    def share(self, text: str, lang: str) -> float | None:
+    def rare(self, names: str) -> list[str]:
+        """Those of the words that no list knows, the newest MOST_NAMES (they come oldest first)."""
+        found = [w for w in dict.fromkeys(names.split()) if len(w) >= 4 and w.isalpha()
+                 and not any(self._real(w, lang) for lang in self.lists)]
+        return found[-MOST_NAMES:] if self.lists else []
+
+    def share(self, text: str, lang: str, hint: str = "") -> float | None:
         """0 (no real words) to 1, by letters.  The hint's names count for nothing: they get into misheard text too.
         None when no word is left to judge.  Numbers are written as digits, and "7, 8, 9, 10." fits every language: as
         0 it lost to the Croatian text of the same sound, "Sedam, osam, devet, deset." (2027-01-01)."""
-        names = {"ray", *NAMES.lower().split()}
+        names = {"ray", *NAMES.lower().split(), *hint.lower().split()}
         words = [w for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", text) if w.lower() not in names]
         return sum(len(w) for w in words if self._real(w, lang)) / sum(map(len, words)) if words else None
 
@@ -193,6 +205,7 @@ class Models:
 
     def __init__(self, d: Path):
         self.d, self.threads, self.loaded, self.detector, self.sounds_like, self.words = d, 1, {}, None, "", None
+        self.strength = HINT_STRENGTH
         if hasattr(os, "sched_setaffinity"):          # before the library starts its threads: they inherit it
             cores = real_cores(os.sched_getaffinity(0))
             os.sched_setaffinity(0, cores)
@@ -212,7 +225,7 @@ class Models:
             self.lib.tinyasr_set_threads(self.loaded[lang], self.threads)
         job = self._or_exit(new(self.loaded[lang], lang.encode(), *options, self.err, 512))
         if hint and lang == "en":
-            set_context(job, hint.encode(), None, None, HINT_STRENGTH)
+            set_context(job, hint.encode(), None, None, self.strength)
         return job
 
     def _detector(self):
@@ -250,16 +263,27 @@ class Models:
         lib.tinyasr_file_free(job)
         return " ".join(words)
 
+    def _words(self) -> Words:
+        if self.words is None:
+            self.words = Words(self.d)
+        return self.words
+
+    def with_names(self, hint: str, names: str) -> str:
+        """The hint with the conversation's rare names."""
+        have = {w.lower() for w in hint.split()}
+        more = [w for w in self._words().rare(names) if w.lower() not in have] if names else []
+        if more:
+            self.strength = NAMES_STRENGTH
+        return " ".join([*hint.split(), *more])
+
     def best(self, sound, lang: str, hint: str) -> str | None:
         """lang, which the detector heard, or the language whose text of the sound has clearly more real words.  None
         when there is no text in any of them: then nobody has said a word."""
-        if self.words is None:
-            self.words = Words(self.d)
-        lists = self.words.lists
+        lists = self._words().lists
         if lang not in lists:
             return lang
         text = self.text(sound, lang, hint)
-        share = self.words.share(text, lang)
+        share = self.words.share(text, lang, hint)
         if text and share is None:                    # only numbers or names: nothing but the sound to go by
             return lang
         # no text is 0: the English model, for example, can miss a whole German sentence
@@ -270,7 +294,7 @@ class Models:
                     text = self.text(sound, other, hint)
                     said = said or bool(text)
                     # a word or two can be anything
-                    real[other] = self.words.share(text, other) or 0.0 if len(text.split()) > 2 else 0.0
+                    real[other] = self.words.share(text, other, hint) or 0.0 if len(text.split()) > 2 else 0.0
         if not said:
             return None
         self.sounds_like += "; words " + ", ".join(f"{k} {v:.2f}" for k, v in real.items())
@@ -278,9 +302,10 @@ class Models:
         return most if real[most] >= max(REAL, real[lang] + MARGIN) else lang
 
 
-def recording(d: Path, lang: str, wav_path: str, hint: str) -> None:
+def recording(d: Path, lang: str, wav_path: str, hint: str, names: str = "") -> None:
     """Writes the text of a WAV file."""
     pcm, models = _samples(wav_path), Models(d)
+    hint = models.with_names(hint, names)
     if lang == "auto":
         spoken = models.spoken(pcm, _installed(d)[0])
         lang = models.best(pcm, spoken, hint) or spoken
@@ -318,7 +343,7 @@ class Session:
         self.done, self.may_change = heard(self.done, self.may_change, json.loads(events))
 
 
-def live(d: Path, lang: str, hint: str) -> None:
+def live(d: Path, lang: str, hint: str, names: str = "") -> None:
     """Live text.  Input: 4 bytes of length (little endian), then that much 16 kHz mono 16-bit sound, again and again;
     length 0 is the end.  Output when loaded and after each piece: one JSON line [language, everything said so far, what
     the detector last heard].
@@ -328,6 +353,7 @@ def live(d: Path, lang: str, hint: str) -> None:
     at a check."""
     import array
     models, detect = Models(d), lang == "auto"
+    hint = models.with_names(hint, names) if names else hint
     session = Session(models, _installed(d)[0] if detect else lang, hint)
     everything, size, checks, began = array.array("f"), -1, list(CHECK_WORDS_S), False
     while size:
@@ -367,11 +393,11 @@ def live(d: Path, lang: str, hint: str) -> None:
 
 
 def main(argv: list[str]) -> None:
-    d, lang, wav_path, hint = Path(argv[0]), argv[1], argv[2], argv[3]
+    d, lang, wav_path, hint, names = Path(argv[0]), argv[1], argv[2], argv[3], argv[4] if len(argv) > 4 else ""
     if wav_path == "--live":
-        live(d, lang, hint)
+        live(d, lang, hint, names)
     else:
-        recording(d, lang, wav_path, hint)
+        recording(d, lang, wav_path, hint, names)
 
 
 if __name__ == "__main__":

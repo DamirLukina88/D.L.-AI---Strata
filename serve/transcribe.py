@@ -72,6 +72,11 @@ def tiny_hint(lang_code: str | None) -> str:
     return re.sub(r"[,.;\s]+", " ", names_hint(None if lang_code == "auto" else lang_code, tinyasr.NAMES) or "").strip()
 
 
+def spoken_names(names, hint: str) -> str:
+    """The conversation's words that may be names (the web app sends them), for TinyASR; none when the hint is off."""
+    return " ".join(re.findall(r"[^\W\d_]{4,24}", names)[-200:]) if hint and isinstance(names, str) else ""
+
+
 def language_code(language: str | None) -> str | None:
     """"en-US" -> "en"; None when the request names no language; "auto" when TinyASR can detect it."""
     if (language or "").strip().lower() == "auto" and tinyasr.ready("auto"):
@@ -103,6 +108,7 @@ def transcribe_audio(
     language: str | None = None,
     prompt: str | None = None,
     timeout_s: float = 30.0,
+    names: str = "",
 ) -> str:
     """Transcribes raw audio bytes (WebM, OGG, WAV, MP3, etc.) using local TinyASR or Whisper.
 
@@ -110,6 +116,7 @@ def transcribe_audio(
         audio_bytes: Binary audio payload.
         language: Language code (e.g. 'en', 'en-US', 'de', 'hr') or None/'auto'.
         prompt: Optional initial prompt for Whisper (default: names_hint); TinyASR gets names_hint only.
+        names: Words of the open conversation that may be names (spoken_names), for TinyASR.
         timeout_s: Maximum execution duration in seconds.
 
     Returns:
@@ -151,7 +158,8 @@ def transcribe_audio(
         # 2. TinyASR for its languages; no language is English, as in whisper-cli
         if tinyasr.ready(lang_code or "en"):
             try:
-                return tinyasr.transcribe(wav_path, lang_code or "en", tiny_hint(lang_code), timeout_s)
+                hint = tiny_hint(lang_code)
+                return tinyasr.transcribe(wav_path, lang_code or "en", hint, timeout_s, spoken_names(names, hint))
             except tinyasr.TinyAsrError as e:
                 print(f"[strata] stt: TinyASR failed ({e}); using Whisper", flush=True)
 

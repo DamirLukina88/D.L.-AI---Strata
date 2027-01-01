@@ -45,6 +45,26 @@ async function openRayMic(media) {
   return { stream, easyEffects: false };
 }
 
+// ------------------------------------------------------------------ Names from the conversation
+// Words that may be names, oldest first, from the newest messages: with a capital inside a sentence, or inside the word
+// ("SolidCraft").  The server keeps the few that are in none of its dictionaries, so that dictation can spell them.
+function conversationNames(texts) {
+  const names = [];
+  for (const text of texts.slice(-12)) {
+    for (const m of text.slice(-6000).matchAll(/(^|[^\p{L}])(\p{L}{4,24})(?![\p{L}\d_])/gu)) {
+      const word = m[2], before = text.slice(Math.max(0, m.index - 1), m.index + m[1].length);
+      if (/^\p{L}+\p{Lu}/u.test(word) || /^\p{Lu}/u.test(word) && /[\p{L}\d,;)] $/u.test(before)) names.push(word);
+    }
+  }
+  return [...new Set(names.reverse())].slice(0, 100).reverse().join(" ");
+}
+
+function namesInView() {
+  const feed = $("code-mobile-messages");
+  return feed ? conversationNames([...feed.querySelectorAll(".cs-text, .code-mobile-card--user .code-mobile-card-body")]
+    .slice(-12).map((el) => el.textContent)) : "";
+}
+
 // ------------------------------------------------------------------ Live text (serve/stt_live.py)
 // While the user speaks, the sound goes to the server about three times a second and the whole text so far comes back,
 // corrected as more is heard. One request at a time, so the pieces arrive in order; what is said meanwhile goes with
@@ -109,7 +129,7 @@ class LiveText {
 
   // The text so far, or null when it failed.
   sendSound(end = false) {
-    const body = this.id ? { id: this.id, audio: this.takeSound(), end } : { language: this.lang };
+    const body = this.id ? { id: this.id, audio: this.takeSound(), end } : { language: this.lang, names: namesInView() };
     this.busy = (async () => {
       try {
         const res = await fetch("v1/audio/live", {
@@ -534,6 +554,7 @@ const STTController = {
   async transcribeRecording(blob) {
     const fd = new FormData();
     fd.append("file", blob, "recording.webm");
+    fd.append("names", namesInView());
     const lang = this.getLang();
     if (lang) fd.append("language", lang);
     const res = await fetch("v1/audio/transcriptions", {

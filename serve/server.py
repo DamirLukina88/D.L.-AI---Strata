@@ -1908,6 +1908,7 @@ def make_handler(svc: Service):
             audio_bytes = b""
             language = None
             prompt = None
+            names = ""
 
             # 1. Multipart Form Data (OpenAI standard)
             if "multipart/form-data" in content_type:
@@ -1923,6 +1924,8 @@ def make_handler(svc: Service):
                             language = (part.get_payload(decode=True) or b"").decode("utf-8", errors="ignore").strip()
                         elif name == "prompt":
                             prompt = (part.get_payload(decode=True) or b"").decode("utf-8", errors="ignore").strip()
+                        elif name == "names":
+                            names = (part.get_payload(decode=True) or b"").decode("utf-8", errors="ignore")
                 except Exception as e:
                     self._json(400, {"error": {"message": f"malformed multipart payload: {e}"}})
                     return
@@ -1955,7 +1958,7 @@ def make_handler(svc: Service):
             from serve.transcribe import transcribe_audio, TranscriptionError
             try:
                 t0 = time.time()
-                text = transcribe_audio(audio_bytes, language=language, prompt=prompt)
+                text = transcribe_audio(audio_bytes, language=language, prompt=prompt, names=names)
                 dur = time.time() - t0
                 print(f"[strata] stt: transcribed {len(audio_bytes)} bytes in {dur:.2f}s -> {repr(text[:60])}", flush=True)
                 self._json(200, {"text": text})

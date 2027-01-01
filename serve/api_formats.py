@@ -80,7 +80,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
         if kind == "ping":
             # a PP line: the prompt is being read and there is nothing to say yet.  It used to be only the SSE comment;
             # now it carries the progress when the client asked, and stays the comment when there is nothing to report.
-            pp = prompt_progress(svc) if want_progress else None
+            # #12108 / #11813: queued or MCP-tool waiting pings (x is not None) must NEVER leak another active request's prompt_progress.
+            pp = prompt_progress(svc) if (want_progress and x is None) else None
             if pp is not None:
                 yield from first()
             yield None if pp is None else {**chunk({}), "prompt_progress": pp}

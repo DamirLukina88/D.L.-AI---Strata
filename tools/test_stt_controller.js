@@ -1118,6 +1118,7 @@ const liveTextTest = (async () => {
     const ctx = vm.createContext({
       console, setTimeout, clearTimeout, AbortSignal, btoa, Uint8Array, DataView, Date, FormData: class { append() {} },
       window: { AudioContext: Ctx, AudioWorkletNode: Tap }, AudioWorkletNode: Tap, document: {}, navigator: { language: "hr-HR" },
+      namesInView: () => "Jellyfin",
       store: { get: (_, x) => x, set() {} }, headers: () => ({ Authorization: "k" }), toast(...t) { sent.push(["toast", ...t]); },
       $: (id) => (id === "code-mobile-input" ? box : null), mergeSpeechTranscripts: (x, y) => (x && y ? `${x} ${y}` : x || y),
       fetch: async (url, o) => {
@@ -1155,7 +1156,7 @@ const liveTextTest = (async () => {
   await p.ctx.STT.transcribeBlob({}, "code");
   assert.strictEqual(p.box.value, "Note: Upali svjetlo.", "the last answer is the final text");
   assert.strictEqual(p.most(), 1, "one request at a time");
-  assert.deepStrictEqual(p.sent[0], ["v1/audio/live", { language: "hr-HR" }]);
+  assert.deepStrictEqual(p.sent[0], ["v1/audio/live", { language: "hr-HR", names: "Jellyfin" }]);
   assert.ok(p.sent.every(([url]) => url === "v1/audio/live") && p.sent.at(-1)[1].end, "the recording is not sent when live text worked");
   const pcm = Buffer.concat(p.sent.slice(1).map(([, body]) => Buffer.from(body.audio, "base64")));
   assert.strictEqual(pcm.length, 20 * 1280 * 2, "every sample is sent once");

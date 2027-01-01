@@ -1887,9 +1887,19 @@ class _AliasMap(dict):
             value = dict.get(self, c, None)
             if value is not None:
                 return value
-        return default
+        return self._before_equals(name) or default
+
+    def _before_equals(self, name):
+        # #11406: strip `=suffix` on undeclared tool names when the prefix before `=` matches a declared tool
+        # (e.g. `exec_command=cmd` -> `exec_command`), after exact declared / dotted `namespace=member` aliases above.
+        for c in self._candidates(name):
+            if isinstance(c, str) and "=" in c and c.split("=", 1)[0] in self._declared:
+                return c.split("=", 1)[0]
+        return None
 
     def __contains__(self, name):
+        if self._before_equals(name):
+            return True
         for i, c in enumerate(self._candidates(name)):
             if i > 0 and c in self._declared:
                 return True
@@ -1973,6 +1983,22 @@ class OutputParser:
                     aliases.setdefault("mcp__" + rest.rsplit("__", 1)[1], set()).add(name)
             elif "__" not in name:
                 aliases.setdefault("mcp__" + name, set()).add(name)
+        # #11406: unambiguous prefix-boundary aliases (e.g. `exec` -> `exec_command`, `read` -> `read_file`):
+        # only when the prefix is >= 3 chars, not already declared, and matches exactly one declared tool.
+        # Specific aliases above (exact declared names, namespace/MCP spellings) keep priority.
+        if "exec_command" in self.schemas:
+            aliases.setdefault("exec", {"exec_command"})
+        prefix_aliases: dict[str, set[str]] = {}
+        for name in self.schemas:
+            if isinstance(name, str) and "_" in name and "." not in name and not name.startswith("mcp__"):
+                parts = name.split("_")
+                for cut in range(1, len(parts)):
+                    prefix = "_".join(parts[:cut])
+                    if len(prefix) >= 3 and prefix not in self.schemas and prefix not in aliases:
+                        prefix_aliases.setdefault(prefix, set()).add(name)
+        for prefix, names in prefix_aliases.items():
+            if len(names) == 1:
+                aliases.setdefault(prefix, names)
         self.aliases = _AliasMap({alias: next(iter(names)) for alias, names in aliases.items()
                                   if len(names) == 1 and alias not in self.schemas},
                                  declared=self.schemas)

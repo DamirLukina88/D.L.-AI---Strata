@@ -1012,5 +1012,38 @@ class ThreadTitle(Server):
         self.svc.codex_thread_titles = True                      # opt-in: "codex_thread_titles": true in the config
 
 
+# Minimal Muse-Glimmer-shaped Jinja template enforcing Muse's tool-name requirement
+# (`tool message has no name and no matching tool_call_id`, #11839).
+MUSE_TOOL_NAME_TEMPLATE = (
+    "{{ bos_token }}"
+    "{%- for m in messages -%}"
+    "{%- if m.role == 'user' -%}<|start|>user<|message|>{{ m.content }}<|eot|>"
+    "{%- elif m.role == 'assistant' -%}<|start|>assistant"
+    "{%- if m.content %} to=commentary<|message|>{{ m.content }}<|eom|>{% endif %}"
+    "{%- for c in m.tool_calls or [] %} to={{ c.function.name }}<|message|>"
+    "<atem:function_calls><atem:invoke name=\"{{ c.function.name }}\"></atem:invoke></atem:function_calls>"
+    "{%- if not loop.last %}<|eom|>{% else %}<|eot|>{% endif %}{% endfor %}"
+    "{%- if not (m.tool_calls or []) %}<|eot|>{% endif %}"
+    "{%- elif m.role == 'tool' -%}"
+    "{%- if not m.name %}{{ raise_exception('tool message has no name and no matching tool_call_id') }}{% endif -%}"
+    "<|start|>{{ m.name }} to=assistant<|message|>{{ m.content }}<|eot|>"
+    "{%- endif -%}"
+    "{%- endfor -%}"
+    "{%- if add_generation_prompt %}<|start|>assistant{% endif -%}"
+)
+
+
+class AssistantTextBetweenCallAndOutput(unittest.TestCase):
+    """#11839, upstream's tests shortened: theirs need model families that are not in this fork."""
+
+    def test_text_after_a_call_joins_its_turn(self):
+        user, call = {"role": "user", "content": "list files"}, {"type": "function_call", "call_id": "c", "name": "Bash", "arguments": "{}"}
+        text = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Listing."}]}
+        out = {"type": "function_call_output", "call_id": "c", "output": "a.py"}
+        after = input_messages({"input": [user, call, text, out]})
+        self.assertEqual(after, input_messages({"input": [user, text, call, out]}))
+        self.assertEqual([m["role"] for m in after], ["user", "assistant", "tool"])
+
+
 if __name__ == "__main__":
     unittest.main()

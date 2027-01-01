@@ -549,7 +549,9 @@ class Vision:
         (This fork: the key is the one encode() uses, of the shrunk picture.)"""
         try:
             with self.lock:
-                self._ensure_dir()
+                # Leave the missing path visible to encode(). A running reader still has the deleted cwd.
+                if not self.dir.is_dir():
+                    self.cache.clear()
                 hits = (hashlib.sha256(self.shrink(self.normalize(src if isinstance(src, bytes) else self.load(src)),
                                                    getattr(self, "max_side", 1568))).hexdigest()[:32] in self.cache
                         for src in sources)

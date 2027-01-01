@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from serve import images as images_api
 from serve import logit_bias as bias_api
+from serve.fifo_lock import FifoLock
 from serve.frontend import CALL_END
 from serve.frontend import CALL_START
 from serve.frontend import ChatTemplate
@@ -130,7 +131,7 @@ class Service:
         self.shared_path = None                       # where they are kept between starts (next to the config)
         self.config_effort = None                     # #1641: the config's "reasoning_effort": the level for requests with none
         self.keep_awake = None                        # #1727 (opt-in): serve.keepawake.KeepAwake, the config's "prevent_sleep"
-        self.fifo = threading.Lock()
+        self.fifo = FifoLock()                        # the engine's single turn, in arrival order
         self.slot_save_path = None                    # --slot-save-path: /slots/0?action=save|restore (off when None)
         self.embeddings = threading.local()           # the current request's image embeddings file (GENI)
         self.api_key = ""                              # when set, /v1/* needs it (Bearer or x-api-key)
@@ -1428,7 +1429,8 @@ class Service:
         if cancel is None:
             self.fifo.acquire()
         else:
-            while not self.fifo.acquire(timeout=0.25):
+            since = time.perf_counter()                 # its place in line, kept between two tries
+            while not self.fifo.acquire(timeout=0.25, since=since):
                 if cancel.is_set():
                     raise ClientGone()
         try:
@@ -1927,13 +1929,13 @@ class Service:
                 got = False
                 try:
                     while not got:
-                        got = self.fifo.acquire(timeout=_server().QUEUE_BEAT_S)
+                        got = self.fifo.acquire(timeout=_server().QUEUE_BEAT_S, since=waiting)     # keeps its place between two beats
                         if got:
                             turn.callback(self.fifo.release)
                         elif cancel.is_set():
                             break
                         else:
-                            yield "ping", None
+                            yield "ping", "queued"
                 except BaseException:                    # the consumer closed us at a ping: no longer queued
                     with self.status_lock:
                         self.status["queued"] -= 1
@@ -2766,7 +2768,7 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
                 while worker.is_alive():
                     worker.join(1.0)
                     if worker.is_alive():
-                        yield "ping", None
+                        yield "ping", "tool"
             except GeneratorExit:
                 cancel.set()                             # the client is gone: stop the tool too
                 raise

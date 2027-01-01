@@ -57,7 +57,7 @@ function openPage({settings = {}, devices = [], opens = 5, refused = "", writes 
   vm.createContext(page);
   const merge = between(read("app-02-tts.js"), "function mergeSpeechTranscripts", "\n}\n") + "\n}\n";
   const send = between(read("app-05-code.js"), "// Whether a message was spoken", "\nfunction openCodeSession");
-  vm.runInContext(`${merge}\n${read("app-03-stt.js")}\n${send}\nthis.stt = STTController; this.wasSpoken = wasSpoken; this.openRayMic = openRayMic;`, page);
+  vm.runInContext(`${merge}\n${read("app-03-stt.js")}\n${send}\nthis.stt = STTController; this.wasSpoken = wasSpoken; this.openRayMic = openRayMic; this.conversationNames = conversationNames;`, page);
   page.stt.autoSend = Boolean(settings.stt_auto_send);
   page.stt.hasWhisper = true;
   page.stt.bindDualMode(button, "code");
@@ -162,6 +162,15 @@ const tests = {
       await assert.rejects(page.openRayMic(page.navigator.mediaDevices));
       assert.strictEqual(page.log.opened, times, refused);
     }
+  },
+
+  async "words that may be names, from the newest messages"() {
+    const {conversationNames} = openPage();
+    const names = (...texts) => conversationNames(texts);
+    assert.strictEqual(names("The film is on Jellyfin, or ask Mikrotik. Then we go to Graz."), "Jellyfin Mikrotik Graz");
+    assert.strictEqual(names("Turn it off. Please open SolidCraft and my_Folder2 or the PC."), "SolidCraft");
+    assert.strictEqual(names("we use Hyprland", "is Hyprland or Jellyfin on"), "Hyprland Jellyfin");
+    assert.strictEqual(names(...Array.from({length: 13}, (_, n) => n ? "nothing" : "in Tuchlauben")), "");
   },
 
   async "a corrected question was still spoken, another one was not"() {

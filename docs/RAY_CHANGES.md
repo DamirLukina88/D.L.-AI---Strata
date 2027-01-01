@@ -18,6 +18,32 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Dictation knows the conversation's names, 2027-01-01
+
+- **Change:** the web app sends the capitalised words of the newest messages with a dictation (to this server only). Of
+  these, up to 12 that are in none of the English, German and Croatian word lists join TinyASR's names, in English.
+- **Measured** with 10 names (Jellyfin, Mikrotik, CachyOS, ...) in 40 sentences from four Piper voices: 13 right without,
+  36 with. In those and in 48 other clips no name was made up at strength 3; at 4, the strength of the fixed names, some
+  were. So 3 is used when names of the conversation join in, and 4 without them.
+- `STRATA_STT_HINT=""` turns this off with the fixed names.
+
+## Server fixes of upstream 0.2.47 and 0.2.48, 2027-01-01
+
+54 commits touch upstream's server; most are for other models, cards or Windows. Ported, with upstream's tests:
+
+- **Shortened tool names** (#11406): Qwen4 sometimes writes `run` for `run_command`, or `run_command=command`. Such a call
+  stayed text in the conversation, and the model copied it. A name that fits exactly one tool is now read as that tool.
+- **The turn goes to the request that waited longest** (#11411); a later one could go first.
+- **Progress** (#12108): a request in the queue no longer shows how far another one's prompt is read.
+- **Pictures** (#12005): a check for known pictures no longer hides that the work folder is gone, so the reader restarts.
+- **The engine's own words** are in the error when it does not start; before only "exited before it was ready".
+- `/v1/responses` (#11839): text between a tool call and its result stays in the same turn.
+
+**DFlash-2 tried, not used** (`RadixArk/Qwen4-35B-A3B-Dflash2`, engine 0.1.100, `--spec 6 --draft-conf 0.35`), RX 7600 XT, seven
+requests like Ray's, two rounds, tok/s: code 76 to 93, but tool calls 66 to 62, house commands 63 to 54, the mean 65 to 62. A
+list of likely words for the draft layer he has (`--mtp-draft-vocab`, upstream's `draft_vocab_latin.bin`) gives 65 to 69 on
+his current engine (on since 2027-01-01), faster in each of the seven, and 19 of 19 answers were the same, word for word.
+
 ## Dictation, voice and avatar: the demo's faults were Ray's too, 2027-01-01
 
 The voice assistant demo ([voice-assistant/](../voice-assistant/README.md)) was made from Ray's own code. Three audits of
