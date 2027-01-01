@@ -1,5 +1,11 @@
 // Speaks sentences with the demo's voice, and gives the sound back to its dictation: live and as a whole recording.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const list = (name) => new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(`${process.env.FOLDER}/downloads/models/words/${name}`));
+assert.match(list('de_DE.aff'), /^SET UTF-8/m);
+assert.match(list('de_DE.dic'), /^Übung/m);
+assert.match(list('hr_HR.dic'), /č/);
+console.log('word lists: readable as UTF-8');
 const base = 'http://127.0.0.1:8600';
 const post = async (path, body) => {
   const answer = await fetch(base + path, { method: 'POST', body });
@@ -40,6 +46,7 @@ const check = (how, heard, ms) => {
   const found = expected.filter((word) => got.has(word)).length;
   console.log(`${how}: "${heard.text}" (${heard.language}; ${heard.heard}) ${found}/${expected.length} words, ${ms} ms`);
   assert.equal(heard.language, 'en');
+  assert.match(heard.heard, /words en 1/); // the word list was used
   assert.ok(found >= expected.length - 2, how);
 };
 const header = Buffer.from(wav.subarray(0, 44));

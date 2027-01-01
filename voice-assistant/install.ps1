@@ -6,6 +6,7 @@
 #
 # Everything goes into the folder "downloads" beside this file, and nothing else on the computer is changed. To remove
 # it, delete that folder. If something fails, start the script again: finished downloads are kept.
+# Only when the path to this folder has special letters, building needs another place for a moment (see Get-BuildFolder).
 #
 # This is the Windows version of install.sh and fetches the same versions. Two things are different:
 #   - Rust is fetched here as well, only for building, and is deleted afterwards. The usual Rust for Windows also needs

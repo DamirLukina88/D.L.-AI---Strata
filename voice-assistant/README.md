@@ -67,6 +67,9 @@ You need a 64-bit Windows 10 or 11, and [Node](https://nodejs.org) 24.12 or newe
 folder `downloads`. For the voice "john", which is free for every use, open a terminal in the folder and type
 `.\install.bat -FreeVoice`.
 
+> Windows may warn you about files from the internet that it does not know. You can read both files first, they are plain text.
+> Then choose "More info" and "Run anyway".
+
 **3. Double-click `start.bat`**, and open <http://localhost:8600>.
 
 What is different from Linux:

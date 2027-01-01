@@ -36,6 +36,16 @@ jobs:
         run: |
           cd /d "%FOLDER%"
           call install.bat ${{ matrix.option }}
+      - name: Put LibreOffice's word lists where LibreOffice keeps them
+        shell: pwsh
+        run: |
+          $from = 'https://raw.githubusercontent.com/LibreOffice/dictionaries/master'
+          $to = "$env:ProgramFiles\LibreOffice\share\extensions"
+          foreach ($list in 'en/en_US', 'hr_HR/hr_HR', 'de/de_DE_frami') {
+            $folder = "$to\dict-$($list.Substring(0, 2))"
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            foreach ($ending in 'aff', 'dic') { curl.exe -sSfL -o "$folder\$(($list -split '/')[1]).$ending" "$from/$list.$ending" }
+          }
       - name: Install again (nothing should be downloaded or built twice)
         shell: cmd
         run: |
