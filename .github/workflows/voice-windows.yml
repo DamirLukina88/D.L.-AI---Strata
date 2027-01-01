@@ -67,6 +67,20 @@ jobs:
             Write-Host "Voices: $voices"
             if ($voices -match 'hfc_male' -or $voices -notmatch 'john') { throw 'The wrong voice is installed' }
           }
+      - name: A newer version with older dates is built anew, and so is a damaged program
+        if: matrix.name == 'plain'
+        shell: pwsh
+        run: |
+          $source = "$env:FOLDER\recognizer\src\main.rs"; $program = "$env:FOLDER\downloads\bin\voice-recognizer.exe"
+          foreach ($case in 'newer version', 'damaged program', 'nothing changed') {
+            if ($case -eq 'newer version') { Add-Content -LiteralPath $source "`n// a newer version"; (Get-Item -LiteralPath $source).LastWriteTime = '2020-01-01' }
+            if ($case -eq 'damaged program') { [IO.File]::WriteAllText($program, 'half a program') }
+            $said = & cmd.exe /c "`"$env:FOLDER\install.bat`" -NoVoice"
+            $built = [bool]($said -match '4/5  Building')
+            Write-Host "$case, built anew: $built"
+            if ($built -ne ($case -ne 'nothing changed')) { $said; throw 'This is wrong' }
+            if ((& $program "$env:FOLDER\downloads\models" list) -ne 'en hr de') { throw 'The recognizer does not work' }
+          }
       - name: The demo's own tests
         shell: pwsh
         run: |
@@ -79,6 +93,7 @@ jobs:
           Set-Location -LiteralPath $env:FOLDER
           Remove-Item Env:VOICE_PORT
           'VOICE_PORT=8655' > .env
+          Set-Location $env:RUNNER_TEMP # Start-Process does not like brackets in the current folder
           Start-Process cmd.exe -ArgumentList '/c', "`"`"$env:FOLDER\start.bat`"`"" -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\errors.log" -WindowStyle Hidden
           node "$env:GITHUB_WORKSPACE\.github\voice-windows-check.mjs" 8655
           $result = $LASTEXITCODE
@@ -88,7 +103,11 @@ jobs:
   firefox:
     strategy:
       fail-fast: false
-      matrix: { os: [windows-2025, ubuntu-24.04] }
+      matrix:
+        include:
+          - { os: windows-2025, speaker: none }
+          - { os: ubuntu-24.04, speaker: none }
+          - { os: ubuntu-24.04, speaker: simulated }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -96,9 +115,14 @@ jobs:
         with: { sparse-checkout: "voice-assistant\n.github" }
       - uses: actions/setup-node@v4
         with: { node-version: '24.12.0' }
+      - name: A simulated loudspeaker
+        if: matrix.speaker == 'simulated'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio > /dev/null
+          pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink sink_name=speaker rate=48000; pactl info | grep -E "Server Name|Default Sink"
       - name: The dictation in a real Firefox
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/browser" && cd "$RUNNER_TEMP/browser" && npm init -y > /dev/null && npm install --silent playwright
-          npx playwright install --with-deps firefox
+          npx playwright install --with-deps firefox > install.txt 2>&1 || cat install.txt
           cp "$GITHUB_WORKSPACE/.github/voice-firefox-check.mjs" . && node --disable-warning=ExperimentalWarning voice-firefox-check.mjs "$GITHUB_WORKSPACE/voice-assistant"

@@ -182,12 +182,19 @@ function Install-Everything {
     Write-Host 'Done. Start with: start.bat'
 }
 
-# Whether the recognizer is there, newer than everything it is built from, and not damaged.
+# A check sum of everything that the recognizer is built from. We keep it beside the finished program, in this file.
+$builtFrom = Join-Path $downloads 'bin\built-from.txt'
+function Get-RecognizerSum {
+    $parts = Get-ChildItem -LiteralPath "$PSScriptRoot\recognizer\src" -File | Sort-Object Name | ForEach-Object { $_.FullName }
+    $sum = Get-Sum (@($parts) + "$PSScriptRoot\recognizer\Cargo.toml" + "$PSScriptRoot\recognizer\Cargo.lock")
+    return "$sum $sourceSum $rustVersion"
+}
+
+# Whether the recognizer is there, built from exactly these files, and not damaged. The dates of the files would not tell
+# us: a newer version from the internet can have older dates than a program that was built here later.
 function Test-Recognizer {
-    $program = Get-Item -LiteralPath "$downloads\bin\voice-recognizer.exe" -ErrorAction SilentlyContinue
-    if (-not $program) { return $false }
-    $parts = Get-ChildItem -LiteralPath "$PSScriptRoot\recognizer", "$downloads\tinyasr" -Recurse -File
-    if ($parts | Where-Object { $_.LastWriteTime -gt $program.LastWriteTime }) { return $false }
+    if (-not (Test-Path -LiteralPath $builtFrom)) { return $false }
+    if ([IO.File]::ReadAllText($builtFrom) -ne (Get-RecognizerSum)) { return $false }
     return Test-Start
 }
 
@@ -248,6 +255,7 @@ function Build-Recognizer {
         if ($LASTEXITCODE -ne 0) { throw 'The recognizer could not be built. The lines above say why.' }
         Copy-Item -LiteralPath "$build\target\release\voice-recognizer.exe" -Destination "$program.part"
         Move-Item -LiteralPath "$program.part" -Destination $program -Force # only a complete file gets its real name
+        [IO.File]::WriteAllText($builtFrom, (Get-RecognizerSum))
     } finally {
         foreach ($name in $ours.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
         Remove-Folder $build # only needed while building

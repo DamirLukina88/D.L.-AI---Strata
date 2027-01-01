@@ -11,9 +11,17 @@ const json = (body) => (route) => route.fulfill({ contentType: 'application/json
 await page.route('**/api/status', json({ dictation: 'ready', languages: ['en'], voices: [], voice: '', strata: 'not found' }));
 await page.route('**/api/dictation', json({ id: 'x' }));
 await page.route('**/api/dictation/x*', (route) => { sound.push(route.request().postDataBuffer() ?? Buffer.alloc(0)); return json({ language: 'en', text: 'it works', heard: '' })(route); });
-await page.addInitScript(() => { window.rates = []; const create = AudioContext.prototype.createMediaStreamSource; AudioContext.prototype.createMediaStreamSource = function (stream) { window.rates.push(this.sampleRate); return create.call(this, stream); }; localStorage.setItem('voice-assistant-settings', JSON.stringify({ stopOnSilence: false, sendAutomatically: false, language: 'en' })); });
+await page.addInitScript(() => {
+  const began = performance.now(); window.steps = []; window.contexts = []; window.rates = []; const note = (text) => window.steps.push(`${Math.round(performance.now() - began)} ${text}`);
+  const Real = window.AudioContext; window.AudioContext = class extends Real { constructor(options) { super(options); window.contexts.push(this); note(`context ${window.contexts.length} at ${this.sampleRate}, ${this.state}`); const n = window.contexts.length; this.addEventListener('statechange', () => note(`context ${n} is ${this.state}`)); const resume = this.resume.bind(this); this.resume = () => { note(`context ${n} resume`); const done = resume(); done.then(() => note(`context ${n} resumed`), (e) => note(`context ${n} resume failed ${e}`)); return done; }; }
+    createMediaStreamSource(stream) { window.rates.push(this.sampleRate); try { const made = super.createMediaStreamSource(stream); note(`source at ${this.sampleRate}`); return made; } catch (e) { note(`source at ${this.sampleRate} refused: ${e.name} ${e.message}`); throw e; } } };
+  const add = AudioWorklet.prototype.addModule; AudioWorklet.prototype.addModule = function (url) { const done = add.call(this, url); done.then(() => note('worklet ready'), (e) => note(`worklet failed ${e}`)); return done; };
+  const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (wish) => { note('microphone asked'); try { const stream = await get(wish); note(`microphone open ${JSON.stringify(stream.getAudioTracks()[0].getSettings())}`); return stream; } catch (e) { note(`microphone failed ${e.name} ${e.message}`); throw e; } };
+  localStorage.setItem('voice-assistant-settings', JSON.stringify({ stopOnSilence: false, sendAutomatically: false, language: 'en' }));
+});
 await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForTimeout(1500);
-await page.click('#microphone'); await page.waitForFunction(() => document.querySelector('#status').textContent === 'Listening…', null, { timeout: 15000 });
+await page.click('#microphone'); await page.waitForFunction(() => document.querySelector('#status').textContent === 'Listening…', null, { timeout: 8000 }).catch(() => console.log('It does not listen.'));
+await page.waitForTimeout(500); console.log((await page.evaluate(() => window.steps)).join('\n'), '\nnow:', await page.evaluate(() => window.contexts.map((c) => `${c.sampleRate} ${c.state}`)), 'status', await page.textContent('#status'), errors);
 await page.waitForTimeout(5000); await page.click('#microphone'); await page.waitForTimeout(1500);
 const all = Buffer.concat(sound); const samples = new Int16Array(all.buffer.slice(all.byteOffset, all.byteOffset + all.length)); const seconds = samples.length / 16000;
 let crossings = 0, loudest = 0; for (let n = 1; n < samples.length; n++) { if (samples[n - 1] < 0 && samples[n] >= 0) crossings++; loudest = Math.max(loudest, Math.abs(samples[n])); }
