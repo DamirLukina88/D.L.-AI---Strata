@@ -77,6 +77,11 @@ def get_tts_status(env=None) -> dict:
     return {"available": bool(piper_path(env) and voice in have), "engine": "piper", "voice": voice, "voices": have}
 
 
+def _say_picture(m) -> str:
+    title = re.search(r'"title"\s*:\s*"([^"\\]+)"', m[2]) if m[1].lower() == "chart" else None
+    return f" Here is a chart: {title[1]}. " if title else " Here is a chart. " if m[1].lower() == "chart" else " Here is a diagram. "
+
+
 def clean_for_speech(text: str) -> str:
     """Prepares text for natural speech synthesis: removes emojis, pictograms, code blocks,
     markdown formatting, and translates numbers/units to plain spoken words.  The web app (app-02-tts.js) and the phone
@@ -88,7 +93,8 @@ def clean_for_speech(text: str) -> str:
     text = re.sub(r"(?is)<think>.*?</think>", "", text)
     text = re.sub(r"(?is)<think>.*$", "", text)
 
-    # 2. Fenced code blocks
+    # 2. Fenced code blocks: a chart or diagram (the web app draws them) by its title
+    text = re.sub(r"(?im)(?:^|\n)```(chart|mermaid)[ \t]*\n([\s\S]*?)(?:^|\n)```[ \t]*(?:\n|$)", _say_picture, text)
     text = re.sub(r"(?m)(?:^|\n)```[^\n`]*\n[\s\S]*?(?:^|\n)```[ \t]*(?:\n|$)", " [Code block omitted.] ", text)
     text = re.sub(r"(?m)(?:^|\n)```[^\n`]*\n[\s\S]*$", " [Code block omitted.] ", text)
 

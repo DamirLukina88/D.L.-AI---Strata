@@ -47,6 +47,9 @@ SPOKEN = {
     "Version 2.0.1 is out \U0001f389": "Version 2.0.1 is out",
     "<think>hmm</think>Yes.": "Yes.",
     "<think>still thinking": "",
+    # drawn by the web app, so named and not read
+    'Look:\n```chart\n{"type": "bar", "title": "Power in May"}\n```\nLess.': "Look: Here is a chart: Power in May. Less.",
+    "So:\n```mermaid\nflowchart TD\nA --> B\n```": "So: Here is a diagram.",
 }
 LINES = {
     "You need:\n\n- milk\n- eggs\n3. bread": ["You need:", "milk", "eggs", "bread"],

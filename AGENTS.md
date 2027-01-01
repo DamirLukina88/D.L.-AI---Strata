@@ -30,7 +30,7 @@ fixes ported one by one ([docs/RAY_CHANGES.md](docs/RAY_CHANGES.md)).
   `tunables`, `errors`, `ray_phone`), keeping upstream's names and bodies. Names tests patch on `serve.server` are read
   through it at call time (`_server().NAME`, `serve/late.py`).
 - `serve/`: the Python server (OpenAI- and Anthropic-compatible API, engine supervision, vision encoder, MCP) and the
-  web app in `serve/web/` (Code tab, monitor, voice): one program in 11 classic scripts (`app-01-util.js` ... `app.js`,
+  web app in `serve/web/` (Code tab, monitor, voice): one program in 13 classic scripts (`app-01-util.js` ... `app.js`,
   loaded in that order by `index.html`; tests read them through `serve/webapp_source.py` and `tools/web_app_source.js`).
 - `tools/dl_cli.py`: Ray's agent loop and entry point. It re-exports the names of the `tools/dl_*.py` modules it was
   split into (`dl_prompt`, `dl_boundary`, `dl_engine`, `dl_context`, `dl_finish`, `dl_checkpoints`, `dl_media`,

@@ -5,6 +5,9 @@ object SpeechCleaner {
     private val LINE_END_REGEX = Regex("\\r\\n?")
     private val THINK_REGEX = Regex("(?is)<think>.*?</think>")
     private val THINK_OPEN_REGEX = Regex("(?is)<think>.*$")
+    private val PICTURE_REGEX =
+        Regex("(?im)(?:^|\\n)```(chart|mermaid)[ \\t]*\\n([\\s\\S]*?)(?:^|\\n)```[ \\t]*(?:\\n|$)")
+    private val TITLE_REGEX = Regex("\"title\"\\s*:\\s*\"([^\"\\\\]+)\"")
     private val CODE_BLOCK_REGEX = Regex("(?m)(?:^|\\n)```[^\\n`]*\\n[\\s\\S]*?(?:^|\\n)```[ \\t]*(?:\\n|$)")
     private val CODE_BLOCK_OPEN_REGEX = Regex("(?m)(?:^|\\n)```[^\\n`]*\\n[\\s\\S]*$")
     private val HEADER_REGEX = Regex("(?m)^#{1,6}\\s+")
@@ -63,7 +66,15 @@ object SpeechCleaner {
         text = text.replace(THINK_REGEX, "")
         text = text.replace(THINK_OPEN_REGEX, "")
 
-        // 2. Code blocks
+        // 2. Code blocks: a chart or diagram (the web page draws them) by its title
+        text = text.replace(PICTURE_REGEX) {
+            val title = TITLE_REGEX.find(it.groupValues[2])?.groupValues?.get(1)
+            when {
+                !it.groupValues[1].equals("chart", ignoreCase = true) -> " Here is a diagram. "
+                title != null -> " Here is a chart: $title. "
+                else -> " Here is a chart. "
+            }
+        }
         text = text.replace(CODE_BLOCK_REGEX, " [Code block omitted.] ")
         text = text.replace(CODE_BLOCK_OPEN_REGEX, " [Code block omitted.] ")
 

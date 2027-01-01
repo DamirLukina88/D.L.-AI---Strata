@@ -18,6 +18,24 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Charts and diagrams in the answers, 2027-01-01
+
+- **Charts:** Ray writes the numbers as JSON in a `chart` block; the page (`serve/web/app-12-chart.js`) draws bars, lines or a
+  ring, adds up the total itself and offers the numbers as a table and the chart as a PNG. Text that is not a valid chart
+  is shown as the code block it was before.
+- **Diagrams:** a `mermaid` block is drawn by Mermaid 11.17.2 (MIT, `serve/web/mermaid.min.js`, 3.6 MB, the file of the npm
+  package, served from this PC and loaded with the first diagram only). It runs in its strict mode, and scripts, pictures
+  and outside links are taken out of the result. A missing arrow (`A | yes | B`) and brackets in a label are repaired;
+  what still fails is shown as text.
+- **The rule for Ray** (`CHART_RULE` in `tools/dl_prompt.py`): only numbers that the user gave or a tool returned, no sums of his
+  own beside a chart, no picture where a sentence does. `DL_CHARTS=0` takes it out.
+- **Measured** on Qwen4-35B-A3B Compact with Ray's full instructions, 20 requests, one run: 10 of the 12 that wanted a picture
+  got one, and all 10 were drawn in the browser; none of the 8 others got one. The two without wanted to call a tool
+  first, which this test did not offer. Before the line about sums, one answer had a wrong total (1160 for 1410); after it,
+  4 requests had none.
+- **Read aloud** a chart is "Here is a chart" with its title, and a diagram "Here is a diagram". The Android app says so from
+  its next build on.
+
 ## Newer engine: upstream v0.2.49, 2027-01-01
 
 - **Change:** at the user's request Qwen4 runs on upstream's engine 0.1.101 as released, built for gfx1102 with

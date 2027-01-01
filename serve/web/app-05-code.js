@@ -153,7 +153,7 @@ function codeRenderCur(block) {
   const stick = codeAtBottom();
   const think = c.el.querySelector(".cs-think");
   if (c.thinking) { think.hidden = false; followText(think.querySelector(".cs-think-body"), c.thinking); }
-  c.el.querySelector(".cs-text").innerHTML = c.text ? markdown(c.text) : "";
+  c.el.querySelector(".cs-text").innerHTML = c.text ? markdown(c.text, !block) : "";
   if (stick) codeScroll(true);
 }
 function codeQueueRender() {

@@ -13,7 +13,11 @@ function cleanForSpeech(rawText, codeMode = "skip") {
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
   text = text.replace(/<think>[\s\S]*$/gi, "");
 
-  // 2. Handle fenced code blocks (```lang ... ```)
+  // 2. Handle fenced code blocks (```lang ... ```); a chart or diagram is drawn, so it is named by its title
+  text = text.replace(/(?:^|\n)```(chart|mermaid)[ \t]*\n([\s\S]*?)(?:^|\n)```[ \t]*(?:\n|$)/gi, (all, kind, body) => {
+    const title = /^chart$/i.test(kind) && body.match(/"title"\s*:\s*"([^"\\]+)"/);
+    return title ? ` Here is a chart: ${title[1]}. ` : /^chart$/i.test(kind) ? " Here is a chart. " : " Here is a diagram. ";
+  });
   text = text.replace(/(?:^|\n)```([^\n`]*)\n([\s\S]*?)(?:^|\n)```[ \t]*(?:\n|$)/g, (match, lang, code) => {
     if (codeMode === "skip") {
       return " [Code block omitted.] ";

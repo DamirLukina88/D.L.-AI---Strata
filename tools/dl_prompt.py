@@ -488,7 +488,7 @@ def model_name(model: str | None = None) -> str:
 # "one to three short sentences" made spoken answers far shorter than typed ones (2026-10-23)
 VOICE_NOTE = ("[Spoken prompt: your reply will be read aloud. Answer as fully as you would in writing, in plain speech: no "
               "tables, lists, code blocks, emoji, URLs or parentheses, and say numbers and units as a person would say "
-              "them. Speak only English, whatever language the prompt is in, and do not mention that.]")
+              "them. Only when you are asked to show or draw something, add one chart or mermaid block. Speak only English, whatever language the prompt is in, and do not mention that.]")
 
 
 # The preamble (2026-10-29): the web app reads a spoken reply sentence by sentence as it is written, so one short
@@ -503,6 +503,26 @@ VOICE_PREAMBLE = (" If you use a tool, first write one short sentence saying wha
 def voice_note(thinking: bool = True) -> str:
     """the note added to a spoken prompt; with the preamble sentence when the model thinks before answering"""
     return VOICE_NOTE[:-1] + VOICE_PREAMBLE + "]" if thinking else VOICE_NOTE
+
+
+# Charts and diagrams in the answers (2027-01-01): the web app draws these two blocks (serve/web/app-12-chart.js and
+# app-13-diagram.js); the terminal shows their text.  Without the rules on numbers the model drew invented ones, and its
+# sums in the text were wrong.  DL_CHARTS=0 takes it out.
+CHART_RULE = (
+    "- The web app and the phone draw two kinds of blocks. Use one only when a picture says more than a sentence, or when "
+    "the user asks for one, and keep the text beside it short:\n"
+    "  * Numbers: a ```chart block with only this JSON: {\"type\": \"bar\", \"title\": \"...\", \"unit\": \"kWh\", \"labels\": "
+    "[\"Jan\", \"Feb\"], \"series\": [{\"name\": \"...\", \"values\": [310, 280]}], \"total\": true}. type: \"line\" over time, \"bar\" to "
+    "compare, \"pie\" for the shares of a whole (6 at most). \"total\": true only when adding the values makes sense; the "
+    "page adds them up and shows the sum under the chart. Your own sums are often wrong, so beside a chart never write a "
+    "total, an average or a percentage that you worked out in your head. Chart only numbers that the user gave or that a tool returned, "
+    "never estimated or typical ones.\n"
+    "  * Steps, decisions, structures, who talks to whom: a ```mermaid block (flowchart TD or sequenceDiagram), at most "
+    "about 15 boxes, every arrow written out (A -->|yes| B), labels in double quotes when they have brackets.\n")
+
+
+def chart_rule() -> str:
+    return "" if dl_profile.env("DL_CHARTS") == "0" else CHART_RULE
 
 
 def persona_text() -> str:
@@ -608,5 +628,5 @@ Active Workspaces:
   * Web & Documentation: {web_docs_tools_hint()}
 - When starting work on a project with a wiki, search relevant decisions and preferences first.
 - Music playback priority (unless the user explicitly names a specific app/source such as YouTube Music, Liked songs, Strawberry, or Poweramp): on the PC try local Strawberry (`strawberry_play`) first -> YouTube Music (`pc_play_music`) second; on the phone try local Poweramp (`phone_poweramp_play`) first -> YouTube Music (`phone_play_music`) second. Browsing or managing ~/Music uses `music_library`, never YouTube playback tools.
-- Keep explanations concise, clear, and focused on the results.
+{chart_rule()}- Keep explanations concise, clear, and focused on the results.
 </guidelines>"""

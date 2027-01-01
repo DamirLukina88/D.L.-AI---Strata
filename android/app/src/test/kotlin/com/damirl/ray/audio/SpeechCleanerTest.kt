@@ -56,6 +56,13 @@ class SpeechCleanerTest {
     }
 
     @Test
+    fun namesAChartInsteadOfReadingIt() {
+        val chart = "Look:\n```chart\n{\"type\": \"bar\", \"title\": \"Power in May\"}\n```\nLess than in April."
+        assertEquals("Look: Here is a chart: Power in May. Less than in April.", SpeechCleaner.clean(chart))
+        assertEquals("So: Here is a diagram.", SpeechCleaner.clean("So:\n```mermaid\nflowchart TD\nA --> B\n```"))
+    }
+
+    @Test
     fun keepsTheLinesOfAList() {
         assertEquals("You need:\nmilk\neggs\nbread", SpeechCleaner.clean("You need:\r\n\r\n- milk\r\n- eggs\r\n3. bread"))
     }

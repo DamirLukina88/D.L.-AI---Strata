@@ -100,7 +100,15 @@ function inline(s) {
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code class="inline">${esc(codes[+i])}</code>`);
 }
-function codeBlock(lang, code) {
+function codeBlock(lang, code, open = false) {
+  if (/^chart$/i.test(lang)) {
+    if (open) return '<div class="rc rc--wait">Drawing a chart…</div>';        // the numbers are still being written
+    const figure = chartFigure(code, chartWidth());
+    if (figure) return figure;                                                // else the block itself: nothing is hidden
+  }
+  if (/^(mermaid|mmd)$/i.test(lang) && code.trim()) {
+    return open ? '<div class="rc rc--wait">Drawing a diagram…</div>' : diagramFigure(code.trim());
+  }
   return `<div class="st-code"><div class="st-code__head"><span>${esc(lang || "code")}</span>` +
     `<button class="st-btn st-btn--icon" data-code-copy aria-label="Copy code">${icon("copy")}</button></div>` +
     `<pre><code>${esc(code)}</code></pre></div>`;
@@ -168,7 +176,8 @@ function blocks(text) {
   flushPara(); flushList();
   return out.join("");
 }
-function markdown(text) {
+// writing: the text is still growing, so a block without its end is not finished yet
+function markdown(text, writing = false) {
   let html = "", rest = text;
   for (;;) {
     const m = rest.match(/(^|\n)```([^\n`]*)\n/);
@@ -176,7 +185,7 @@ function markdown(text) {
     html += blocks(rest.slice(0, m.index));
     rest = rest.slice(m.index + m[0].length);
     const end = rest.match(/(^|\n)```[ \t]*(\n|$)/);
-    if (!end) { html += codeBlock(m[2].trim(), rest); break; }         // still streaming
+    if (!end) { html += codeBlock(m[2].trim(), rest, writing); break; }         // still streaming
     html += codeBlock(m[2].trim(), rest.slice(0, end.index));
     rest = rest.slice(end.index + end[0].length);
   }
