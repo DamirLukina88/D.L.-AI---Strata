@@ -10,7 +10,7 @@ Each one works without the others.
 
 | Part | What it does |
 |---|---|
-| **Dictation** | Writes while you speak, and corrects earlier words as it hears more. Knows by itself whether you speak English, Croatian or German. Stops when you are silent. |
+| **Dictation** | Writes while you speak, and corrects earlier words as it hears more. Knows by itself whether you speak English, Croatian or German. In English, it can spell unusual names from the conversation. Stops when you are silent. |
 | **Voice** | Reads the answer aloud while it is still being written. Says "21 degrees Celsius" for "21 °C", and leaves out code and symbols. |
 | **Ray** | A little red panda who shows what is going on: he listens, thinks, speaks, works on long tasks, and falls asleep when nobody needs him. |
 

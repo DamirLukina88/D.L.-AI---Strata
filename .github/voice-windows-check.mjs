@@ -76,3 +76,15 @@ const seconds = async (text) => (await (await post('/api/speech', JSON.stringify
 const [asList, asSentence] = [await seconds('You need:\nmilk\neggs\nbread'), await seconds('You need: milk eggs bread')];
 console.log(`spoken: a list ${asList.toFixed(1)} s, the same words in one line ${asSentence.toFixed(1)} s`);
 assert.ok(asList > asSentence + 0.6, 'a list has no pauses');
+
+// A name from the conversation is spelled as it is written there.
+const named = async (conversation) => {
+  const spoken = Buffer.from(await (await post('/api/speech', JSON.stringify({ text: 'Restart the Mikrotik router, please.', voice: '', speed: 1 }))).arrayBuffer());
+  const from = new Int16Array(spoken.buffer.slice(spoken.byteOffset + 44, spoken.byteOffset + spoken.length - (spoken.length % 2)));
+  const to = new Int16Array(Math.floor((from.length * 16000) / rate) + 8000);
+  for (let i = 0; i < to.length - 8000; i++) { const at = (i * rate) / 16000, left = Math.floor(at); to[i] = from[left] * (1 - at + left) + (from[left + 1] ?? 0) * (at - left); }
+  header.writeUInt32LE(36 + to.byteLength, 4); header.writeUInt32LE(to.byteLength, 40);
+  return (await (await post(`/api/recording?language=auto&names=&conversation=${conversation}`, Buffer.concat([header, Buffer.from(to.buffer)]))).json()).text;
+};
+console.log(`names: without "${await named('')}", with the conversation "${await named('Mikrotik')}"`);
+assert.match(await named('Mikrotik'), /Mikrotik/);

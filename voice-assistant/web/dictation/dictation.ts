@@ -23,6 +23,8 @@ export interface DictationOptions {
   language: string;
   /** Unusual words to expect, separated by spaces. They help in English only. */
   names?: string;
+  /** Words of the conversation that may be names (see conversation-names.ts). */
+  conversation?: string;
   /** The id of a microphone, or nothing for the best one. */
   microphone?: string;
   /** Whether to stop by itself when the speaker is silent. */
@@ -64,6 +66,7 @@ export class Dictation {
     this.liveText = new LiveText({
       language: options.language,
       names: options.names ?? '',
+      conversation: options.conversation ?? '',
       onText: (heard) => options.onText(heard.text),
     });
   }

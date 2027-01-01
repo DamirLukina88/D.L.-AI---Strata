@@ -10,6 +10,7 @@
 import { askStrata, sampleAnswer, type AnswerEvent, type Message } from './answers.ts';
 import { Ray } from './avatar/ray.ts';
 import { ChatView, type Bubble } from './chat-view.ts';
+import { namesIn } from './dictation/conversation-names.ts';
 import { Dictation } from './dictation/dictation.ts';
 import { listMicrophones } from './dictation/microphone.ts';
 import { listenToButton, listenToKey } from './dictation/push-to-talk.ts';
@@ -92,6 +93,7 @@ function startDictation(): void {
   textBefore = box.value.trim();
   dictation = new Dictation({
     ...settings,
+    conversation: namesIn(conversation.map((message) => message.content)),
     onState: (state) => {
       microphoneButton.dataset.state = state;
       microphoneButton.setAttribute('aria-pressed', String(state === 'listening'));

@@ -24,8 +24,8 @@ const PATIENCE_MS = 10_000;
 const PATIENCE_FOR_RECORDING_MS = 60_000;
 
 export class LiveText {
-  private readonly language: string;
-  private readonly names: string;
+  /** What the recognizer should know: the language, and names to expect. */
+  private readonly wishes: { language: string; names: string; conversation: string };
   private readonly onText: (heard: Heard) => void;
 
   /** The dictation's id on the server. Empty until the server is ready. */
@@ -41,16 +41,16 @@ export class LiveText {
   private finished = false;
   private cancelled = false;
 
-  constructor(options: { language: string; names: string; onText: (heard: Heard) => void }) {
-    this.language = options.language;
-    this.names = options.names;
-    this.onText = options.onText;
+  constructor(options: { language: string; names: string; conversation: string; onText: (heard: Heard) => void }) {
+    const { language, names, conversation, onText } = options;
+    this.wishes = { language, names, conversation };
+    this.onText = onText;
   }
 
   /** Gets the server ready. Sound that comes in meanwhile is kept and sent afterwards: no word is lost. */
   start(): void {
     this.request = this.attempt(async () => {
-      const answer = await post('/api/dictation', JSON.stringify({ language: this.language, names: this.names }), PATIENCE_MS);
+      const answer = await post('/api/dictation', JSON.stringify(this.wishes), PATIENCE_MS);
       this.id = answer.id;
       return null;
     });
@@ -111,7 +111,7 @@ export class LiveText {
 
   /** The safety net: everything that was said, in one request. An error here is a real one, and the user sees it. */
   private sendRecording(): Promise<Heard> {
-    const options = new URLSearchParams({ language: this.language, names: this.names });
+    const options = new URLSearchParams(this.wishes);
     return post(`/api/recording?${options}`, toWav(to16Bit(this.recording)), PATIENCE_FOR_RECORDING_MS);
   }
 }

@@ -23,7 +23,7 @@ import { askStrata, readLine } from '../web/answers.ts';
 
 /** Speaks the recognizer's language: a length, then sound. It "hears" how many bytes it has got so far. */
 const RECOGNIZER = `#!${process.execPath}
-const [folder, language, source] = process.argv.slice(2);
+const [folder, language, source, names, conversation] = process.argv.slice(2);
 if (language === 'list') { console.log('en de'); process.exit(); }
 const answer = (text) => console.log(JSON.stringify({ language: language === 'auto' ? 'en' : language, text, heard: '' }));
 let data = Buffer.alloc(0), heard = 0;
@@ -38,7 +38,7 @@ process.stdin.on('data', (piece) => {
     if (!size) process.exit();
   }
 });
-process.stdin.on('end', () => source === 'recording' && answer('recording of ' + data.length));
+process.stdin.on('end', () => source === 'recording' && answer('recording of ' + data.length + (conversation ? ', names ' + names + ' + ' + conversation : '')));
 `;
 
 /** "Speaks" by sending its options and the text back instead of sound. */
@@ -135,6 +135,12 @@ test('a third dictation ends the oldest one', withPrograms, async () => {
 test('a whole recording is written down in one go', withPrograms, async () => {
   const heard = await (await post('/api/recording?language=auto', new Uint8Array(50))).json();
   assert.equal(heard.text, 'recording of 50');
+});
+
+test('names from the settings and from the conversation reach the recognizer as plain words', withPrograms, async () => {
+  const names = new URLSearchParams({ language: 'en', names: 'ROCm', conversation: 'Jellyfin; --help' });
+  const heard = await (await post(`/api/recording?${names}`, new Uint8Array(50))).json();
+  assert.equal(heard.text, 'recording of 50, names ROCm + Jellyfin help');
 });
 
 test('a recording may be a little longer than a minute, because clocks can be late', withPrograms, async () => {

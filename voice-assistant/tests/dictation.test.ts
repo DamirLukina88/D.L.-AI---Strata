@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import { namesIn } from '../web/dictation/conversation-names.ts';
 import { TapOrHold } from '../web/dictation/push-to-talk.ts';
 import { SilenceDetector } from '../web/dictation/silence.ts';
 import { RateConverter, to16Bit, toWav } from '../web/dictation/sound.ts';
@@ -81,4 +82,11 @@ test('sound becomes a WAV file, and too loud sound is limited', async () => {
   assert.equal(file.toString('latin1', 0, 4) + file.toString('latin1', 8, 12), 'RIFFWAVE');
   assert.equal(file.readUInt32LE(24), 16_000);
   assert.equal(file.readUInt32LE(40), 8);
+});
+
+test('words that may be names are found in the newest messages', () => {
+  assert.equal(namesIn(['The film is on Jellyfin, or ask Mikrotik. Then we go to Graz.']), 'Jellyfin Mikrotik Graz');
+  assert.equal(namesIn(['Turn it off. Please open SolidCraft and my_Folder2 or the PC.']), 'SolidCraft');
+  assert.equal(namesIn(['we use Hyprland', 'is Hyprland or Jellyfin on']), 'Hyprland Jellyfin'); // each one once
+  assert.equal(namesIn(['in Tuchlauben', ...Array(12).fill('nothing')]), ''); // too long ago
 });

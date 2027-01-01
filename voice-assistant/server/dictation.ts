@@ -58,8 +58,8 @@ export class LiveDictation {
   private last: Promise<unknown> = Promise.resolve();
 
   /** Use `startDictation`, which also waits until the models are loaded. */
-  constructor(settings: Settings, language: string, names: string) {
-    this.program = startRecognizer(settings, language, 'live', names);
+  constructor(settings: Settings, wishes: Wishes) {
+    this.program = startRecognizer(settings, wishes, 'live');
     this.program.stdin.on('error', () => {}); // it stopped while we were writing: reading the answer reports that
     this.lines = createInterface({ input: this.program.stdout })[Symbol.asyncIterator]();
     this.waitAgain();
@@ -111,9 +111,19 @@ export class LiveDictation {
   }
 }
 
-/** Starts a dictation. `language` is a code such as "en", or "auto". `names` are unusual words to expect. */
-export async function startDictation(settings: Settings, language: string, names: string): Promise<LiveDictation> {
-  const dictation = new LiveDictation(settings, checkLanguage(language), checkNames(names));
+/** How something should be written down. */
+export interface Wishes {
+  /** A code such as "en", or "auto". */
+  language: string;
+  /** Unusual words to expect. */
+  names: string;
+  /** Words of the conversation that may be names. The recognizer keeps those that are in no dictionary. */
+  conversation: string;
+}
+
+/** Starts a dictation. */
+export async function startDictation(settings: Settings, wishes: Wishes): Promise<LiveDictation> {
+  const dictation = new LiveDictation(settings, wishes);
   running.set(dictation.id, dictation);
   const tooMany = [...running.values()].slice(0, -MOST_DICTATIONS);
   for (const old of tooMany) old.close();
@@ -129,10 +139,8 @@ export function findDictation(id: string): LiveDictation {
 }
 
 /** A finished recording (a WAV file), and how it should be written down. */
-export interface Recording {
+export interface Recording extends Wishes {
   sound: Buffer;
-  language: string;
-  names: string;
 }
 
 /**
@@ -140,13 +148,12 @@ export interface Recording {
  * nobody is waiting for it any more.
  */
 export async function writeRecording(settings: Settings, recording: Recording, gone: AbortSignal): Promise<Heard> {
-  const { sound, language, names } = recording;
-  const program = startRecognizer(settings, checkLanguage(language), 'recording', checkNames(names));
+  const program = startRecognizer(settings, recording, 'recording');
   const patience = setTimeout(() => program.kill(), PATIENCE_FOR_RECORDING_MS);
   gone.addEventListener('abort', () => program.kill());
   try {
     program.stdin.on('error', () => {});
-    program.stdin.end(sound);
+    program.stdin.end(recording.sound);
     let answer = '';
     for await (const piece of program.stdout.setEncoding('utf8')) answer += piece;
     if (!answer) throw new WebError(422, 'The recording could not be written down.');
@@ -184,11 +191,13 @@ export async function checkDictation(settings: Settings): Promise<{ dictation: D
 }
 
 /** Starts the recognizer program. */
-function startRecognizer(settings: Settings, language: string, source: string, names: string) {
+function startRecognizer(settings: Settings, wishes: Wishes, source: string) {
   if (!canRun(settings.recognizer)) {
     throw new WebError(503, 'Dictation is not installed yet. Run the installer first (see README.md).');
   }
-  const program = spawn(settings.recognizer, [settings.models, language, source, names], { env: EMPTY_ENVIRONMENT });
+  const words = [checkNames(wishes.names), checkNames(wishes.conversation)];
+  const options = [settings.models, checkLanguage(wishes.language), source, ...words];
+  const program = spawn(settings.recognizer, options, { env: EMPTY_ENVIRONMENT });
   program.stderr.setEncoding('utf8').on('data', (problem) => console.error(`recognizer: ${problem.trim()}`));
   program.on('error', (problem) => console.error(`recognizer: ${problem.message}`));
   return program;
@@ -202,5 +211,5 @@ function checkLanguage(language: string): string {
 
 /** Names are plain words. Everything else is turned into spaces, and the list is kept short. */
 function checkNames(names: string): string {
-  return names.replace(/[^\p{Letter}\p{Number}]+/gu, ' ').trim().slice(0, 500);
+  return names.replace(/[^\p{Letter}\p{Number}]+/gu, ' ').trim().slice(0, 1000);
 }
