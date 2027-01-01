@@ -1,7 +1,8 @@
 // The dictation in a real Firefox with its built-in imitation of a microphone, which hums one tone. The recognizer is played by this
 // script: it collects the sound that the page sends, so that we can see whether it is complete and has the right speed.
 import { pathToFileURL } from 'node:url'; import { join } from 'node:path'; import assert from 'node:assert/strict';
-const name = process.argv[3] ?? 'firefox'; const browserType = (await import('playwright'))[name];
+// the folder of the demo, the browser, and what we expect: "sound", or "no speaker" when the computer has none
+const name = process.argv[3] ?? 'firefox'; const expected = process.argv[4] ?? 'sound'; const browserType = (await import('playwright'))[name];
 const load = (file) => import(pathToFileURL(join(process.argv[2], file)));
 const { createVoiceServer } = await load('server/main.ts'); const { readSettings } = await load('server/settings.ts');
 const server = createVoiceServer(readSettings({})); await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
@@ -20,8 +21,14 @@ await page.addInitScript(() => {
   localStorage.setItem('voice-assistant-settings', JSON.stringify({ stopOnSilence: false, sendAutomatically: false, language: 'en' }));
 });
 await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForTimeout(1500);
-await page.click('#microphone'); await page.waitForFunction(() => document.querySelector('#status').textContent === 'Listening…', null, { timeout: 8000 }).catch(() => console.log('It does not listen.'));
+await page.click('#microphone'); await page.waitForFunction(() => document.querySelector('#status').textContent === 'Listening…', null, { timeout: 11000 }).catch(() => console.log('It does not listen.'));
 await page.waitForTimeout(500); console.log((await page.evaluate(() => window.steps)).join('\n'), '\nnow:', await page.evaluate(() => window.contexts.map((c) => `${c.sampleRate} ${c.state}`)), 'status', await page.textContent('#status'), errors);
+if (expected === 'no speaker') {
+  const state = await page.getAttribute('#microphone', 'data-state'); const status = await page.textContent('#status');
+  console.log(`${name} ${browser.version()} without a loudspeaker: state ${state}, status "${status}", errors ${JSON.stringify(errors)}`);
+  assert.equal(state, 'finished', 'it waits for ever'); assert.match(status, /loudspeaker/); assert.deepEqual(errors, []);
+  await browser.close(); process.exit(0);
+}
 await page.waitForTimeout(5000); await page.click('#microphone'); await page.waitForTimeout(1500);
 const all = Buffer.concat(sound); const samples = new Int16Array(all.buffer.slice(all.byteOffset, all.byteOffset + all.length)); const seconds = samples.length / 16000;
 let crossings = 0, loudest = 0; for (let n = 1; n < samples.length; n++) { if (samples[n - 1] < 0 && samples[n] >= 0) crossings++; loudest = Math.max(loudest, Math.abs(samples[n])); }

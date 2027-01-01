@@ -26,8 +26,8 @@ export function to16Bit(pieces: Float32Array[]): ArrayBuffer {
 /**
  * Changes the sound of a microphone to the 16,000 samples per second that the recognizer wants, piece by piece.
  *
- * Only Firefox needs this, the other browsers do it themselves (see dictation.ts). Simply taking every third sample of
- * 48,000 would be wrong. Tones that are too high for 16,000 samples do not disappear that way: they come back as lower
+ * Only older versions of Firefox need this, other browsers do it themselves (see dictation.ts). Simply taking every third
+ * sample of 48,000 would be wrong. Tones that are too high for 16,000 samples do not disappear that way: they come back as lower
  * tones that nobody has made. So every new sample is a mean of the samples around it, with weights that keep speech and
  * hold back those high tones. This is called a "windowed sinc" filter.
  */

@@ -41,6 +41,12 @@ export interface DictationOptions {
 /** A dictation ends after a minute, so that a forgotten microphone does not listen all day. */
 const LONGEST_MS = 60_000;
 
+/** The browser may take this long to switch its sound on. A wireless headset can need some seconds. */
+const SOUND_PATIENCE_MS = 8000;
+
+/** The browser has not switched its sound on. */
+class SoundIsOff extends Error {}
+
 export class Dictation {
   private readonly options: DictationOptions;
   private readonly liveText: LiveText;
@@ -153,9 +159,9 @@ export class Dictation {
     try {
       source = this.audio!.createMediaStreamSource(microphone);
     } catch {
-      // Firefox refuses a microphone with another number of samples per second than we have asked for, and nearly all
-      // have another (https://bugzilla.mozilla.org/show_bug.cgi?id=1674892). So we take its sound as it is, and change
-      // it ourselves.
+      // Older versions of Firefox refuse a microphone with another number of samples per second than we have asked for,
+      // and nearly all have another (https://bugzilla.mozilla.org/show_bug.cgi?id=1674892). So we take its sound as it
+      // is, and change it ourselves.
       await this.openAudio();
       const converter = new RateConverter(this.audio!.sampleRate);
       convert = (sound) => converter.convert(sound);
@@ -164,7 +170,11 @@ export class Dictation {
     const tap = new AudioWorkletNode(this.audio!, 'sound-tap', { numberOfOutputs: 0 });
     tap.port.onmessage = (message: MessageEvent<Float32Array>) => this.liveText.hear(convert(message.data));
     source.connect(tap);
-    await this.audio!.resume(); // some browsers begin with the sound switched off
+
+    // Some browsers begin with the sound switched off. On a computer without any loudspeaker, Firefox never switches it
+    // on, not even for a microphone. We would wait for ever.
+    const tooLate = new Promise<never>((_, reject) => setTimeout(() => reject(new SoundIsOff()), SOUND_PATIENCE_MS));
+    await Promise.race([this.audio!.resume(), tooLate]);
   }
 
   /** The microphone could not be opened. */
@@ -174,6 +184,9 @@ export class Dictation {
     const name = error instanceof Error ? error.name : '';
     if (name === 'NotAllowedError') {
       this.options.onProblem('not-allowed', 'The microphone is blocked. Allow it in the browser and try again.');
+    } else if (error instanceof SoundIsOff) {
+      const hint = 'Firefox needs a loudspeaker or headphones for that, even to listen.';
+      this.options.onProblem('no-sound', `The browser does not switch its sound on. ${hint}`);
     } else {
       this.options.onProblem('no-microphone', 'No microphone could be opened. Is one connected?');
     }

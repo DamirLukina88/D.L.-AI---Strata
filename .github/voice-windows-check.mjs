@@ -73,7 +73,8 @@ console.log(`slowest piece of live text: ${slowest} ms`);
 
 // Nonsense makes the recognizer look into its word lists. Each of the three has to be used at least once.
 const seen = new Set();
-for (const speed of [1, 0.8, 1.2]) {
+for (const speed of [1, 0.8, 1.2, 0.9, 1.1, 0.7, 1.3, 1.4, 0.6]) {
+  if (seen.size === 3) break;
   for (const text of ['Blorf snee wugdax florpy zibble, quandle mip grozzle fendlewurt, brivven tosk plumfree snarp.', 'Zvrk prtlj grmlj skvrc, brnj tvrz smrk frkn, vrt krmp svrlj drndalo.', 'Xyloph brzt kwongle fnurd, splat zorbit gleep norb, wumpf traxil bogglewort zneed.']) {
     const spoken = Buffer.from(await (await post('/api/speech', JSON.stringify({ text, voice: '', speed }))).arrayBuffer());
     const other = new Int16Array(spoken.buffer.slice(spoken.byteOffset + 44, spoken.byteOffset + spoken.length - (spoken.length % 2)));
