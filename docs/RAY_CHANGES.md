@@ -18,6 +18,26 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Newer engine: upstream v0.2.49, 2027-01-01
+
+- **Change:** at the user's request Qwen4 runs on upstream's engine 0.1.101 as released, built for gfx1102 with
+  `-DSTRATA_GEOMETRY=q4_lite`. It contains this fork's fix for short chats beside a long one (upstream commit `64b74b56d`),
+  so no engine with changes of our own is needed any more.
+- **`STRATA_HC_Q8=1` is set:** upstream turned it off for RDNA3 in 0.2.48 (#8345). On this RX 7600 XT, seven requests like
+  Ray's, two rounds: 0.1.99 with the fix 67.4 tok/s, 0.1.101 with the switch 67.4 and the same answers (14 of 14, word
+  for word), without it 64.4. Prompts of 16K and 60K 2.7 % faster (without the switch), agent cache hit 67.2 %, pictures right.
+- **Way back:** `ray-engine fixed` (0.1.99 with our fix); `ray-engine official` switches forward again.
+
+## Server fixes of upstream 0.2.49, 2027-01-01
+
+Most of the release is for other models. Ported, with upstream's tests:
+
+- **The end of the thinking** (#12756): when the thinking had the start of a tool call in it, the real `</think>` after it could
+  be missed, and the answer stayed in the thinking.
+- **Numbers that are not JSON** (#11144): NaN or 1e999 inside a list or object of a tool call stays text.
+- **Numbered lists** (#11203, in this page's own code): with blank lines between the items, every item showed "1."; the list
+  goes on counting now, also when the model writes "1." each time.
+
 ## Dictation knows the conversation's names, 2027-01-01
 
 - **Change:** the web app sends the capitalised words of the newest messages with a dictation (to this server only). Of

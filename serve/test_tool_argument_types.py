@@ -39,6 +39,17 @@ class ToolArgumentTypes(unittest.TestCase):
                         self.assertIs(type(decoded["p"]), type(expected))
                         self.assertEqual([e.call.id for e in events if e.kind == "tool_start"], [calls[0].id])
 
+    def test_a_number_that_is_not_json_inside_a_list_or_object_stays_text(self):
+        """#11144: json.loads and lenient_json read NaN, Infinity and 1e999 at any depth; written back they are not JSON."""
+        for declared, value in (("array", "[NaN]"), ("array", "[1, [-Infinity]]"), ("object", '{"x": 1e999}'), ("object", '{"x": -Infinity}'),
+                                (None, "[Infinity]"), ("array", "[NaN,]"), ("object", "{'x': 1e999}")):       # the last two: lenient_json
+            with self.subTest(declared=declared, value=value):
+                self.check_value(declared, value, value)
+        for declared, value in (("array", "[NaN]"), ("object", '{"x": 1e999}')):        # a JSON string of itself
+            with self.subTest(declared=declared, value=value, quoted=True):
+                self.check_value(declared, json.dumps(value), value)
+        self.check_value("array", '[1.5, 1e3, "NaN"]', [1.5, 1000.0, "NaN"])
+
     def test_booleans(self):
         for value, expected in (("False", False), ("false", False), ("FALSE", False), ("True", True),
                                 ("TRUE", True), ("true", True), ("  False\t", False), ("maybe", "maybe"),

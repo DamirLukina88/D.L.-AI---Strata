@@ -107,7 +107,7 @@ function codeBlock(lang, code) {
 }
 function blocks(text) {
   const out = [], lines = text.split("\n");
-  let para = [], list = null;
+  let para = [], list = null, shown = 0;      // shown: the number of the last list's last item, when only blank lines came since
   const flushPara = () => {
     if (!para.length) return;
     // CommonMark / GFM soft breaks: single newlines become spaces; two spaces or backslash at line end produce hard breaks (#3818)
@@ -121,11 +121,21 @@ function blocks(text) {
     out.push(`<p>${parts.join("")}</p>`);
     para = [];
   };
-  const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; };
+  const flushList = () => {
+    if (list) {
+      out.push(`<${list.tag}${list.tag === "ol" && list.start !== 1 ? ` start="${list.start}"` : ""}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`);
+    }
+    list = null;
+    shown = 0;
+  };
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     let m;
-    if (!l.trim()) { flushPara(); flushList(); continue; }
+    if (!l.trim()) {
+      flushPara();
+      if (list) { const last = list.tag === "ol" ? list.start + list.items.length - 1 : 0; flushList(); shown = last; }
+      continue;
+    }
     if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flushPara(); flushList(); out.push(`<${m[1].length <= 2 ? "h3" : "h4"}>${inline(m[2])}</${m[1].length <= 2 ? "h3" : "h4"}>`); continue; }
     if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(l)) { flushPara(); flushList(); out.push("<hr>"); continue; }
     if ((m = l.match(/^>\s?(.*)$/))) { flushPara(); flushList(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
@@ -142,7 +152,12 @@ function blocks(text) {
     if ((m = l.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/))) {
       flushPara();
       const tag = m[1] ? "ol" : "ul";
-      if (!list || list.tag !== tag) { flushList(); list = {tag, items: []}; }
+      // a list with blank lines between its items goes on counting, also when the model writes "1." every time (#11203)
+      if (!list || list.tag !== tag) {
+        const n = Number(m[1]), start = n === 1 && shown ? shown + 1 : n || 1;
+        flushList();
+        list = {tag, items: [], start};
+      }
       list.items.push(m[2]);
       continue;
     }

@@ -2033,7 +2033,12 @@ class Service:
                                 piece = detok.push(t)
                                 tail = (tail + piece)[-2:]
                                 if think_end_special_id is not None:
-                                    evs = cut(parser.feed_token(piece, is_special=(t == think_end_special_id)))
+                                    is_sp = t == think_end_special_id
+                                    if is_sp and piece != THINK_END and piece.endswith(THINK_END):       # #12756: text held by the detokenizer comes with it
+                                        evs = cut(parser.feed_token(piece[:-len(THINK_END)])
+                                                  + parser.feed_token(THINK_END, is_special=True))
+                                    else:
+                                        evs = cut(parser.feed_token(piece, is_special=is_sp))
                                 else:
                                     evs = cut(parser.feed(piece))
                                 self._note(n, evs, st, rate)
