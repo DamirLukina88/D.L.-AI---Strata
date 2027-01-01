@@ -44,7 +44,12 @@ function addTo(pieces: string[], sentence: string, longest: number): void {
 /** Cuts one very long sentence at its commas and dashes. A part that is still too long is cut between words. */
 function splitSentence(sentence: string, longest: number): string[] {
   const parts = sentence.split(/(?<=[,:\-–—])\s+/);
-  return fill(parts, longest, (part) => fill(part.split(/\s+/), longest, (word) => [word]));
+  return fill(parts, longest, (part) => fill(part.split(/\s+/), longest, (word) => cutWord(word, longest)));
+}
+
+/** Cuts something that has no gap at all, such as a very long number, or Chinese text. */
+function cutWord(word: string, longest: number): string[] {
+  return word.match(new RegExp(`.{1,${longest}}`, 'gsu')) ?? [];
 }
 
 /** Puts parts together until a piece is full. `cut` divides a part that is too long all by itself. */

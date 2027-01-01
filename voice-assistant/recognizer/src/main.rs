@@ -86,7 +86,7 @@ fn write_recording(models: &mut Models, language: &str, sound: &[f32]) -> Result
 
     let language = if language == "auto" {
         let by_sound = language::by_sound(models, sound, models.first_language(), &mut heard)?;
-        language::by_words(models, sound, by_sound, &mut heard)?
+        language::by_words(models, sound, by_sound, &mut heard)?.unwrap_or(by_sound)
     } else {
         models.installed_language(language)?
     };

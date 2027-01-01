@@ -17,9 +17,29 @@ test('symbols and units become words', () => {
   assert.equal(cleanForSpeech('~5 parts cost $3.50'), 'about 5 parts cost 3.50 dollars');
 });
 
+test('numbers are never read wrong', () => {
+  const spoken: Array<[written: string, heard: string]> = [
+    ['$1,299.99, or $5 million', '1,299.99 dollars, or 5 million dollars'],
+    ['$1.5M and $20k', '1.5 million dollars and 20 thousand dollars'],
+    ['It is −5 °C.', 'It is minus 5 degrees Celsius.'],
+    ['Wait 10–15 minutes.', 'Wait 10 to 15 minutes.'],
+    ['Add 3/4 cup.', 'Add 3 slash 4 cup.'],
+    ['2 * 3 * 4 = 24', '2 times 3 times 4 equals 24'],
+    ['$2 + 3 = 5$', '2 plus 3 equals 5'],
+    ['<5 ms in >90% of cases', 'less than 5 ms in more than 90 percent of cases'],
+  ];
+  for (const [written, heard] of spoken) assert.equal(cleanForSpeech(written), heard);
+});
+
+test('names with lines in them, and brackets that are no HTML, stay readable', () => {
+  assert.equal(cleanForSpeech('turn_on_light is _very_ __good__'), 'turn on light is very good');
+  assert.equal(cleanForSpeech('A Vec<u8> is <b>fast</b>'), 'A Vec u8 is fast');
+});
+
 test('code and private thoughts are left out, finished or not', () => {
   assert.equal(cleanForSpeech('Try this:\n```js\nlet a = 1;\n```\nDone.'), 'Try this: [Code block omitted.] Done.');
   assert.equal(cleanForSpeech('Try this:\n```js\nlet a'), 'Try this: [Code block omitted.]');
+  assert.equal(cleanForSpeech('Try:\r\n```js\r\nlet a;\r\n```\r\nDone.'), 'Try: [Code block omitted.] Done.');
   assert.equal(cleanForSpeech('<think>hmm</think>Yes.'), 'Yes.');
   assert.equal(cleanForSpeech('<think>still thinking'), '');
 });
@@ -34,8 +54,10 @@ test('a long text is cut at sentences, and nothing is lost', () => {
 test('an endless sentence is cut at commas, then between words', () => {
   const text = `First part, ${'word '.repeat(40)}end`;
   const pieces = splitForSpeech(text, 60);
+  assert.equal(pieces[0], 'First part,');
   assert.ok(pieces.every((piece) => piece.length <= 60));
   assert.equal(pieces.join(' '), text);
+  assert.deepEqual(splitForSpeech('7'.repeat(130), 60).map((piece) => piece.length), [60, 60, 10]); // no gap at all
 });
 
 /** A sentence stream with a clock we can turn, and a list of what it did. */
@@ -65,6 +87,16 @@ test('short sentences are spoken together, abbreviations do not end one', () => 
   const { done, sentences } = stream();
   sentences.add('Sure! Done. Use a light colour, e.g. warm white at 3.5 W per bulb. And');
   assert.deepEqual(done, ['Sure! Done. Use a light colour, e.g. warm white at 3.5 W per bulb.']);
+});
+
+test('thoughts stay private, and the number of a list is no sentence', () => {
+  const { done, sentences } = stream();
+  sentences.add('<think>A first long thought that is private. A second long thought that is private.</think>');
+  sentences.add('It is ten. ');
+  sentences.add('You need these things for it:\n1. Milk and butter. 2. Flour. ');
+  sentences.end();
+  const heard = ['It is ten.', 'You need these things for it:\nMilk and butter.', 'Flour.'];
+  assert.deepEqual(done.map(cleanForSpeech), heard);
 });
 
 test('of a note before a tool, only the first sentence is spoken', () => {

@@ -34,6 +34,8 @@ const settingsForm = find<HTMLFormElement>('#settings');
 const settings = loadSettings();
 const conversation: Message[] = [];
 let strataIsThere = false;
+/** After a real answer there are no made-up ones any more, even if Strata is closed: that could not be told apart. */
+let strataHasAnswered = false;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Voice and Ray
@@ -55,6 +57,7 @@ const player = new VoicePlayer(() => settings, {
 });
 
 const chat = new ChatView(find('#messages'), (text) => {
+  player.unlock();
   player.speak(text);
   showStopButton();
 });
@@ -66,7 +69,8 @@ let sleepTimer: ReturnType<typeof setTimeout> | undefined;
 function somethingHappened(): void {
   clearTimeout(sleepTimer);
   sleepTimer = setTimeout(() => {
-    if (settings.showRay && !answering && !player.speaking && !dictation?.active) ray.sleep();
+    if (answering || player.speaking || dictation?.active) return somethingHappened(); // not yet: wait again
+    if (settings.showRay) ray.sleep();
   }, SLEEPY_AFTER_MS);
 }
 
@@ -79,8 +83,9 @@ let dictation: Dictation | null = null;
 let textBefore = '';
 
 function startDictation(): void {
-  if (dictation?.active) return;
+  if (dictation?.active || microphoneButton.disabled) return;
   player.unlock(); // this is a click or a key: from now on the browser lets us play sound
+  keepQuestion();
   player.stop(); // otherwise the microphone would hear Ray's own voice
   somethingHappened();
 
@@ -98,8 +103,8 @@ function startDictation(): void {
     onFinished: ({ text }) => {
       showDictated(text);
       void showMicrophones(); // the browser tells us their names now
-      if (text && settings.sendAutomatically) return void ask(true);
       questionWasSpoken = Boolean(text);
+      if (text && settings.sendAutomatically) return void ask(true);
       if (!text) statusLine.textContent = 'I did not hear anything.';
       ray.leave();
     },
@@ -134,10 +139,33 @@ listenToKey('F9', talk);
 /** Exists while an answer is being written. Aborting it stops the answer. */
 let answering: AbortController | null = null;
 
+/** Whether the question in the box is sent by itself as soon as the current answer is complete. */
+let sendWhenAnswered = false;
+
+/** The question stays in the box after all: the user changes it, adds to it, or wants everything to stop. */
+function keepQuestion(): void {
+  if (sendWhenAnswered) statusLine.textContent = '';
+  sendWhenAnswered = false;
+}
+
+/** The "Send" button. A dictation that is still running is finished first, so that the question is complete. */
+async function send(): Promise<void> {
+  player.unlock();
+  if (dictation?.active && !(await dictation.stop())) return; // it did not work, and the status line says why
+  await ask(questionWasSpoken);
+}
+
 /** Sends the text in the box. A spoken question gets a spoken answer, if the user wants that. */
 async function ask(spokenQuestion: boolean): Promise<void> {
+  sendWhenAnswered = false;
   const question = box.value.trim();
-  if (!question || answering) return;
+  if (!question) return;
+  if (answering) {
+    sendWhenAnswered = true;
+    questionWasSpoken = spokenQuestion;
+    statusLine.textContent = 'This question is sent when the answer is complete.';
+    return;
+  }
   box.value = '';
   fitBox();
   questionWasSpoken = false;
@@ -148,25 +176,34 @@ async function ask(spokenQuestion: boolean): Promise<void> {
   conversation.push({ role: 'user', content: question });
   chat.add('user').show(question);
   answering = new AbortController();
+  chat.busy = true;
   showStopButton();
 
   const speakAnswer = spokenQuestion && settings.speakAnswers;
   const spoken = speakAnswer ? new SpokenAnswer(player) : null;
   ray.taskStarts(question);
-  const answer = strataIsThere
-    ? askStrata(conversation, { spoken: speakAnswer, onlyEnglish: settings.onlyEnglish }, answering.signal)
-    : sampleAnswer(answering.signal);
   try {
+    const answer = (await findStrata()) || strataHasAnswered
+      ? askStrata(conversation, { spoken: speakAnswer, onlyEnglish: settings.onlyEnglish }, answering.signal)
+      : sampleAnswer(answering.signal);
     const text = await follow(answer, spoken);
+    // a model can use up all of its time with thinking
+    if (!text.trim()) throw new Error('The model has not written an answer. Please ask again.');
     conversation.push({ role: 'assistant', content: text });
+    strataHasAnswered ||= strataIsThere;
     spoken?.end();
   } catch (problem) {
     spoken?.cancel();
     conversation.pop(); // a question without an answer would confuse the model next time
-    if (!answering.signal.aborted) chat.addNote(problem instanceof Error ? problem.message : String(problem), 'error');
+    if (!answering.signal.aborted) {
+      chat.addNote(problem instanceof Error ? problem.message : String(problem), 'error');
+      strataIsThere = false; // perhaps it has been closed: look again before the next question
+    }
   }
   answering = null;
+  chat.busy = false;
   showStopButton();
+  if (sendWhenAnswered) return ask(questionWasSpoken);
   if (!player.speaking) ray.leave();
 }
 
@@ -207,6 +244,7 @@ async function follow(answer: AsyncGenerator<AnswerEvent>, spoken: SpokenAnswer 
 
 /** Stops the answer, the voice and the dictation. */
 function stopEverything(): void {
+  keepQuestion();
   answering?.abort();
   player.stop();
   if (dictation?.active) {
@@ -226,8 +264,7 @@ function showStopButton(): void {
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
-  player.unlock();
-  void ask(questionWasSpoken);
+  void send();
 });
 box.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
@@ -236,11 +273,16 @@ box.addEventListener('keydown', (event) => {
 });
 box.addEventListener('input', () => {
   fitBox();
+  keepQuestion();
   somethingHappened();
-  if (!box.value) questionWasSpoken = false;
+  // The box is empty, or a first new letter has replaced everything: this is not the spoken question any more.
+  if (box.value.length <= 1) questionWasSpoken = false;
 });
 stopButton.addEventListener('click', stopEverything);
-document.addEventListener('keydown', (event) => event.key === 'Escape' && stopEverything());
+document.addEventListener('keydown', (event) => {
+  // In the settings, Escape only closes a list.
+  if (event.key === 'Escape' && !settingsForm.contains(event.target as Node)) stopEverything();
+});
 
 /** Lets the text box grow with its text. */
 function fitBox(): void {
@@ -250,7 +292,7 @@ function fitBox(): void {
 }
 
 connectForm(settingsForm, settings, () => {
-  if (!settings.showRay) ray.leave();
+  if (!settings.showRay) ray.vanish();
 });
 
 /** Fills a list in the settings. */
@@ -262,27 +304,45 @@ function fillList(name: string, choices: Array<[value: string, text: string]>): 
 async function showMicrophones(): Promise<void> {
   const microphones = await listMicrophones().catch(() => []);
   const named = microphones.filter((microphone) => microphone.label);
-  fillList('microphone', [['', 'Best one'], ...named.map(({ deviceId, label }): [string, string] => [deviceId, label])]);
+  const choices: Array<[string, string]> = [['', 'Best one']];
+  // The chosen one can be unplugged, or its name still hidden. It stays chosen, so it should be in the list.
+  const isListed = named.some((microphone) => microphone.deviceId === settings.microphone);
+  if (settings.microphone && !isListed) choices.push([settings.microphone, 'The one you have chosen']);
+  fillList('microphone', [...choices, ...named.map(({ deviceId, label }): [string, string] => [deviceId, label])]);
   showSettings(settingsForm, settings);
+}
+
+/** Whether Strata can answer. As long as it could not, we look again before each question: it may be running by now. */
+async function findStrata(): Promise<boolean> {
+  if (!strataIsThere) await showWhatWorks();
+  return strataIsThere;
 }
 
 /** Asks the server what works on this computer, and shows it. */
 async function showWhatWorks(): Promise<void> {
-  const works: { languages: string[]; voices: string[]; voice: string; strata: string } =
+  const works: { dictation: string; languages: string[]; voices: string[]; voice: string; strata: string } =
     await (await fetch('/api/status')).json();
   strataIsThere = works.strata === 'ready';
 
   const nameOf = new Intl.DisplayNames(['en'], { type: 'language' });
   fillList('language', works.languages.map((code) => [code, code === 'auto' ? 'Automatic' : (nameOf.of(code) ?? code)]));
   fillList('voice', [['', `Standard (${works.voice})`], ...works.voices.map((name): [string, string] => [name, name])]);
+  // Something that was chosen earlier can be gone by now.
+  const isGone = (choice: string, choices: string[]) => choices.length > 0 && !choices.includes(choice);
+  if (isGone(settings.language, works.languages)) settings.language = works.languages[0]!;
+  if (isGone(settings.voice, works.voices)) settings.voice = '';
   await showMicrophones();
 
   microphoneButton.disabled = works.languages.length === 0;
   const missing = [
-    !works.languages.length && 'Dictation is not installed.',
+    works.dictation === 'not installed' && 'Dictation is not installed.',
+    works.dictation === 'cannot start' &&
+      'Dictation is installed, but it does not start. Perhaps a virus scanner has blocked it: see the README.',
     !works.voices.length && 'No voice is installed.',
-    works.strata === 'not found' && 'No Strata server found: every question gets a sample answer.',
-    works.strata === 'wrong key' && 'Strata wants an API key (STRATA_API_KEY): until then, every question gets a sample answer.',
+    works.strata === 'not found' && 'No Strata server found.',
+    works.strata === 'no model' && 'Strata is running, but no model is loaded.',
+    works.strata === 'wrong key' && 'Strata wants its API key (see STRATA_API_KEY in the README).',
+    !strataIsThere && !strataHasAnswered && 'Until Strata can answer, every question gets a made-up sample answer.',
   ];
   find('#missing').textContent = missing.filter(Boolean).join(' ');
 }

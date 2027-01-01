@@ -164,7 +164,7 @@ export class WorkRounds {
     this.frame = null;
     if (!this.playing) return;
     const activity = ACTIVITIES[this.playing.name];
-    const moment = momentAt(activity, (now - this.playing.startedAt) / 1000);
+    const moment = momentAt(activity, Math.max(0, now - this.playing.startedAt) / 1000); // see CocoaBreaks.step
     if (moment) {
       this.frame = activity.frame(moment, now);
     } else {

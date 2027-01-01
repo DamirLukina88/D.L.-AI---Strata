@@ -52,18 +52,21 @@ export function loadSettings(): Settings {
 /**
  * Connects the settings with a form. A field belongs to the setting that has the same name. Changes are stored at
  * once, so there is no "save" button. `onChange` hears about each change.
+ *
+ * Only the field that was changed is stored. A list can be empty for a while: the browser hides the microphones until
+ * the user has allowed one. Storing all fields would then forget which microphone was chosen. It would also undo what
+ * the user has changed in another window meanwhile.
  */
 export function connectForm(form: HTMLFormElement, settings: Settings, onChange: () => void): void {
   showSettings(form, settings);
-  form.addEventListener('input', () => {
-    for (const field of fieldsOf(form)) {
-      const value = field instanceof HTMLInputElement && field.type === 'checkbox' ? field.checked
-        : field.type === 'range' ? Number(field.value)
-        : field.value;
-      Object.assign(settings, { [field.name]: value });
-    }
+  form.addEventListener('input', (event) => {
+    const field = event.target as HTMLInputElement | HTMLSelectElement;
+    const value = field instanceof HTMLInputElement && field.type === 'checkbox' ? field.checked
+      : field.type === 'range' ? Number(field.value)
+      : field.value;
+    Object.assign(settings, { [field.name]: value });
     showNumbers(form);
-    localStorage.setItem(PLACE, JSON.stringify(settings));
+    localStorage.setItem(PLACE, JSON.stringify({ ...loadSettings(), [field.name]: value }));
     onChange();
   });
 }

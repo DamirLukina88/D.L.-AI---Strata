@@ -9,6 +9,7 @@ import { moodOf } from '../web/avatar/moods.ts';
 import { Motion } from '../web/avatar/motion.ts';
 import { calmPose } from '../web/avatar/pose.ts';
 import { kindOf } from '../web/avatar/work/choose.ts';
+import { cube } from '../web/avatar/work/cube.ts';
 
 // The avatar asks the browser whether the user wants less motion. A test has no browser, so we answer for it.
 let lessMotion = false;
@@ -61,6 +62,54 @@ test('Ray is drawn in one piece', () => {
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLUMNS; x++) if (rayColour(x + 0.5, y + 0.5, pose)) dots += 1;
   assert.ok(dots > 700 && dots < 1100, `${dots} dots`);
   assert.equal(rayColour(0.5, 0.5, pose), null); // the corner stays empty
+});
+
+test('in every pose, each dot is empty or has a proper colour', () => {
+  const look = (motion: Motion) => {
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLUMNS; x++) {
+        const colour = rayColour(x + 0.5, y + 0.5, motion.pose);
+        assert.ok(colour === null || /^#[0-9a-f]{6}$/.test(colour), `${colour} at ${x}, ${y}`);
+      }
+    }
+  };
+  const begin: Array<(motion: Motion) => void> = [
+    (motion) => motion.fallAsleep(1000, false),
+    (motion) => motion.wakeUp(1000),
+    (motion) => motion.sayGoodbye(1000),
+    ...(['classic', 'savour', 'hot', 'thinking'] as const).map(
+      (style) => (motion: Motion) => motion.cocoa.start(1000, style),
+    ),
+    ...(['blueprint', 'measure', 'cube', 'maths', 'lamp', 'mixer'] as const).map(
+      (name) => (motion: Motion) => motion.work.start(name, 1000),
+    ),
+  ];
+  for (const action of begin) {
+    const motion = thinkingRay();
+    action(motion);
+    let steps = 0;
+    run(motion, 1000, 18, () => steps++ % 20 === 0 && look(motion)); // three times a second is enough to see every step
+  }
+});
+
+test('the cube keeps its colours between two turns, and is solved after the last one', () => {
+  const blueDots = (progress: number) => {
+    const { behind } = cube.frame({ step: 'solve', progress, smooth: progress }, 0);
+    return [...behind.values()].filter((colour) => colour === '#38bdf8').length;
+  };
+  assert.equal(blueDots(0.999), 9 * 4); // nine fields of four dots
+  let most = 0;
+  for (let progress = 0.6; progress < 1; progress += 0.01) { // only blue rows are added from here on
+    most = Math.max(most, blueDots(progress));
+    assert.ok(blueDots(progress) >= most - 8, `it jumps back at ${progress}`);
+  }
+});
+
+test('a cocoa break that was started by a click is not over before it has begun', () => {
+  const motion = thinkingRay();
+  motion.cocoa.start(1005, 'classic'); // the click came 5 ms after the browser had begun with this picture
+  motion.step(1000);
+  assert.ok(motion.cocoa.running);
 });
 
 test('every activity runs to its end, and he goes back to thinking', () => {

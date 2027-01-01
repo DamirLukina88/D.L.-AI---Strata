@@ -131,9 +131,12 @@ export class SentenceStream {
       const rest = this.unfinished.slice(end);
 
       const insideCode = sentence.split('```').length % 2 === 0; // an odd number of marks: the block is still open
+      const insideThoughts = sentence.lastIndexOf('<think>') > sentence.lastIndexOf('</think>'); // they stay private
       const abbreviation = mark && ABBREVIATION.test(sentence);
       const insideNumber = mark && /\d\.$/.test(sentence) && /^\s*\d/.test(rest); // "3. 5"
-      if (insideCode || abbreviation || insideNumber || sentence.trim().length < shortest) continue;
+      const listNumber = mark && /\n\s*\d+\.$/.test(sentence); // "You need:\n1. Milk": its text is still to come
+      if (insideCode || insideThoughts || abbreviation || insideNumber || listNumber) continue;
+      if (sentence.trim().length < shortest) continue;
 
       this.unfinished = rest;
       return sentence.trim();

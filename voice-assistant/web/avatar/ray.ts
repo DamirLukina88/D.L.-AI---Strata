@@ -39,6 +39,8 @@ export class Ray {
   private readonly motion: Motion;
   private visible = false;
   private nextFrame = 0;
+  /** The frame in which he begins to fade in. */
+  private firstFrame = 0;
   private lastStepAt = 0;
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
   /** What he does when he has woken up. */
@@ -114,6 +116,12 @@ export class Ray {
     if (!this.visible) return;
     if (this.mode === 'waking') return this.wakeInto('leave');
     if (this.mode !== 'thinking' && this.mode !== 'listening') return;
+    this.vanish();
+  }
+
+  /** He goes at once, even if he sleeps or speaks: the user does not want to see him. */
+  vanish(): void {
+    if (!this.visible) return;
     this.motion.interrupt(performance.now());
     this.changeMode(() => this.motion.leave());
     this.fadeAway();
@@ -211,11 +219,12 @@ export class Ray {
     this.events.onVisible?.(true);
     this.painter.fit();
     // One frame later, so that the browser sees a change and fades him in.
-    requestAnimationFrame(() => this.element.classList.add('is-here'));
+    this.firstFrame = requestAnimationFrame(() => this.element.classList.add('is-here'));
     if (!this.nextFrame) this.nextFrame = requestAnimationFrame((now) => this.drawFrame(now));
   }
 
   private fadeAway(): void {
+    cancelAnimationFrame(this.firstFrame); // a hidden window draws no frames, and would fade him in much later
     this.element.classList.remove('is-here');
     clearTimeout(this.leaveTimer);
     this.leaveTimer = setTimeout(() => {

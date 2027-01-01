@@ -21,6 +21,14 @@ export class ChatView {
     this.onSpeak = onSpeak;
   }
 
+  /**
+   * Whether an answer is being written. A screen reader then waits until it is complete. Otherwise it would begin to
+   * read the whole message again with every new word.
+   */
+  set busy(busy: boolean) {
+    this.list.setAttribute('aria-busy', String(busy));
+  }
+
   /** Adds a message. An answer gets a speaker button, a question does not. */
   add(role: 'user' | 'assistant'): Bubble {
     const bubble = document.createElement('div');

@@ -169,7 +169,10 @@ export class CocoaBreaks {
 
   /** Works out the current moment. */
   step(now: number): void {
-    this.frame = this.playing && frameOf(this.playing.style, this.playing.steps, (now - this.playing.startedAt) / 1000, now);
+    // The browser gives each picture the time at which it began. A click can be a few milliseconds later than that, and
+    // a break that has not begun yet would count as over.
+    const seconds = this.playing ? Math.max(0, now - this.playing.startedAt) / 1000 : 0;
+    this.frame = this.playing && frameOf(this.playing.style, this.playing.steps, seconds, now);
     if (!this.frame) this.playing = null;
   }
 

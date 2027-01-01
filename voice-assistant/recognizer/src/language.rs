@@ -55,7 +55,7 @@ pub fn by_sound(
 }
 
 /// The second question: are the written words real? Returns `language`, or another one whose text of the same sound has
-/// clearly more real words.
+/// clearly more real words. Nothing when there is no text in any language: then nobody has said a word.
 ///
 /// Writing the sound down again in every language takes time, so that only happens when the first text looks wrong.
 pub fn by_words(
@@ -63,28 +63,32 @@ pub fn by_words(
     sound: &[f32],
     language: &'static str,
     heard: &mut String,
-) -> Result<&'static str, String> {
+) -> Result<Option<&'static str>, String> {
     let text = models.write_all(sound, language)?;
-    let Some(real) = models.real_words(&text, language) else {
-        return Ok(language); // no word list: we have only the sound to go by
+    let real = match models.real_words(&text, language) {
+        Some(real) => real,
+        None if text.is_empty() => 0.0, // the English model, for example, can miss a whole German sentence
+        None => return Ok(Some(language)), // no word list, or only numbers: we have nothing but the sound to go by
     };
     heard.push_str(&format!("; words {language} {real:.2}"));
     if real >= REAL_ENOUGH {
-        return Ok(language);
+        return Ok(Some(language));
     }
 
+    let mut somebody_spoke = !text.is_empty();
     let mut others = Vec::new();
     for other in models.languages() {
         if other == language {
             continue;
         }
         let text = models.write_all(sound, other)?;
+        somebody_spoke |= !text.is_empty();
         let Some(real) = models.real_words(&text, other) else { continue };
         let real = if text.split_whitespace().count() > TOO_FEW_WORDS { real } else { 0.0 };
         heard.push_str(&format!(", {other} {real:.2}"));
         others.push((other, real));
     }
-    Ok(choose(language, real, &others))
+    Ok(somebody_spoke.then(|| choose(language, real, &others)))
 }
 
 /// The other language with the most real words, if that is enough of them and clearly more than now. Else the same one.

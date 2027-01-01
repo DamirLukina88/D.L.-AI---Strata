@@ -15,24 +15,39 @@ impl WordList {
     /// Loads `<name>.dic` and `<name>.aff`, for example "de_DE". Nothing when they are missing or cannot be used: then
     /// that language is simply judged by its sound alone.
     pub fn load(folder: &Path, name: &str) -> Option<WordList> {
-        let read = |ending: &str| std::fs::read_to_string(folder.join(format!("{name}.{ending}"))).ok();
-        Dictionary::new(&read("aff")?, &read("dic")?).ok().map(WordList)
+        let file = |ending: &str| folder.join(format!("{name}.{ending}"));
+        if !file("dic").is_file() {
+            return None; // it is not installed
+        }
+        let list = || -> Result<Dictionary, Box<dyn std::error::Error>> {
+            let rules = std::fs::read_to_string(file("aff"))?;
+            let words = std::fs::read_to_string(file("dic"))?;
+            Ok(Dictionary::new(&rules, &words).map_err(|problem| problem.to_string())?)
+        };
+        list()
+            .inspect_err(|problem| eprintln!("the word list {name} cannot be used: {problem}")) // for the server's log
+            .ok()
+            .map(WordList)
     }
 
-    /// How much of a text is real words, from 0 (nothing, or no text) to 1 (everything).
+    /// How much of a text is real words, from 0 (nothing) to 1 (everything).
     ///
     /// Letters are counted instead of words, because long words say much more than short ones: "in" or "to" exist in
     /// many languages. The `ignored` words do not count at all: names are not in a dictionary.
-    pub fn real_share(&self, text: &str, ignored: &[&str]) -> f32 {
+    ///
+    /// Nothing when no word is left to judge. The recognizer writes numbers as digits, and "1, 2, 3, 4" fits every
+    /// language. Counted as 0, it once turned English numbers into Croatian words.
+    pub fn real_share(&self, text: &str, ignored: &[&str]) -> Option<f32> {
+        let ignored: Vec<String> = ignored.iter().map(|name| name.to_lowercase()).collect();
         let (mut real, mut all) = (0, 0);
-        for word in split_into_words(text).filter(|word| !ignored.contains(word)) {
+        for word in split_into_words(text).filter(|word| !ignored.contains(&word.to_lowercase())) {
             let letters = word.chars().count();
             all += letters;
             if self.knows(word) {
                 real += letters;
             }
         }
-        real as f32 / all.max(1) as f32
+        (all > 0).then(|| real as f32 / all as f32)
     }
 
     /// Whether the word is in the list, as written, in small letters, or with a capital first letter. The first word of
@@ -74,8 +89,13 @@ mod tests {
     #[test]
     fn counts_letters_and_ignores_names() {
         // 8 of 12 letters are real words: See (3) and house (5), but not blah (4)
-        assert_eq!(tiny().real_share("See house blah", &[]), 8.0 / 12.0);
-        assert_eq!(tiny().real_share("See house ROCm", &["ROCm"]), 1.0);
-        assert_eq!(tiny().real_share("", &[]), 0.0);
+        assert_eq!(tiny().real_share("See house blah", &[]), Some(8.0 / 12.0));
+        assert_eq!(tiny().real_share("See house rocm", &["ROCm"]), Some(1.0));
+    }
+
+    #[test]
+    fn numbers_and_names_alone_prove_nothing() {
+        assert_eq!(tiny().real_share("1, 2, 3, 4. ROCm!", &["ROCm"]), None);
+        assert_eq!(tiny().real_share("", &[]), None);
     }
 }

@@ -70,6 +70,8 @@ export class VoicePlayer {
   private waiting = false;
   /** Grows with every new text. Whoever began an older one can see that it is not their turn any more. */
   round = 0;
+  /** The requests for sound of this round. Nobody needs them any more when the voice has been stopped. */
+  private requests = new AbortController();
 
   speaking = false;
 
@@ -100,6 +102,7 @@ export class VoicePlayer {
   begin(): number {
     this.stop();
     this.round += 1;
+    this.requests = new AbortController();
     this.queue = [];
     this.current = this.sentences = this.mark = 0;
     this.speaking = this.writing = this.waiting = true;
@@ -144,6 +147,7 @@ export class VoicePlayer {
 
   private end(completely: boolean): void {
     this.speaking = this.writing = this.waiting = false;
+    this.requests.abort();
     const source = this.source;
     this.source = null; // first: the source's own "ended" message must not start the next piece
     source?.stop();
@@ -171,10 +175,10 @@ export class VoicePlayer {
       this.events.onProblem?.(error instanceof Error ? error.message : String(error));
       return;
     }
-    if (round !== this.round || !this.speaking) return; // stopped while the sound was on its way
-
     const audio = this.openAudio();
     if (audio.state === 'suspended') await audio.resume();
+    if (round !== this.round || !this.speaking) return; // stopped while the sound was on its way
+
     const pitch = piece.settings!.pitch;
     const source = audio.createBufferSource();
     source.buffer = sound;
@@ -215,6 +219,7 @@ export class VoicePlayer {
     const response = await fetch('/api/speech', {
       method: 'POST',
       body: JSON.stringify({ text, voice, speed: speed / pitch }),
+      signal: this.requests.signal,
     });
     if (!response.ok) throw new Error((await response.json()).error);
     return this.openAudio().decodeAudioData(await response.arrayBuffer());

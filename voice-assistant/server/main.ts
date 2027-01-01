@@ -9,14 +9,12 @@
  *
  * Everything stays on this computer.
  */
-import { existsSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { join } from 'node:path';
 
-import { chat, findStrata } from './chat.ts';
-import { dictationLanguages, findDictation, LONGEST_SOUND, startDictation, writeRecording } from './dictation.ts';
+import { Strata } from './chat.ts';
+import { checkDictation, findDictation, LONGEST_SOUND, startDictation, writeRecording } from './dictation.ts';
 import { webFile } from './files.ts';
-import { PROJECT_FOLDER, readSettings, type Settings } from './settings.ts';
+import { loadOwnSettings, readSettings, type Settings } from './settings.ts';
 import { installedVoices, speak } from './speech.ts';
 import { WebError } from './web-errors.ts';
 
@@ -28,10 +26,10 @@ const WAV_HEADER = 1000;
 
 /** Creates the server. It does not listen yet, so that the tests can start it on a free port. */
 export function createVoiceServer(settings: Settings) {
+  const strata = new Strata(settings);
   return createServer(async (request, response) => {
     try {
-      checkSender(request);
-      await answer(settings, request, response);
+      await answer(settings, strata, request, response);
     } catch (error) {
       sendError(response, error);
     }
@@ -39,27 +37,38 @@ export function createVoiceServer(settings: Settings) {
 }
 
 /** Decides who answers which address. */
-async function answer(settings: Settings, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function answer(settings: Settings, strata: Strata, request: IncomingMessage, response: ServerResponse) {
   const address = new URL(request.url ?? '/', 'http://localhost');
+  checkSender(request, address);
   const option = (name: string) => address.searchParams.get(name) ?? '';
   const dictationId = /^\/api\/dictation\/([\w-]+)$/.exec(address.pathname)?.[1];
 
+  // The page was closed, or the user has pressed stop. Then nobody waits for the answer any more.
+  const gone = new AbortController();
+  response.on('close', () => gone.abort());
+
   if (request.method === 'GET') {
-    if (address.pathname === '/api/status') return sendJson(response, await status(settings));
+    if (address.pathname === '/api/status') return sendJson(response, await status(settings, strata));
     const file = await webFile(address.pathname);
-    // "no-cache" lets the browser ask every time, so a changed file is never served from memory
-    response.writeHead(200, { 'Content-Type': file.kind, 'Cache-Control': 'no-cache' }).end(file.content);
+    response.writeHead(200, {
+      'Content-Type': file.kind,
+      'Cache-Control': 'no-cache', // the browser asks every time, so a changed file is never served from memory
+      'Content-Security-Policy': "frame-ancestors 'none'", // no other website may show our page inside its own
+    });
+    response.end(file.content);
     return;
   }
   if (request.method !== 'POST') throw new WebError(405, 'This is not possible here.');
 
   if (address.pathname === '/api/chat') {
     const { messages, spoken, onlyEnglish } = await readJson(request);
-    return chat(settings, messages, { spoken: spoken === true, onlyEnglish: onlyEnglish !== false }, response);
+    const wishes = { spoken: spoken === true, onlyEnglish: onlyEnglish !== false };
+    return strata.chat(messages, wishes, response, gone.signal);
   }
   if (address.pathname === '/api/speech') {
     const { text, voice, speed } = await readJson(request);
-    const sound = await speak(settings, String(text ?? ''), String(voice ?? ''), Number(speed));
+    const speech = { text: String(text ?? ''), voice: String(voice ?? ''), speed: Number(speed) };
+    const sound = await speak(settings, speech, gone.signal);
     response.writeHead(200, { 'Content-Type': 'audio/wav' }).end(sound);
     return;
   }
@@ -69,8 +78,9 @@ async function answer(settings: Settings, request: IncomingMessage, response: Se
     return sendJson(response, { id: dictation.id });
   }
   if (address.pathname === '/api/recording') {
-    const recording = await readBody(request, LONGEST_SOUND + WAV_HEADER);
-    return sendJson(response, await writeRecording(settings, recording, option('language'), option('names')));
+    const sound = await readBody(request, LONGEST_SOUND + WAV_HEADER);
+    const recording = { sound, language: option('language'), names: option('names') };
+    return sendJson(response, await writeRecording(settings, recording, gone.signal));
   }
   if (dictationId) {
     const sound = await readBody(request, LONGEST_SOUND);
@@ -84,28 +94,29 @@ async function answer(settings: Settings, request: IncomingMessage, response: Se
 }
 
 /** What works on this computer. The page shows only what is there. */
-async function status(settings: Settings) {
-  const [languages, voices, strata] = await Promise.all([
-    dictationLanguages(settings),
-    installedVoices(settings),
-    findStrata(settings),
-  ]);
-  return { languages, voices, voice: settings.voice, strata };
+async function status(settings: Settings, strata: Strata) {
+  const [{ dictation, languages }, strataState] = await Promise.all([checkDictation(settings), strata.find()]);
+  return { dictation, languages, voices: installedVoices(settings), voice: settings.voice, strata: strataState };
 }
 
 /**
  * Lets only our own page use the server.
  *
  * The server listens on this computer only. But any website open in the same browser could still try to send requests
- * to it, and start the microphone's recognizer or read answers. The browser tells us where a request comes from
- * (`Origin`) and which name was used for this server (`Host`), so we can refuse everybody else.
+ * to it, and start the microphone's recognizer or read answers. The browser tells us where a request comes from, so we
+ * can refuse everybody else:
+ *
+ * - `Host` is the name that was used for this server. A website can point its own name at our address.
+ * - `Origin` is the page that sends something. Browsers leave it out when something is only fetched.
+ * - `Sec-Fetch-Site` then says whether that page is ours ("same-origin"), or whether the user has typed the address
+ *   ("none"). Our page itself may be opened from anywhere, for example with a link in our guide.
  */
-function checkSender(request: IncomingMessage): void {
-  const host = request.headers.host ?? '';
-  const origin = request.headers.origin;
-  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host) || (origin && origin !== `http://${host}`)) {
-    throw new WebError(403, 'Only the page of this server may do that.');
-  }
+function checkSender(request: IncomingMessage, address: URL): void {
+  const { host = '', origin, 'sec-fetch-site': from = 'none' } = request.headers;
+  const rightName = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
+  const rightOrigin = origin === undefined || origin === `http://${host}`;
+  const rightPage = from === 'same-origin' || from === 'none' || !address.pathname.startsWith('/api/');
+  if (!rightName || !rightOrigin || !rightPage) throw new WebError(403, 'Only the page of this server may do that.');
 }
 
 /** Reads what the page sent, up to a limit. */
@@ -140,6 +151,8 @@ function sendError(response: ServerResponse, error: unknown): void {
   const known = error instanceof WebError;
   if (!known) console.error(error);
   if (response.headersSent) return void response.end();
+  // When something was too long, the rest of it is still on its way. Then this connection cannot be used again.
+  if (!response.req.complete) response.setHeader('Connection', 'close');
   response
     .writeHead(known ? error.status : 500, { 'Content-Type': 'application/json' })
     .end(JSON.stringify({ error: known ? error.message : 'Something went wrong. The log has the details.' }));
@@ -147,8 +160,7 @@ function sendError(response: ServerResponse, error: unknown): void {
 
 // Only when this file is started directly, not when a test imports it.
 if (import.meta.main) {
-  const ownSettings = join(PROJECT_FOLDER, '.env');
-  if (existsSync(ownSettings)) process.loadEnvFile(ownSettings);
+  loadOwnSettings();
   const settings = readSettings();
   const server = createVoiceServer(settings);
   server.on('error', (problem: NodeJS.ErrnoException) => {
@@ -156,7 +168,8 @@ if (import.meta.main) {
     console.error(`Port ${settings.port} is in use. Is the demo running already? VOICE_PORT chooses another port.`);
     process.exitCode = 1;
   });
+  // The name "localhost" can also lead to another address of this computer ("::1"), where somebody else may listen.
   server.listen(settings.port, '127.0.0.1', () => {
-    console.log(`The voice assistant is ready: http://localhost:${settings.port}`);
+    console.log(`The voice assistant is ready: http://127.0.0.1:${settings.port}`);
   });
 }

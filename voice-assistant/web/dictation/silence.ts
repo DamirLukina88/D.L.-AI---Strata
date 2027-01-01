@@ -42,6 +42,7 @@ export class SilenceDetector {
 /** Watches a microphone and reports the changes. Call the returned function to stop watching. */
 export function watchForSilence(microphone: MediaStream, onChange: (change: 'speech' | 'pause' | 'end') => void): () => void {
   const audio = new AudioContext();
+  void audio.resume(); // some browsers begin with the sound switched off
   const meter = audio.createAnalyser();
   meter.fftSize = 512;
   meter.smoothingTimeConstant = 0.3; // a little smoothing, so that a short click does not count as speech

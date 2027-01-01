@@ -119,8 +119,8 @@ function stateAt({ step, progress }: Moment): CubeState {
       return { side: SIDES[secondHalf ? n + 1 : n]!, turning: secondHalf ? null : turn, busy: true, lookX };
     }
     time -= TURN_SECONDS;
-    // In the pause after a turn, the last colours are shown until the next turn begins.
-    if (time < PAUSES[n]!) return { side: SIDES[n]!, turning: null, busy: false, lookX };
+    // In the pause after a turn, its colours stay until the next turn begins.
+    if (time < PAUSES[n]!) return { side: SIDES[n + 1]!, turning: null, busy: false, lookX };
     time -= PAUSES[n]!;
   }
   return { ...still(SOLVED), lookX: TURNS.at(-1)!.column ? (TURNS.at(-1)!.line - 1) * 0.5 : 0 };

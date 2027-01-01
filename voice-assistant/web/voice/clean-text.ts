@@ -14,7 +14,13 @@ type Rule = [find: RegExp, replaceWith: string];
 /** What the listener hears instead of a block of code. */
 const CODE = ' [Code block omitted.] ';
 
+/** The HTML that models sometimes write. Anything else in such brackets is no HTML: "x < y", or a type of a program. */
+const HTML =
+  'a|b|br|code|del|details|div|em|h[1-6]|hr|i|img|kbd|li|mark|ol|p|pre|s|small|span|strong|sub|summary|sup|table|td|th|tr|u|ul';
+
 const RULES: Rule[] = [
+  [/\r\n?/g, '\n'], // some lines end with two characters
+
   // The model's private thoughts, also when they are not finished yet.
   [/<think>[\s\S]*?<\/think>/gi, ''],
   [/<think>[\s\S]*$/gi, ''],
@@ -23,9 +29,12 @@ const RULES: Rule[] = [
   [/(?:^|\n)```[^\n`]*\n[\s\S]*?(?:^|\n)```[ \t]*(?:\n|$)/g, CODE],
   [/(?:^|\n)```[^\n`]*\n[\s\S]*$/g, CODE],
 
-  // Markdown: headings, bold and italic, quotes, lists, inline code, links, lines.
+  // Markdown: headings, bold and italic, quotes, lists, inline code, links, lines. But a star between two numbers is a
+  // sum, and a line inside a word belongs to a name: "turn_on_light".
   [/^#{1,6}\s+/gm, ''],
-  [/[*_]{1,3}([^*_]+)[*_]{1,3}/g, '$1'],
+  [/(\d) ?\* ?(?=\d)/g, '$1 times '],
+  [/\*{1,3}([^*]+)\*{1,3}/g, '$1'],
+  [/(?<!\w)_{1,3}([^_]+)_{1,3}(?!\w)/g, '$1'],
   [/^>\s*/gm, ''],
   [/^[\s]*[-*+]\s+/gm, ''],
   [/^[\s]*\d+\.\s+/gm, ''],
@@ -33,26 +42,40 @@ const RULES: Rule[] = [
   [/\[([^\]]+)\]\([^)]+\)/g, '$1'], // [the label](address) -> the label
   [/https?:\/\/[^\s]+/g, 'link'], // nobody wants to hear an address letter by letter
   [/^[-*_]{3,}\s*$/gm, ''],
-  [/<[a-zA-Z/][^>]*>/g, ' '], // HTML
+  [new RegExp(`</?(?:${HTML})\\b[^>]*>`, 'gi'), ' '],
 
-  // Money, percent, temperatures, "about".
-  [/\$(\d+(?:\.\d+)?)/g, '$1 dollars'],
+  // A formula between dollar signs. A sign such as "=" in it tells us that this is not money.
+  [/\$(?! )([^$\n]*[=+^\\][^$\n]*)(?<! )\$(?!\d)/g, '$1'],
+
+  // Money: "$1,299.99", "$5 million", "$20k".
+  [/(\$\d[\d,.]*) ?k\b/gi, '$1 thousand'],
+  [/(\$\d[\d,.]*) ?(?:m|mn)\b/gi, '$1 million'],
+  [/(\$\d[\d,.]*) ?(?:b|bn)\b/gi, '$1 billion'],
+  [/\$(\d+(?:,\d{3})*(?:\.\d+)?)( (?:thousand|million|billion|trillion)\b)?/gi, '$1$2 dollars'],
+
+  // Percent, temperatures, "about", ranges such as "10–15", dates and fractions, and the real minus sign, which is not
+  // the one on the keyboard.
   [/(\d+)\s*%/g, '$1 percent'],
   [/%/g, ' percent '],
   [/(\d+)\s*°\s*C\b/gi, '$1 degrees Celsius'],
   [/(\d+)\s*°\s*F\b/gi, '$1 degrees Fahrenheit'],
   [/°/g, ' degrees '],
   [/~(\d+)/g, 'about $1'],
+  [/(\d) ?\u2013 ?(?=\d)/g, '$1 to '],
+  [/(\d)\/(?=\d)/g, '$1 slash '],
+  [/\u2212 ?(?=\d)/g, 'minus '],
 
   // Symbols that have a name.
   [/&/g, ' and '],
   [/@([a-zA-Z0-9_]+)/g, 'at $1'],
   [/@/g, ' at '],
   [/->|→|=>|⇒/g, ', '],
+  [/< ?(?=\d)/g, ' less than '],
+  [/> ?(?=\d)/g, ' more than '],
   [/\s*\+\s*/g, ' plus '],
   [/\s*=\s*/g, ' equals '],
 
-  // The dollar signs around a formula.
+  // The dollar signs that are left belong to short formulas: "$x$".
   [/\$\$([^$]+)\$\$/g, '$1'],
   [/\$([^$]+)\$/g, '$1'],
 

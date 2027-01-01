@@ -9,8 +9,9 @@ import { rayColour } from './draw-body.ts';
 import { questionMark } from './floating.ts';
 import type { Motion } from './motion.ts';
 
-/** The faint blue of a question mark that is fading. */
+/** The faint blue of a question mark that is fading. At its brightest it is white, or a strong blue on a light page. */
 const FADED_BLUE = 'rgba(56,189,248,0.45)';
+const STRONG_BLUE = 'rgb(2,132,199)';
 
 /** How often we look whether the page has become light or dark. */
 const CHECK_PAGE_MS = 500;
@@ -30,7 +31,7 @@ export class Painter {
   private height = 0;
 
   private onLightPage = false;
-  private pageCheckedAt = 0;
+  private pageCheckedAt = -Infinity;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -117,7 +118,8 @@ export class Painter {
     if (risen === null) return;
     const brightness = Math.sin(Math.PI * risen);
     if (brightness <= 0.25) return;
-    const colour = brightness > 0.6 ? COLOURS.white : FADED_BLUE;
+    const brightest = this.onLightPage ? STRONG_BLUE : COLOURS.white;
+    const colour = brightness > 0.6 ? brightest : FADED_BLUE;
     const top = Math.ceil(3 - risen * 2 - 0.5);
     for (const { x, y } of questionMark(39, top)) this.circle(x, y, radius, colour);
   }
