@@ -23,7 +23,7 @@ struct Language {
 
 /// The languages we have tested with real speakers. "Automatic" begins with the first one that is installed.
 ///
-/// TinyASR has models for many more. To add one, put its file here, in `install.sh`, and on the web page's list.
+/// TinyASR has models for many more. To add one, put its file here, in both installers (`install.sh`, `install.ps1`), and on the web page's list.
 const LANGUAGES: [Language; 3] = [
     Language { code: "en", model: "en-ru-uk.tzf", words: "en_US" },
     Language { code: "hr", model: "bg-sr-hr-bs-sl-mk.tzf", words: "hr_HR" },
@@ -83,7 +83,7 @@ impl Models {
         let languages: Vec<Loaded> =
             installed_languages(folder).map(|about| Loaded { about, model: None, words: None }).collect();
         if languages.is_empty() {
-            return Err(format!("no speech models in {}: run install.sh first", folder.display()));
+            return Err(format!("no speech models in {}: run the installer first", folder.display()));
         }
         Ok(Models {
             folder: folder.to_path_buf(),

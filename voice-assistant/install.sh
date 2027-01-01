@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Installs everything the demo needs: dictation, and a voice.
+# Installs everything the demo needs on Linux: dictation, and a voice. For Windows, there is install.bat.
 #
 #     ./install.sh                with Ray's own voice, for NON-COMMERCIAL USE ONLY
 #     ./install.sh --free-voice   with the voice "john", free for every use
@@ -38,7 +38,7 @@ esac
 
 # First we look for everything that is missing, so that nobody has to start again and again.
 missing=()
-[ "$(uname -s)" = Linux ] || missing+=("Linux: this installer does not work on other systems yet")
+[ "$(uname -s)" = Linux ] || missing+=("Linux: on Windows, use install.bat. There is no installer for other systems yet")
 node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 24 || (a == 24 && b >= 12) ? 0 : 1)' 2>/dev/null \
     || missing+=("Node 24.12 or newer: https://nodejs.org")
 command -v cargo >/dev/null || missing+=("Rust: https://rustup.rs")
