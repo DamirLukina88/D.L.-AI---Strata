@@ -355,8 +355,9 @@ class TurnEffort(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 s = dl_sessiond.Session("t", Path(tmp))
                 s.save = lambda: None
-                for voice in (True, False):
-                    s.submit("hello Ray", voice=voice)
+                # the page in the Ray app has an origin of its own; "ray-android" is the app's voice drawer, which shows plain text
+                for voice, origin in ((True, ""), (False, ""), (True, "ray-android"), (True, "ray-android-app-7")):
+                    s.submit("hello Ray", origin=origin, voice=voice)
                     for _ in range(200):
                         if not s.busy:
                             break
@@ -365,6 +366,8 @@ class TurnEffort(unittest.TestCase):
             dl_sessiond.cli.execute_agent_loop = orig
         self.assertIn(dl_sessiond.cli.VOICE_NOTE, seen[0])
         self.assertNotIn("Spoken prompt", seen[1])
+        self.assertIn("Nothing is drawn where this answer is shown", seen[2])
+        self.assertIn(dl_sessiond.cli.VOICE_NOTE, seen[3])
 
     def test_ray_speaks_only_english(self):
         """Asked in German to speak German, Ray had DeepL translate his reply, which an English voice then read

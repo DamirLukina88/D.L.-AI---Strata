@@ -101,21 +101,24 @@ function inline(s) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code class="inline">${esc(codes[+i])}</code>`);
 }
 function codeBlock(lang, code, open = false) {
-  if (/^chart$/i.test(lang)) {
+  const kind = lang.toLowerCase().split(/\s/)[0];
+  if (kind === "chart") {
     if (open) return '<div class="rc rc--wait">Drawing a chart…</div>';        // the numbers are still being written
     const figure = chartFigure(code, chartWidth());
     if (figure) return figure;                                                // else the block itself: nothing is hidden
   }
-  if (/^(mermaid|mmd)$/i.test(lang) && code.trim()) {
+  if ((kind === "mermaid" || kind === "mmd") && code.trim()) {
     return open ? '<div class="rc rc--wait">Drawing a diagram…</div>' : diagramFigure(code.trim());
   }
   return `<div class="st-code"><div class="st-code__head"><span>${esc(lang || "code")}</span>` +
     `<button class="st-btn st-btn--icon" data-code-copy aria-label="Copy code">${icon("copy")}</button></div>` +
     `<pre><code>${esc(code)}</code></pre></div>`;
 }
-function blocks(text) {
+// numbers: {shown}, the number that a list may go on from, for a text that a code block cuts in two
+function blocks(text, numbers) {
   const out = [], lines = text.split("\n");
-  let para = [], list = null, shown = 0;      // shown: the number of the last list's last item, when only blank lines came since
+  let para = [], list = null, shown = numbers.shown;      // shown: the number of the last list's last item, when only blank lines came since
+  const lastNumber = () => (list && list.tag === "ol" ? list.start + list.items.length - 1 : shown);
   const flushPara = () => {
     if (!para.length) return;
     // CommonMark / GFM soft breaks: single newlines become spaces; two spaces or backslash at line end produce hard breaks (#3818)
@@ -141,7 +144,7 @@ function blocks(text) {
     let m;
     if (!l.trim()) {
       flushPara();
-      if (list) { const last = list.tag === "ol" ? list.start + list.items.length - 1 : 0; flushList(); shown = last; }
+      if (list) { const last = lastNumber(); flushList(); shown = last; }
       continue;
     }
     if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flushPara(); flushList(); out.push(`<${m[1].length <= 2 ? "h3" : "h4"}>${inline(m[2])}</${m[1].length <= 2 ? "h3" : "h4"}>`); continue; }
@@ -157,36 +160,45 @@ function blocks(text) {
       out.push(html + "</tbody></table>");
       continue;
     }
-    if ((m = l.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/))) {
+    if ((m = l.match(/^(\s*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/))) {
       flushPara();
-      const tag = m[1] ? "ol" : "ul";
-      // a list with blank lines between its items goes on counting, also when the model writes "1." every time (#11203)
+      const tag = m[2] ? "ol" : "ul";
+      // a list with blank lines between its items goes on counting, also when the model writes "1." every time (#11203), and
+      // so does one with points below its items
       if (!list || list.tag !== tag) {
-        const n = Number(m[1]), start = n === 1 && shown ? shown + 1 : n || 1;
+        const n = Number(m[2] || 1), start = n === 1 && shown ? shown + 1 : n, last = tag === "ul" && m[1].length > 1 ? lastNumber() : 0;
         flushList();
+        shown = last;
         list = {tag, items: [], start};
       }
-      list.items.push(m[2]);
+      list.items.push(m[3]);
       continue;
     }
     if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += " " + l.trim(); continue; }
+    const last = /^\s{2,}\S/.test(l) ? lastNumber() : 0;             // a paragraph that belongs to an item: its list goes on after it
     flushList();
+    shown = last;
     para.push(l);
   }
+  numbers.shown = lastNumber();
   flushPara(); flushList();
   return out.join("");
 }
 // writing: the text is still growing, so a block without its end is not finished yet
 function markdown(text, writing = false) {
-  let html = "", rest = text;
+  let html = "", rest = text.replace(/\r\n?/g, "\n");
+  const numbers = {shown: 0};
   for (;;) {
-    const m = rest.match(/(^|\n)```([^\n`]*)\n/);
-    if (!m) { html += blocks(rest); break; }
-    html += blocks(rest.slice(0, m.index));
+    const m = rest.match(/(^|\n)([ \t]*)```([^\n`]*)\n/);
+    if (!m) { html += blocks(rest, numbers); break; }
+    html += blocks(rest.slice(0, m.index), numbers);
     rest = rest.slice(m.index + m[0].length);
-    const end = rest.match(/(^|\n)```[ \t]*(\n|$)/);
-    if (!end) { html += codeBlock(m[2].trim(), rest, writing); break; }         // still streaming
-    html += codeBlock(m[2].trim(), rest.slice(0, end.index));
+    // a block below an item of a list stands as far to the right as the item: its lines move back, and the list goes on
+    const inList = m[2].length, code = (s) => (inList ? s.replace(new RegExp(`^[ \\t]{1,${inList}}`, "gm"), "") : s);
+    const end = rest.match(inList ? /(^|\n)[ \t]*```[ \t]*(\n|$)/ : /(^|\n)```[ \t]*(\n|$)/);
+    if (!inList) numbers.shown = 0;
+    if (!end) { html += codeBlock(m[3].trim(), code(rest), writing); break; }         // still streaming
+    html += codeBlock(m[3].trim(), code(rest.slice(0, end.index)));
     rest = rest.slice(end.index + end[0].length);
   }
   return html;

@@ -59,10 +59,19 @@ function conversationNames(texts) {
   return [...new Set(names.reverse())].slice(0, 100).reverse().join(" ");
 }
 
+// An answer counts as Ray wrote it, without its code: in the drawn one two cells of a table are one word ("MilkEggs"), and a
+// diagram has a style sheet inside ("arrowheadPath").  The labels of its charts and diagrams come after it, as a list.
 function namesInView() {
   const feed = $("code-mobile-messages");
+  const words = (el) => {
+    const card = el.closest(".code-mobile-card");
+    if (!card || !card.rayText) return el.textContent;
+    const labels = [...card.querySelectorAll("figure[data-chart]")].flatMap((f) => chartData(f.dataset.chart).labels)
+      .concat([...card.querySelectorAll(".rc-scroll text")].map((t) => t.textContent.trim()));
+    return `${cleanForSpeech(card.rayText)}\n${["", ...labels].join(", ")}`;
+  };
   return feed ? conversationNames([...feed.querySelectorAll(".cs-text, .code-mobile-card--user .code-mobile-card-body")]
-    .slice(-12).map((el) => el.textContent)) : "";
+    .slice(-12).map(words)) : "";
 }
 
 // ------------------------------------------------------------------ Live text (serve/stt_live.py)

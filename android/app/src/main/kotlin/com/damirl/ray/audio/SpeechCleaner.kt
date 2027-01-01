@@ -1,16 +1,19 @@
 package com.damirl.ray.audio
 
+import org.json.JSONObject
+
 /** What Ray says for what the model wrote: the same steps as the server's (serve/speech.py) and the web app's. */
 object SpeechCleaner {
     private val LINE_END_REGEX = Regex("\\r\\n?")
     private val THINK_REGEX = Regex("(?is)<think>.*?</think>")
     private val THINK_OPEN_REGEX = Regex("(?is)<think>.*$")
-    private val PICTURE_REGEX =
-        Regex("(?im)(?:^|\\n)```(chart|mermaid)[ \\t]*\\n([\\s\\S]*?)(?:^|\\n)```[ \\t]*(?:\\n|$)")
-    private val TITLE_REGEX = Regex("\"title\"\\s*:\\s*\"([^\"\\\\]+)\"")
-    private val CODE_BLOCK_REGEX = Regex("(?m)(?:^|\\n)```[^\\n`]*\\n[\\s\\S]*?(?:^|\\n)```[ \\t]*(?:\\n|$)")
-    private val CODE_BLOCK_OPEN_REGEX = Regex("(?m)(?:^|\\n)```[^\\n`]*\\n[\\s\\S]*$")
+    // fenced code, also below an item of a list, and a block whose end is missing.  The lines around it are not part of
+    // the match: the next block may start right behind it
+    private val CODE_BLOCK_REGEX = Regex("(?m)^```([^\\n`]*)\\n([\\s\\S]*?)^```[ \\t]*$")
+    private val CODE_BLOCK_IN_LIST_REGEX = Regex("(?m)^[ \\t]+```([^\\n`]*)\\n([\\s\\S]*?)^[ \\t]*```[ \\t]*$")
+    private val CODE_BLOCK_OPEN_REGEX = Regex("(?m)^[ \\t]*```([^\\n`]*)\\n([\\s\\S]*)$")
     private val HEADER_REGEX = Regex("(?m)^#{1,6}\\s+")
+    private val TABLE_LINE_REGEX = Regex("(?m)^(?=[^\\n]*---)[ \\t|:-]+$\\n?")          // under the head of a table
     // a star between two numbers is a sum, and a line inside a word belongs to a name ("turn_on_light")
     private val TIMES_REGEX = Regex("(\\d) ?\\* ?(?=\\d)")
     private val STARS_REGEX = Regex("\\*{1,3}([^*]+)\\*{1,3}")
@@ -47,6 +50,7 @@ object SpeechCleaner {
     private val MINUS_REGEX = Regex("\\u2212 ?(?=\\d)")
     private val LESS_REGEX = Regex("< ?(?=\\d)")
     private val MORE_REGEX = Regex("> ?(?=\\d)")
+    private val AT_REGEX = Regex("\\s*@\\s*")
     private val ARROWS_REGEX = Regex("->|→|=>|⇒")
     private val PLUS_REGEX = Regex("\\s*\\+\\s*")
     private val EQUALS_REGEX = Regex("\\s*=\\s*")
@@ -58,6 +62,26 @@ object SpeechCleaner {
     private val COMMA_SPACE_REGEX = Regex("((?<=\\d),(?=\\d))|\\s*,\\s*")       // but "1,500" is one number
     private val MULTI_NEWLINE_REGEX = Regex("\\n\\s*\\n+")
 
+    // What is said for a fenced block: a chart or diagram, which the web page draws, is named; other code is left out
+    private fun sayBlock(m: MatchResult): String {
+        val kind = m.groupValues[1].trim().lowercase().split(' ', '\t')[0]
+        val code = m.groupValues[2]
+        if ((kind == "mermaid" || kind == "mmd") && code.isNotBlank()) return "Here is a diagram."
+        if (kind == "chart") {
+            val d = runCatching { JSONObject(code) }.getOrNull()
+            val labels = d?.optJSONArray("labels")?.length() ?: 0
+            val series = d?.optJSONArray("series")
+            val drawn = labels > 0 && series != null && series.length() > 0 &&
+                (0 until series.length()).all { series.optJSONObject(it)?.optJSONArray("values")?.length() == labels }
+            if (drawn) {
+                val title = (d?.opt("title") as? String).orEmpty().trim()
+                val end = if (title.isNotEmpty() && title.last() in ".!?") "" else "."
+                return if (title.isEmpty()) "Here is a chart." else "Here is a chart: $title$end"
+            }
+        }
+        return "[Code block omitted.]"
+    }
+
     fun clean(raw: String): String {
         if (raw.isBlank()) return ""
         var text = raw.replace(LINE_END_REGEX, "\n")
@@ -66,20 +90,14 @@ object SpeechCleaner {
         text = text.replace(THINK_REGEX, "")
         text = text.replace(THINK_OPEN_REGEX, "")
 
-        // 2. Code blocks: a chart or diagram (the web page draws them) by its title
-        text = text.replace(PICTURE_REGEX) {
-            val title = TITLE_REGEX.find(it.groupValues[2])?.groupValues?.get(1)
-            when {
-                !it.groupValues[1].equals("chart", ignoreCase = true) -> " Here is a diagram. "
-                title != null -> " Here is a chart: $title. "
-                else -> " Here is a chart. "
-            }
-        }
-        text = text.replace(CODE_BLOCK_REGEX, " [Code block omitted.] ")
-        text = text.replace(CODE_BLOCK_OPEN_REGEX, " [Code block omitted.] ")
+        // 2. Code blocks
+        text = text.replace(CODE_BLOCK_REGEX, ::sayBlock)
+        text = text.replace(CODE_BLOCK_IN_LIST_REGEX, ::sayBlock)
+        text = text.replace(CODE_BLOCK_OPEN_REGEX, ::sayBlock)
 
         // 3. Markdown structures
         text = text.replace(HEADER_REGEX, "")
+        text = text.replace(TABLE_LINE_REGEX, "")
         text = text.replace(TIMES_REGEX, "$1 times ")
         text = text.replace(STARS_REGEX, "$1")
         text = text.replace(UNDERLINES_REGEX, "$1")
@@ -107,6 +125,7 @@ object SpeechCleaner {
         text = text.replace(FRACTION_REGEX, "$1 slash ")
         text = text.replace(MINUS_REGEX, "minus ")
         text = text.replace("&", " and ")
+        text = text.replace(AT_REGEX, " at ")
         text = text.replace(ARROWS_REGEX, ", ")
         text = text.replace(LESS_REGEX, " less than ")
         text = text.replace(MORE_REGEX, " more than ")

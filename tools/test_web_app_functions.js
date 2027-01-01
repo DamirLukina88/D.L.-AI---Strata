@@ -62,12 +62,17 @@ test("mergeSpeechTranscripts joins overlaps without repeating", () => {
 });
 
 test("numbered lists with blank lines between the items go on counting", () => {
-  const starts = (text) => [...markdown(text).matchAll(/<ol(?: start="(\d+)")?>/g)].map((m) => Number(m[1] || 1));
+  const starts = (text) => [...markdown(text).matchAll(/<ol(?: start="(\d+)")?>/g)].map((m) => Number(m[1] ?? 1));
   assert.deepStrictEqual(starts("1. a\n\n2. b\n\n3. c"), [1, 2, 3]);
   assert.deepStrictEqual(starts("1. a\n\n1. b\n\n\n1. c"), [1, 2, 3]);                  // the model writes 1. every time
   assert.deepStrictEqual(starts("1. a\n- x\n2. b"), [1, 2]);
   assert.deepStrictEqual(starts("1. a\n2. b\n\nNew steps:\n\n1. c"), [1, 1]);              // another list
   assert.deepStrictEqual(starts("1. a\n\n## Next\n1. b"), [1, 1]);
+  assert.deepStrictEqual(starts("1. a\n   - x\n1. b\n\n   - y\n\n1. c"), [1, 2, 3]);                 // points below the items
+  assert.deepStrictEqual(starts("1. a\n\n   more about it\n\n1. b\n\nA new one:\n\n1. c"), [1, 2, 1]);
+  assert.deepStrictEqual(starts("1. a\n- x\n1. b"), [1, 1]);                                     // a list of its own in between
+  assert.deepStrictEqual(starts("0. a\n1. b\n\n2. c"), [0, 2]);
+  assert.deepStrictEqual(starts("12345678901. a"), []);                                          // no list has that many
 });
 
 test("markdown escapes HTML in the text", () => {

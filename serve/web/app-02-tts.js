@@ -13,26 +13,37 @@ function cleanForSpeech(rawText, codeMode = "skip") {
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
   text = text.replace(/<think>[\s\S]*$/gi, "");
 
-  // 2. Handle fenced code blocks (```lang ... ```); a chart or diagram is drawn, so it is named by its title
-  text = text.replace(/(?:^|\n)```(chart|mermaid)[ \t]*\n([\s\S]*?)(?:^|\n)```[ \t]*(?:\n|$)/gi, (all, kind, body) => {
-    const title = /^chart$/i.test(kind) && body.match(/"title"\s*:\s*"([^"\\]+)"/);
-    return title ? ` Here is a chart: ${title[1]}. ` : /^chart$/i.test(kind) ? " Here is a chart. " : " Here is a diagram. ";
-  });
-  text = text.replace(/(?:^|\n)```([^\n`]*)\n([\s\S]*?)(?:^|\n)```[ \t]*(?:\n|$)/g, (match, lang, code) => {
+  // 2. Handle fenced code blocks (```lang ... ```), also those below an item of a list, and one whose end is missing.  A
+  // chart or diagram is drawn (app-12-chart.js, app-13-diagram.js), so it is named.  The lines around a block stay as
+  // they are: the next block may start right behind it
+  const block = (match, lang, code) => {
+    const kind = lang.trim().toLowerCase().split(/\s/)[0];
+    if ((kind === "mermaid" || kind === "mmd") && code.trim()) return "Here is a diagram.";
+    if (kind === "chart") {
+      try {
+        const d = JSON.parse(code), title = typeof d.title === "string" ? d.title.trim() : "";
+        const drawn = Array.isArray(d.labels) && d.labels.length > 0 && Array.isArray(d.series) && d.series.length > 0 &&
+          d.series.every((s) => s && Array.isArray(s.values) && s.values.length === d.labels.length);
+        if (drawn) return `Here is a chart${title ? `: ${title}` : ""}${/[.!?]$/.test(title) ? "" : "."}`;
+      } catch (e) { /* no chart: it is shown as the code that it is */ }
+    }
     if (codeMode === "skip") {
-      return " [Code block omitted.] ";
+      return "[Code block omitted.]";
     } else if (codeMode === "summary") {
       const lineCount = code.trim().split("\n").filter(l => l.trim().length > 0).length;
       const lName = (lang || "").trim() || "Code";
-      return ` [${lName} code block, ${lineCount} lines.] `;
+      return `[${lName} code block, ${lineCount} lines.]`;
     } else {
-      return ` [Code: ${code.trim()}] `;
+      return `[Code: ${code.trim()}]`;
     }
-  });
-  text = text.replace(/(?:^|\n)```[^\n`]*\n[\s\S]*$/g, " [Code block omitted.] ");
+  };
+  text = text.replace(/^```([^\n`]*)\n([\s\S]*?)^```[ \t]*$/gm, block);
+  text = text.replace(/^[ \t]+```([^\n`]*)\n([\s\S]*?)^[ \t]*```[ \t]*$/gm, block);
+  text = text.replace(/^[ \t]*```([^\n`]*)\n([\s\S]*)$/gm, block);
 
-  // 3. Strip Markdown Headings (# Header)
+  // 3. Strip Markdown Headings (# Header), and the line under the head of a table (| --- | ---: |)
   text = text.replace(/^#{1,6}\s+/gm, "");
+  text = text.replace(/^(?=[^\n]*---)[ \t|:-]+$\n?/gm, "");
 
   // 4. Strip Bold and Italics (**bold**, *italic*, __bold__, _italic_); but a star between two numbers is a sum, and a
   // line inside a word belongs to a name ("turn_on_light", which step 17 makes three words)
@@ -83,8 +94,7 @@ function cleanForSpeech(rawText, codeMode = "skip") {
 
   // 13. Translate speech-friendly symbols into natural words
   text = text.replace(/&/g, " and ");
-  text = text.replace(/@([a-zA-Z0-9_]+)/g, (_, handle) => `at ${handle}`);
-  text = text.replace(/@/g, " at ");
+  text = text.replace(/\s*@\s*/g, " at ");
   text = text.replace(/->|→|=>|⇒/g, ", ");
   text = text.replace(/< ?(?=\d)/g, " less than ");
   text = text.replace(/> ?(?=\d)/g, " more than ");

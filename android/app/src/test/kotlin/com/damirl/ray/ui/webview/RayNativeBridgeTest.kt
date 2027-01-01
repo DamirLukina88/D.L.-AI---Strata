@@ -43,6 +43,19 @@ class RayNativeBridgeTest {
 
 
     @Test
+    fun onlyAPictureOfTheTrustedPageIsSaved() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+        val address = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png)
+        org.junit.Assert.assertArrayEquals(png, Downloads.pictureBytes(address))
+        for (other in listOf("", "https://example.com/a.png", "data:text/html;base64,PGI+", "data:image/png;base64,PGI+", "data:image/png;base64,***")) {
+            org.junit.Assert.assertNull(other, Downloads.pictureBytes(other))
+        }
+        val bridge = RayNativeBridge(context = createDummyContext())
+        bridge.pageUrl = "https://example.com/"
+        assertFalse(bridge.savePicture(address, "a.png"))
+    }
+
+    @Test
     fun testBridgeAudioCall_invokesSpeechCleanerAndAudioSpeaker() {
         var deliveredSpeech = ""
         val context = createDummyContext()

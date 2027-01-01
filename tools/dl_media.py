@@ -328,16 +328,16 @@ def resolve_prompt_and_images(prompt: str, workspace: Path) -> tuple[str, list[s
 
 
 def build_user_message_content(prompt: str, workspace: Path, voice: bool = False,
-                               thinking: bool = True, device: str = "") -> str | list[dict]:
+                               thinking: bool = True, device: str = "", charts: bool = True) -> str | list[dict]:
     """Builds user message content. If attached images (or sampled video frames / PDF pages) exist,
     produces an OpenAI-compatible multimodal parts list (text + image_url blocks) for strata-vision;
-    otherwise returns a formatted text string.  A spoken prompt gets voice_note(thinking)."""
+    otherwise returns a formatted text string.  A spoken prompt gets voice_note(thinking, charts)."""
     resolved_prompt, images = resolve_prompt_and_images(prompt, workspace)
     clean_user_text = re.sub(r"\[(Attached image[^:\]]*|Image|Video|PDF|Binary file):[^\]]*\]", "", resolved_prompt).strip()
     if images and not clean_user_text:
         resolved_prompt = f"{resolved_prompt.strip()}\nDescribe this media and identify its key elements."
 
-    base_text = with_now(resolved_prompt, device) + (f"\n\n{voice_note(thinking)}" if voice else "")
+    base_text = with_now(resolved_prompt, device) + (f"\n\n{voice_note(thinking, charts)}" if voice else "")
     if not images:
         return base_text
 

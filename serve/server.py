@@ -991,7 +991,7 @@ def make_handler(svc: Service):
                 body = f.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", types[ext])
-                if name == "mermaid.min.js":                  # 3.6 MB with its version in the address: a phone loads it once
+                if name == "mermaid.min.js" and "v=" in self.path.partition("?")[2]:       # 3.6 MB, its version in the address: a phone loads it once
                     self.send_header("Cache-Control", "public, max-age=31536000, immutable")
                 else:
                     self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -1271,8 +1271,11 @@ def make_handler(svc: Service):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 # D.L. AI: no frames in the page (the Android app's bridge is injected into every frame, and the page
-                # embeds none), and no other site may frame it (clickjacking)
-                self.send_header("Content-Security-Policy", "frame-src 'none'; frame-ancestors 'self'")
+                # embeds none), and no other site may frame it (clickjacking).  Pictures, style sheets and fonts only from
+                # this server: a diagram in an answer could name one elsewhere, and its address would carry away what Ray
+                # knows, without a click (Mermaid fetches it while it draws, before app-13-diagram.js can look at the result)
+                self.send_header("Content-Security-Policy", "frame-src 'none'; frame-ancestors 'self'; img-src 'self' data: blob:; "
+                                 "style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
                 self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
                 self.send_header("Pragma", "no-cache")
@@ -2501,7 +2504,7 @@ def make_handler(svc: Service):
                                  "direct, with a light joke now and then. When you use an emoji for yourself in writing, "
                                  "it is 🐾 and no other animal. You speak only English, whatever language "
                                  "someone uses.")
-                    def voice_note(thinking=True):
+                    def voice_note(thinking=True, charts=True):
                         return "[Spoken prompt: your reply will be read aloud. Answer in plain speech, only in English.]"
             if not has_system:
                 messages.insert(0, {"role": "system", "content": RAY_ABOUT})
@@ -2509,7 +2512,7 @@ def make_handler(svc: Service):
             if is_voice and messages:
                 last_user = next((m for m in reversed(messages) if m.get("role") == "user"), None)
                 if last_user and isinstance(last_user.get("content"), str):
-                    v_note = voice_note(thinking=True)
+                    v_note = voice_note(thinking=True, charts=False)       # the voice drawer shows plain text: nothing is drawn there
                     if v_note and v_note not in last_user["content"]:
                         last_user["content"] += "\n" + v_note
 

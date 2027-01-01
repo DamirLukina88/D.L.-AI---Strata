@@ -18,14 +18,45 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   start script is `run-ray.sh`. The server code, the model profile in `tools/model-profiles/`, the tests and the engine
   branches (`ray-engine-67*`) stay. The coder's sections below are history.
 
+## Three audits of the charts, the diagrams and the fixes of 0.2.49, 2027-01-01
+
+Claude, Gemini 4 Neon and DeepSeek V4 Pro read the two changes below; DeepSeek read the corrections too, but gave no answer for
+saving, copying and redrawing (its connection broke off each time). What they found was tried in a browser or a test before
+it was changed:
+
+- **A diagram could load a picture or a style sheet from another address**, without a click, and the address could carry away
+  what Ray knows (a web page that he reads could make him write such a diagram). 7 of 9 tries reached a listener on this PC.
+  Now the page's Content-Security-Policy takes pictures, style sheets and fonts only from this server, and the page takes
+  settings and addresses out of a diagram. Each of the two alone stops all 9.
+- **Numbers were rounded:** 12.99 was shown as 13, 0.003 as 0, and the steps of an axis as 0.03, 0.05, 0.08. Every number is
+  shown as Ray wrote it now; only a label without room is short ("1.45B"), and the table has the whole number.
+- **"Read aloud" and "Copy" took the drawn picture:** the steps of the axis were read one by one. Ray's text is read now, as while
+  he writes it, and a chart is copied as its table. After two blocks that follow each other the rest of an answer was not
+  read at all.
+- **Size:** at 360 px, four of ten drawings from Ray's own answers had letters of 5 to 8 px. Diagrams keep letters of at least
+  8 px now and move sideways, and "Larger" shows them in full size. A chart that was drawn while another tab was shown had
+  letters twice as large; charts are redrawn when the width changes. Bars of many series had a negative width.
+- **Saved pictures** lost the end of a long title or legend and the total. The phone app could not save them at all: from its
+  next build on it can, and until then the page says so.
+- **Diagrams:** wrong colours after a change of the theme while one was drawn, a frozen page with more than 100 of them, and a
+  failed download of Mermaid that stayed until the page was loaded again.
+- **Dictation** took words of a diagram's style sheet as names ("arrowheadPath"). It reads Ray's text and the labels now.
+- **Terminal:** a chart was its JSON, without the sum that Ray leaves to the page. Now it is a table with bars and the sum
+  (`tools/dl_chart_text.py`). `DL_CHARTS=0` takes the blocks out of spoken prompts too, and in the phone's voice
+  drawer, which shows plain text, Ray is told to say the numbers instead.
+- **The end of the thinking** (upstream's #10440 and the rest of #12756): `</think>` written as text no longer ends it, and the one
+  that the server writes at the thinking budget is not held back with the start of a tool call, which left the answer empty.
+- **Markdown:** code blocks below an item of a list are shown as blocks, and numbered lists go on counting after them.
+- **Tests:** `tools/test_web_pictures.js` does the above in Chromium (skipped where Playwright is missing).
+
 ## Charts and diagrams in the answers, 2027-01-01
 
 - **Charts:** Ray writes the numbers as JSON in a `chart` block; the page (`serve/web/app-12-chart.js`) draws bars, lines or a
   ring, adds up the total itself and offers the numbers as a table and the chart as a PNG. Text that is not a valid chart
-  is shown as the code block it was before.
+  (also one with numbers of more than 15 digits) is shown as the code block it was before.
 - **Diagrams:** a `mermaid` block is drawn by Mermaid 11.17.2 (MIT, `serve/web/mermaid.min.js`, 3.6 MB, the file of the npm
-  package, served from this PC and loaded with the first diagram only). It runs in its strict mode, and scripts, pictures
-  and outside links are taken out of the result. A missing arrow (`A | yes | B`) and brackets in a label are repaired;
+  package, served from this PC and loaded with the first diagram only). It runs in its strict mode without the diagram's
+  own settings, and scripts, pictures, HTML and outside links are taken out of the result. A missing arrow (`A | yes | B`) and brackets in a label are repaired;
   what still fails is shown as text.
 - **The rule for Ray** (`CHART_RULE` in `tools/dl_prompt.py`): only numbers that the user gave or a tool returned, no sums of his
   own beside a chart, no picture where a sentence does. `DL_CHARTS=0` takes it out.
@@ -33,8 +64,8 @@ named `upstream-v0-2-*-review-*`); they are not part of this repository.
   got one, and all 10 were drawn in the browser; none of the 8 others got one. The two without wanted to call a tool
   first, which this test did not offer. Before the line about sums, one answer had a wrong total (1160 for 1410); after it,
   4 requests had none.
-- **Read aloud** a chart is "Here is a chart" with its title, and a diagram "Here is a diagram". The Android app says so from
-  its next build on.
+- **Read aloud** a chart is "Here is a chart" with its title, and a diagram "Here is a diagram". The Android app says so, and
+  saves them as pictures, from its next build on.
 
 ## Newer engine: upstream v0.2.49, 2027-01-01
 

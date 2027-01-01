@@ -77,9 +77,22 @@ def get_tts_status(env=None) -> dict:
     return {"available": bool(piper_path(env) and voice in have), "engine": "piper", "voice": voice, "voices": have}
 
 
-def _say_picture(m) -> str:
-    title = re.search(r'"title"\s*:\s*"([^"\\]+)"', m[2]) if m[1].lower() == "chart" else None
-    return f" Here is a chart: {title[1]}. " if title else " Here is a chart. " if m[1].lower() == "chart" else " Here is a diagram. "
+def _say_block(m) -> str:
+    """What is said for a fenced block: a chart or diagram, which the web app draws, is named; other code is left out."""
+    kind, code = (m[1].split() or [""])[0].lower(), m[2]
+    if kind in ("mermaid", "mmd") and code.strip():
+        return "Here is a diagram."
+    if kind == "chart":
+        try:
+            d = json.loads(code)
+            labels, series = d["labels"], d["series"]
+            if isinstance(labels, list) and labels and isinstance(series, list) and series and all(
+                    isinstance(s["values"], list) and len(s["values"]) == len(labels) for s in series):
+                title = d["title"].strip() if isinstance(d.get("title"), str) else ""
+                return f"Here is a chart{': ' + title if title else ''}{'' if title.endswith(('.', '!', '?')) else '.'}"
+        except (ValueError, TypeError, KeyError, RecursionError):
+            pass                                        # no chart: the page shows it as the code that it is
+    return "[Code block omitted.]"
 
 
 def clean_for_speech(text: str) -> str:
@@ -93,13 +106,15 @@ def clean_for_speech(text: str) -> str:
     text = re.sub(r"(?is)<think>.*?</think>", "", text)
     text = re.sub(r"(?is)<think>.*$", "", text)
 
-    # 2. Fenced code blocks: a chart or diagram (the web app draws them) by its title
-    text = re.sub(r"(?im)(?:^|\n)```(chart|mermaid)[ \t]*\n([\s\S]*?)(?:^|\n)```[ \t]*(?:\n|$)", _say_picture, text)
-    text = re.sub(r"(?m)(?:^|\n)```[^\n`]*\n[\s\S]*?(?:^|\n)```[ \t]*(?:\n|$)", " [Code block omitted.] ", text)
-    text = re.sub(r"(?m)(?:^|\n)```[^\n`]*\n[\s\S]*$", " [Code block omitted.] ", text)
+    # 2. Fenced code blocks, also those below an item of a list, and one whose end is missing.  The lines around a block
+    # stay as they are: the next block may start right behind it
+    text = re.sub(r"(?m)^```([^\n`]*)\n([\s\S]*?)^```[ \t]*$", _say_block, text)
+    text = re.sub(r"(?m)^[ \t]+```([^\n`]*)\n([\s\S]*?)^[ \t]*```[ \t]*$", _say_block, text)
+    text = re.sub(r"(?m)^[ \t]*```([^\n`]*)\n([\s\S]*)$", _say_block, text)
 
-    # 3. Strip Markdown Headings (# Header)
+    # 3. Strip Markdown Headings (# Header), and the line under the head of a table (| --- | ---: |)
     text = re.sub(r"(?m)^#{1,6}\s+", "", text)
+    text = re.sub(r"(?m)^(?=[^\n]*---)[ \t|:-]+$\n?", "", text)
 
     # 4. Strip Bold and Italics; but a star between two numbers is a sum, and a line inside a word belongs to a name
     # ("turn_on_light", which step 14 makes three words)
@@ -146,6 +161,7 @@ def clean_for_speech(text: str) -> str:
 
     # 12. Translate speech-friendly symbols
     text = re.sub(r"&", " and ", text)
+    text = re.sub(r"\s*@\s*", " at ", text)
     text = re.sub(r"->|→|=>|⇒", ", ", text)
     text = re.sub(r"< ?(?=\d)", " less than ", text)
     text = re.sub(r"> ?(?=\d)", " more than ", text)

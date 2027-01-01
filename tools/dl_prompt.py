@@ -486,9 +486,11 @@ def model_name(model: str | None = None) -> str:
 
 # a spoken prompt (the web Code tab's microphone) gets this after its text: the answer is read aloud.  No length limit:
 # "one to three short sentences" made spoken answers far shorter than typed ones (2026-10-23)
+VOICE_CHARTS = "Only when you are asked to show or draw something, add one chart or mermaid block. "      # out with CHART_RULE
+VOICE_NO_CHARTS = "Nothing is drawn where this answer is shown: no chart or mermaid block, say the numbers instead. "
 VOICE_NOTE = ("[Spoken prompt: your reply will be read aloud. Answer as fully as you would in writing, in plain speech: no "
               "tables, lists, code blocks, emoji, URLs or parentheses, and say numbers and units as a person would say "
-              "them. Only when you are asked to show or draw something, add one chart or mermaid block. Speak only English, whatever language the prompt is in, and do not mention that.]")
+              f"them. {VOICE_CHARTS}Speak only English, whatever language the prompt is in, and do not mention that.]")
 
 
 # The preamble (2026-10-29): the web app reads a spoken reply sentence by sentence as it is written, so one short
@@ -500,14 +502,18 @@ VOICE_PREAMBLE = (" If you use a tool, first write one short sentence saying wha
                   "not your reasoning.")
 
 
-def voice_note(thinking: bool = True) -> str:
-    """the note added to a spoken prompt; with the preamble sentence when the model thinks before answering"""
-    return VOICE_NOTE[:-1] + VOICE_PREAMBLE + "]" if thinking else VOICE_NOTE
+def voice_note(thinking: bool = True, charts: bool = True) -> str:
+    """the note added to a spoken prompt; with the preamble sentence when the model thinks before answering.
+    charts: False where the answer is shown as plain text (the phone's voice drawer)"""
+    note = VOICE_NOTE
+    if not charts or not chart_rule():
+        note = note.replace(VOICE_CHARTS, VOICE_NO_CHARTS if chart_rule() else "")
+    return note[:-1] + VOICE_PREAMBLE + "]" if thinking else note
 
 
 # Charts and diagrams in the answers (2027-01-01): the web app draws these two blocks (serve/web/app-12-chart.js and
-# app-13-diagram.js); the terminal shows their text.  Without the rules on numbers the model drew invented ones, and its
-# sums in the text were wrong.  DL_CHARTS=0 takes it out.
+# app-13-diagram.js); a terminal shows a chart as a table (dl_chart_text.py) and a diagram as its text.  Without the rules on
+# numbers the model drew invented ones, and its sums in the text were wrong.  DL_CHARTS=0 takes it out.
 CHART_RULE = (
     "- The web app and the phone draw two kinds of blocks. Use one only when a picture says more than a sentence, or when "
     "the user asks for one, and keep the text beside it short:\n"

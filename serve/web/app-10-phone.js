@@ -635,11 +635,14 @@ function hasOpenDrawer() {
   if (typeof document === "undefined") return false;
   const s = document.getElementById("sessions-drawer");
   const d = document.getElementById("drawer");
+  if (document.querySelector && document.querySelector(".rc--large")) return true;             // a diagram over the whole page
   return Boolean((s && s.dataset && s.dataset.open === "true") || (d && d.dataset && d.dataset.open === "true"));
 }
 
 function closeOpenDrawer() {
   if (typeof document === "undefined") return false;
+  const large = document.querySelector && document.querySelector(".rc--large");
+  if (large) { enlargeDiagram(large, false); return true; }
   const s = document.getElementById("sessions-drawer");
   if (s && s.dataset && s.dataset.open === "true") {
     if (typeof openSessions === "function") openSessions(false);

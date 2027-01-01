@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 import dl_cli as cli
+from dl_chart_text import ChartText
 from dl_cli import (C_ACCENT, C_ACCENT_BOLD, C_BOLD, C_GREEN, C_INK_SOFT, C_MUTED, C_RED, C_RESET,  # noqa: F401
                     C_YELLOW)
 
@@ -22,6 +23,7 @@ class Renderer:
     def __init__(self, client_id: str = ""):
         self.client_id = client_id
         self.stream = None            # "thinking" | "text" while a block is open
+        self.charts = ChartText()     # a ```chart block of the answer, as a table
         self.pending: str | None = None
         self.state: dict = {}
 
@@ -29,7 +31,7 @@ class Renderer:
         if self.stream == "thinking":
             sys.stdout.write(f"{C_RESET}\n\n")
         elif self.stream == "text":
-            sys.stdout.write("\n")
+            sys.stdout.write(self.charts.end() + "\n")
         self.stream = None
 
     def show(self, ev: dict, replay: bool = False) -> None:
@@ -53,7 +55,7 @@ class Renderer:
             if self.stream == "thinking":
                 w(f"{C_RESET}\n\n")
             self.stream = "text"
-            w(ev["text"])
+            w(self.charts.feed(ev["text"]))
         else:
             self._close()
             if t == "user":

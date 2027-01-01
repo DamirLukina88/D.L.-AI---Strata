@@ -2040,7 +2040,9 @@ class OutputParser:
         self.rbare = False           # #5804: the call held in the reasoning ("rcall") opened with <function= alone
         self.batch = False           # the call being finished is followed by another in the same wrapper
         self._final = False          # #4701: the turn has ended: a call held for what might follow it is decided now
+        self._force_think_end = False   # server-injected </think> (reasoning_close_retry / wrap-up): never a quoted tag
         self._special_think_tail: int | None = None   # distance from end of self.buf for a dedicated special </think> token (Qwen4 248069)
+        self.strict_think_end = False   # #10440: when True (tokenizer has a dedicated </think> token ID), literal non-special </think> text never ends thinking
         self._held = ""              # #5276/#5409: the end of a misspelt opener or a prefixed name still arriving (see _prefixed)
         # tool_choice "none" (#8649 / #7546): the request's tools stay in the prompt (the conversation's cached prefix),
         # but no call is read: an opener that arrives is the answer's text, and nothing counts as declared (the aliases
@@ -2926,7 +2928,9 @@ class OutputParser:
                         if not bare[1]:
                             return out
                         self.state, self.rbare = "rcall", True
-                    elif self.buf.startswith(THINK_END):
+                    elif self.buf.startswith(THINK_END) and (
+                            not self.strict_think_end or self._force_think_end
+                            or (self._special_think_tail is not None and len(self.buf) == self._special_think_tail)):
                         out += self._release(True)
                     elif CALL_START.startswith(self.buf) or THINK_END.startswith(self.buf) \
                             or (bare is None and self.recover and self.schemas and FUNC_START.startswith(self.buf)):
@@ -2969,7 +2973,10 @@ class OutputParser:
                         self.buf = self.buf[len(self.buf) - keep:]
                     return out
                 is_special_end = self._special_think_tail is not None and (len(self.buf) - i) == self._special_think_tail
-                quoted = False if is_special_end else self._quoted_think_end(i)
+                if self.strict_think_end and not (self._force_think_end or is_special_end):
+                    quoted = True                    # #10440: tokenizer has a dedicated </think> token ID; literal text </think> stays in reasoning
+                else:
+                    quoted = False if (self._force_think_end or is_special_end) else self._quoted_think_end(i)
                 if quoted is None:                   # held like a partial tag until the character after it is here
                     if i:
                         out.append(Event("reasoning", self._track(self.buf[:i])))

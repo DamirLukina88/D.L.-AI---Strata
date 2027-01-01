@@ -122,23 +122,25 @@ function codeSpeechEnd() {
   return true;
 }
 
+// What is read aloud of a card: the text as Ray wrote it, the same as while he writes it (cleanForSpeech names a chart
+// and leaves code out, which it cannot see in the drawn answer); of a command's output, what is shown.
+function codeSpoken(card) {
+  const el = card.querySelector(".cs-text") || card.querySelector(".code-mobile-card-body");
+  return (card.rayText || (el && (el.innerText || el.textContent)) || "").trim();
+}
+
 function codeOnTurnEnd() {
   if (codeSpeechEnd()) {                                         // read while it was written
     const cards = codeFeed() ? codeFeed().querySelectorAll(".code-mobile-card--assistant") : [];
-    const last = cards.length && cards[cards.length - 1].querySelector(".cs-text, .code-mobile-card-body");
-    if (last) code.lastSpokenText = (last.innerText || last.textContent || "").trim();
+    if (cards.length) code.lastSpokenText = codeSpoken(cards[cards.length - 1]);
   } else if (TTSController.willAutoSpeak() && code.turnFromVoice && !code.replaying) {
     const cards = codeFeed() ? codeFeed().querySelectorAll(".code-mobile-card--assistant") : [];
     if (cards.length) {
       const lastCard = cards[cards.length - 1];
-      const textEl = lastCard.querySelector(".cs-text") || lastCard.querySelector(".code-mobile-card-body");
-      const sp = lastCard.querySelector("[data-code-speak]");
-      if (textEl) {
-        const textToSpeak = (textEl.innerText || textEl.textContent || "").trim();
-        if (textToSpeak && textToSpeak !== code.lastSpokenText) {
-          code.lastSpokenText = textToSpeak;
-          TTSController.speakText(textToSpeak, sp);
-        }
+      const textToSpeak = codeSpoken(lastCard);
+      if (textToSpeak && textToSpeak !== code.lastSpokenText) {
+        code.lastSpokenText = textToSpeak;
+        TTSController.speakText(textToSpeak, lastCard.querySelector("[data-code-speak]"));
       }
     }
   }
@@ -153,7 +155,8 @@ function codeRenderCur(block) {
   const stick = codeAtBottom();
   const think = c.el.querySelector(".cs-think");
   if (c.thinking) { think.hidden = false; followText(think.querySelector(".cs-think-body"), c.thinking); }
-  c.el.querySelector(".cs-text").innerHTML = c.text ? markdown(c.text, !block) : "";
+  c.el.rayText = c.text;
+  drawAnswer(c.el.querySelector(".cs-text"), c.text ? markdown(c.text, !block) : "");
   if (stick) codeScroll(true);
 }
 function codeQueueRender() {
@@ -631,9 +634,7 @@ async function codeSend(text) {
     const cards = codeFeed() ? codeFeed().querySelectorAll(".code-mobile-card--assistant") : [];
     if (cards.length) {
       const lastCard = cards[cards.length - 1];
-      const textEl = lastCard.querySelector(".cs-text") || lastCard.querySelector(".code-mobile-card-body");
-      const sp = lastCard.querySelector("[data-code-speak]");
-      if (textEl) TTSController.speakText(textEl.innerText || textEl.textContent, sp);
+      TTSController.speakText(codeSpoken(lastCard), lastCard.querySelector("[data-code-speak]"));
     } else {
       toast("info", "No messages yet", "There is no assistant reply to speak.");
     }
@@ -765,9 +766,7 @@ if (codeFeed()) {
   codeFeed().addEventListener("click", (e) => {
     const sp = e.target.closest("[data-code-speak]");
     if (sp) {
-      const card = sp.closest(".code-mobile-card");
-      const textEl = card.querySelector(".cs-text") || card.querySelector(".code-mobile-card-body");
-      if (textEl) TTSController.speakText(textEl.innerText || textEl.textContent, sp);
+      TTSController.speakText(codeSpoken(sp.closest(".code-mobile-card")), sp);
       return;
     }
     const pa = e.target.closest("[data-prompt-edit],[data-prompt-rewind],[data-prompt-branch],[data-prompt-send],[data-prompt-send-branch],[data-prompt-cancel]");
@@ -779,7 +778,7 @@ if (codeFeed()) {
       const card = cp.closest(".code-mobile-card");
       const textEl = (blk && blk.querySelector("pre code")) ||
         (card && (card.querySelector(".cs-text") || card.querySelector(".code-mobile-card-body")));
-      if (textEl) copyText(textEl.innerText || textEl.textContent, cp);
+      if (textEl) copyText(answerText(textEl), cp);
       return;
     }
   });

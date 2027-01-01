@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from serve.speech import clean_for_speech  # noqa: E402
 
+CHART = '```chart\n{"type": "bar", "title": %s, "labels": ["a", "b"], "series": [{"name": "x", "values": [1, 2]}]}\n```'
 SPOKEN = {
     # money: "5 dollars million" and "1 dollars, 299.99" until 2027-01-01
     "It costs $5 million.": "It costs 5 million dollars.",
@@ -48,13 +49,31 @@ SPOKEN = {
     "<think>hmm</think>Yes.": "Yes.",
     "<think>still thinking": "",
     # drawn by the web app, so named and not read
-    'Look:\n```chart\n{"type": "bar", "title": "Power in May"}\n```\nLess.': "Look: Here is a chart: Power in May. Less.",
+    "Look:\n" + CHART % '"Power in May"' + "\nLess.": "Look: Here is a chart: Power in May. Less.",
     "So:\n```mermaid\nflowchart TD\nA --> B\n```": "So: Here is a diagram.",
+    # block after block: the page lost everything behind the second one until 2027-01-01
+    CHART % '"One"' + "\n" + CHART % '"Two"' + "\nAll done.": "Here is a chart: One. Here is a chart: Two. All done.",
+    "```js\na\n```\n" + CHART % '"After"' + "\nThe end.": "[Code block omitted.] Here is a chart: After. The end.",
+    CHART % '"Before"' + "\n```py\nprint(1)\n```\nThe end.": "Here is a chart: Before. [Code block omitted.] The end.",
+    # a title with escapes, none, or one that ends a sentence; another name; an end that is missing; no chart at all
+    CHART % '"Ray\\u0027s \\"best\\" May"': 'Here is a chart: Ray\'s "best" May.',
+    CHART % '"  "': "Here is a chart.",
+    CHART % '"Is it warm?"': "Here is a chart: Is it warm?",
+    "```mmd\ngraph TD\nA-->B\n```": "Here is a diagram.",
+    "So:\n" + (CHART % '"Cut"').removesuffix("\n```"): "So: Here is a chart: Cut.",
+    'So:\n```chart\n{"title": "Half", "labels": ["a"': "So: [Code block omitted.]",
+    '```chart\n{"title": "No numbers"}\n```\nHm.': "[Code block omitted.] Hm.",
+    '```chart\n{"title": "One is missing", "labels": ["a", "b"], "series": [{"values": [1]}]}\n```': "[Code block omitted.]",
+    '```chart\n{"title": "No values", "labels": ["a"], "series": [1]}\n```': "[Code block omitted.]",
+    # below an item of a list, and a table: "--- ---:" was read
+    "1. Do this:\n   ```bash\n   ls\n   ```\n2. Then that.": "Do this: [Code block omitted.] Then that.",
+    "| Room | Temp |\n|---|---:|\n| Bath | 23 °C |": "Room Temp Bath 23 degrees Celsius",
+    "Write to ann@example.com or @bob.": "Write to ann at example.com or at bob.",       # "annat example.com"
 }
 LINES = {
     "You need:\n\n- milk\n- eggs\n3. bread": ["You need:", "milk", "eggs", "bread"],
     "You need:\r\n- milk\r\n- eggs": ["You need:", "milk", "eggs"],
-    "Try:\r\n```js\r\nlet a;\r\n```\r\nDone.": ["Try: [Code block omitted.] Done."],
+    "Try:\r\n```js\r\nlet a;\r\n```\r\nDone.": ["Try:", "[Code block omitted.]", "Done."],
 }
 PAGE = r"""
 const src = require("./web_app_source").appJsText();

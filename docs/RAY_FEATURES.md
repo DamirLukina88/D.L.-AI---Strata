@@ -143,7 +143,8 @@ and `dl_cli.py --attach` in a terminal are clients of the same session, allowing
 and seamlessly inspect or continue it from your terminal:
 - Native Markdown formatting, folding reasoning streams, and expandable tool cards.
 - **Charts and diagrams:** ask "show it as a chart" or "draw how this works". The web app draws bars, lines, rings, flow charts and
-  sequence diagrams, in light and dark, each with a button to save it as a picture; charts have a table of their numbers.
+  sequence diagrams, in light and dark, each with a button to save it as a picture (in the Android app from its next build on);
+  charts have a table of their numbers. In a terminal a chart is a table with bars.
 - **Approvals for destructive actions:** recursive deletes, `sudo`, disk tools, git history rewriting, and writes outside workspace require explicit Approve/Deny.
 - **YOLO Mode & Infinite Continuation:** `/yolo` disables approval prompts per session and enables infinite autonomous auto-continuation past `DL_MAX_TURNS` for complex workflows.
 - **Saved conversations:** `/clear` and the **New** button save the conversation they end, so nothing is lost.

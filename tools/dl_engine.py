@@ -31,8 +31,10 @@ except ImportError:
     dl_profile,
 )
 try:
+    from .dl_chart_text import ChartText
     from .dl_tools_schema import DL_TOOLS
 except ImportError:
+    from dl_chart_text import ChartText
     from dl_tools_schema import DL_TOOLS
 
 
@@ -170,6 +172,7 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
     reasoning_closed = False
     full_reasoning = []
     full_content = []
+    charts = ChartText()                    # printed here, a ```chart block is a table (the clients of a session do it themselves)
     tool_calls_dict = {}
     tok_count = 0
     finish_reason = None
@@ -315,7 +318,7 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
                         if reasoning_started and not reasoning_closed:
                             sys.stdout.write(f"{C_RESET}\n\n")
                             reasoning_closed = True
-                        sys.stdout.write(content_chunk)
+                        sys.stdout.write(charts.feed(content_chunk))
                         sys.stdout.flush()
                         full_content.append(content_chunk)
 
@@ -345,7 +348,7 @@ def stream_chat_turn(messages: list[dict], url: str, api_key: str, tools: list[d
                 if reasoning_started and not reasoning_closed:
                     sys.stdout.write(f"{C_RESET}\n")
                 if full_content:
-                    sys.stdout.write("\n")
+                    sys.stdout.write(charts.end() + "\n")
                 sys.stdout.flush()
 
     except urllib.error.HTTPError as e:

@@ -57,9 +57,27 @@ class SpeechCleanerTest {
 
     @Test
     fun namesAChartInsteadOfReadingIt() {
-        val chart = "Look:\n```chart\n{\"type\": \"bar\", \"title\": \"Power in May\"}\n```\nLess than in April."
-        assertEquals("Look: Here is a chart: Power in May. Less than in April.", SpeechCleaner.clean(chart))
-        assertEquals("So: Here is a diagram.", SpeechCleaner.clean("So:\n```mermaid\nflowchart TD\nA --> B\n```"))
+        // the same examples as in tools/test_speech_text.py
+        fun chart(title: String) = "```chart\n{\"title\": $title, \"labels\": [\"a\"], \"series\": [{\"name\": \"x\", \"values\": [1]}]}\n```"
+        val spoken = mapOf(
+            "Look:\n" + chart("\"Power in May\"") + "\nLess." to "Look:\nHere is a chart: Power in May.\nLess.",
+            "So:\n```mermaid\nflowchart TD\nA --> B\n```" to "So:\nHere is a diagram.",
+            chart("\"One\"") + "\n" + chart("\"Two\"") + "\nAll done." to "Here is a chart: One.\nHere is a chart: Two.\nAll done.",
+            "```js\na\n```\n" + chart("\"After\"") + "\nThe end." to "[Code block omitted.]\nHere is a chart: After.\nThe end.",
+            chart("\"Before\"") + "\n```py\nprint(1)\n```\nThe end." to "Here is a chart: Before.\n[Code block omitted.]\nThe end.",
+            chart("\"Ray\\u0027s \\\"best\\\" May\"") to "Here is a chart: Ray's \"best\" May.",
+            chart("\"  \"") to "Here is a chart.",
+            chart("\"Is it warm?\"") to "Here is a chart: Is it warm?",
+            "```mmd\ngraph TD\nA-->B\n```" to "Here is a diagram.",
+            "So:\n" + chart("\"Cut\"").removeSuffix("\n```") to "So:\nHere is a chart: Cut.",
+            "So:\n```chart\n{\"title\": \"Half\", \"labels\": [\"a\"" to "So:\n[Code block omitted.]",
+            "```chart\n{\"title\": \"One is missing\", \"labels\": [\"a\", \"b\"], \"series\": [{\"values\": [1]}]}\n```" to "[Code block omitted.]",
+            "```chart\n{\"title\": \"No values\", \"labels\": [\"a\"], \"series\": [1]}\n```" to "[Code block omitted.]",
+            "1. Do this:\n   ```bash\n   ls\n   ```\n2. Then that." to "Do this:\n[Code block omitted.]\nThen that.",
+            "| Room | Temp |\n|---|---:|\n| Bath | 23 °C |" to "Room Temp \n Bath 23 degrees Celsius",
+            "Write to ann@example.com or @bob." to "Write to ann at example.com or at bob.",
+        )
+        for ((written, heard) in spoken) assertEquals(written, heard, SpeechCleaner.clean(written))
     }
 
     @Test

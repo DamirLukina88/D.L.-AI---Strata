@@ -197,6 +197,10 @@ class RayNativeBridge(
     @JavascriptInterface
     fun downloadFile(url: String, fileName: String): Boolean = trusted("downloadFile") && Downloads.enqueue(context, url, fileName)
 
+    // A chart or diagram of an answer that is saved as a picture (a PNG as a data: address): into Downloads, see Downloads
+    @JavascriptInterface
+    fun savePicture(dataUrl: String, fileName: String): Boolean = trusted("savePicture") && Downloads.savePicture(context, dataUrl, fileName)
+
     // "Ok Ray" on or off (the switch in the web app's About card); see WakeWord
     @JavascriptInterface
     fun isWakeWordOn(): Boolean = trusted("isWakeWordOn") && com.damirl.ray.assistant.WakeWord.isOn(context)

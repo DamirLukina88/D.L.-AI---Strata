@@ -160,6 +160,21 @@ class PageRefusesFrames(PhoneRelayNeedsTheKey):
             self.assertIn("frame-ancestors 'self'", csp)
             self.assertEqual(r.headers.get("X-Frame-Options"), "SAMEORIGIN")
 
+    def test_the_page_loads_nothing_from_elsewhere(self):
+        """A diagram in an answer can name a picture or a style sheet on another site, whose address would carry away what
+        Ray knows (2027-01-01: Mermaid fetched it while it drew)."""
+        with urllib.request.urlopen(self.base + "/", timeout=10) as r:
+            rules = dict(rule.split(None, 1) for rule in r.headers["Content-Security-Policy"].split("; "))
+        self.assertEqual(rules["img-src"], "'self' data: blob:")
+        self.assertEqual(rules["font-src"], "'self' data:")
+        self.assertEqual(rules["style-src"], "'self' 'unsafe-inline'")
+        self.assertEqual(rules["object-src"], "'none'")
+
+    def test_only_the_versioned_address_of_mermaid_is_kept_for_a_year(self):
+        for address, kept in (("/web/mermaid.min.js?v=11.17.2", True), ("/web/mermaid.min.js", False), ("/web/app.js?v=1", False)):
+            with self.subTest(address=address), urllib.request.urlopen(self.base + address, timeout=10) as r:
+                self.assertEqual("immutable" in r.headers["Cache-Control"], kept)
+
 
 class PhoneRelayRefusesAForeignPage(unittest.TestCase):
     """Without an api_key (the default on 127.0.0.1), a page on any site could send a "simple" cross-site text/plain

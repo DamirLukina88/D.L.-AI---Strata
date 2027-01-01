@@ -992,7 +992,8 @@ class Session:
             self.messages.append({"role": "user", "dl_turn": self._turn_seq,
                                   "content": cli.build_user_message_content(prompt, current_ws, voice=item["voice"],
                                                                             thinking=resolved_effort != "none",
-                                                                            device=self.device_of(item.get("origin")))})
+                                                                            device=self.device_of(item.get("origin")),
+                                                                            charts=item.get("origin") != "ray-android")})
             try:
                 self.save()
             except OSError:
@@ -1149,7 +1150,8 @@ class Session:
         self.messages.append({"role": "user", "dl_turn": getattr(self, "_turn_seq", None),
                               "content": cli.build_user_message_content(prompt, self.workspace, voice=voice,
                                                                         thinking=resolved_effort != "none",
-                                                                        device=self.device_of(getattr(self, "_turn_origin", "")))})
+                                                                        device=self.device_of(getattr(self, "_turn_origin", "")),
+                                                                        charts=getattr(self, "_turn_origin", "") != "ray-android")})
         try:
             self.save()
         except OSError:

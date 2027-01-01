@@ -1846,8 +1846,21 @@ class Service:
                 te_plain = self.tok.encode(THINK_END, parse_special=False)
                 if len(te_special) == 1 and te_special != te_plain:
                     think_end_special_id = te_special[0]
+                    if hasattr(parser, "strict_think_end"):
+                        parser.strict_think_end = True
             except Exception:                           # noqa: BLE001
                 think_end_special_id = None
+
+        def _feed_token(tid: int, piece: str):
+            """Feed decoded token piece, splitting off any flushed broken-UTF-8 prefix before a real special control token."""
+            if think_end_special_id is not None:
+                is_sp = tid == think_end_special_id
+                if is_sp and piece != THINK_END and piece.endswith(THINK_END):       # #12756: text held by the detokenizer comes with it
+                    return (parser.feed_token(piece[:-len(THINK_END)], is_special=False)
+                            + parser.feed_token(THINK_END, is_special=True))
+                return parser.feed_token(piece, is_special=is_sp)
+            return parser.feed(piece)
+
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         run_tok, run_len, repeated = None, 0, False     # #606: the current run of one repeated token
         thinking_n = 0                                  # tokens written while thinking (Responses' reasoning_tokens)
@@ -2032,15 +2045,7 @@ class Service:
                                     break
                                 piece = detok.push(t)
                                 tail = (tail + piece)[-2:]
-                                if think_end_special_id is not None:
-                                    is_sp = t == think_end_special_id
-                                    if is_sp and piece != THINK_END and piece.endswith(THINK_END):       # #12756: text held by the detokenizer comes with it
-                                        evs = cut(parser.feed_token(piece[:-len(THINK_END)])
-                                                  + parser.feed_token(THINK_END, is_special=True))
-                                    else:
-                                        evs = cut(parser.feed_token(piece, is_special=is_sp))
-                                else:
-                                    evs = cut(parser.feed(piece))
+                                evs = cut(_feed_token(t, piece))
                                 self._note(n, evs, st, rate)
                                 last_print = self._progress(last_print, st=st)
                                 for ev in evs:
@@ -2161,14 +2166,18 @@ class Service:
                             if max_new - n - len(extra) >= 1:
                                 print("[strata] the reply ended inside its thinking with no answer: closing the "
                                       "thinking once and continuing (reasoning_close_retry)", flush=True)
-                                for t in extra:
-                                    n += 1
-                                    raw_ids.append(t)
-                                    thinking_n += parser.state in ("reasoning", "rcall")
-                                    evs = cut(parser.feed(detok.push(t)))
-                                    self._note(n, evs, st, rate)
-                                    for ev in evs:
-                                        yield "event", ev
+                                parser._force_think_end = True
+                                try:
+                                    for t in extra:
+                                        n += 1
+                                        raw_ids.append(t)
+                                        thinking_n += parser.state in ("reasoning", "rcall")
+                                        evs = cut(_feed_token(t, detok.push(t)))
+                                        self._note(n, evs, st, rate)
+                                        for ev in evs:
+                                            yield "event", ev
+                                finally:
+                                    parser._force_think_end = False
                                 prompt = prompt + seg + extra
                                 finish = "length"
                                 continue
@@ -2253,7 +2262,7 @@ class Service:
                                         raw_ids.append(t)
                                         seg.append(t)
                                         thinking_n += parser.state in ("reasoning", "rcall")
-                                        evs = cut(parser.feed(detok.push(t)))
+                                        evs = cut(_feed_token(t, detok.push(t)))
                                         self._note(n, evs, st, rate)
                                         for ev in evs:
                                             yield "event", ev
@@ -2271,14 +2280,18 @@ class Service:
                         if wrap:
                             print(f"[strata] thinking budget reached ({thought} tokens): wrapping up the thinking",
                                   flush=True)
-                        for t in extra:
-                            n += 1
-                            raw_ids.append(t)
-                            thinking_n += parser.state in ("reasoning", "rcall")
-                            evs = cut(parser.feed(detok.push(t)))
-                            self._note(n, evs, st, rate)
-                            for ev in evs:
-                                yield "event", ev
+                        parser._force_think_end = bool(wrap)
+                        try:
+                            for t in extra:
+                                n += 1
+                                raw_ids.append(t)
+                                thinking_n += parser.state in ("reasoning", "rcall")
+                                evs = cut(_feed_token(t, detok.push(t)))
+                                self._note(n, evs, st, rate)
+                                for ev in evs:
+                                    yield "event", ev
+                        finally:
+                            parser._force_think_end = False
                         if stops is not None and stops.hit is not None:
                             finish = "stop"
                             break
