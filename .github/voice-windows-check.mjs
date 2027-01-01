@@ -70,3 +70,9 @@ began = Date.now();
 const last = await (await post(`/api/dictation/${id}?finished=yes`, Buffer.alloc(0))).json();
 check('live', last, Date.now() - began);
 console.log(`slowest piece of live text: ${slowest} ms`);
+
+// A list: every line is spoken, with a pause behind it.
+const seconds = async (text) => (await (await post('/api/speech', JSON.stringify({ text, voice: '', speed: 1 }))).arrayBuffer()).byteLength / (rate * 2);
+const [asList, asSentence] = [await seconds('You need:\nmilk\neggs\nbread'), await seconds('You need: milk eggs bread')];
+console.log(`spoken: a list ${asList.toFixed(1)} s, the same words in one line ${asSentence.toFixed(1)} s`);
+assert.ok(asList > asSentence + 0.6, 'a list has no pauses');

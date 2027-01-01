@@ -17,8 +17,12 @@ use crate::sound::{from_16_bit, samples, short_silence};
 /// mistake in the input.
 const LONGEST_PIECE: usize = 65 * 16_000 * 2;
 
-/// So many seconds are kept while nobody speaks. The first word may begin in them.
+/// At least so many seconds are kept while nobody speaks. The first word may begin in them.
 const BEFORE_SPEECH: f32 = 1.0;
+
+/// The recognition takes this many samples at a time (320 ms). Silence is only cut off in whole blocks: then the text
+/// is exactly the same as it would be without the cut.
+const BLOCK: usize = 5120;
 
 /// Listens until the speaker has finished. `language` is a code, or "auto" to find out.
 ///
@@ -122,11 +126,15 @@ impl Chooser {
         }
         let mut language = language::by_sound(models, &self.sound, writer.language, heard)?;
         if check_words {
-            let Some(checked) = language::by_words(models, &self.sound, language, heard)? else {
-                self.forget_silence(); // it was only a cough, or some other noise
-                return Ok(None);
-            };
-            language = checked;
+            match language::by_words(models, &self.sound, language, heard)? {
+                Some(checked) => language = checked,
+                // the live text has words, so somebody has spoken, and nothing of this sound may be lost
+                None if writer.has_words() => language = writer.language,
+                None => {
+                    self.forget_silence(); // it was only a cough, or some other noise
+                    return Ok(None);
+                }
+            }
             self.checks_done = CHECK_WORDS_AT.iter().filter(|&&at| samples(at) <= self.sound.len()).count();
         }
         Ok((language != writer.language).then_some(language))
@@ -135,7 +143,8 @@ impl Chooser {
     /// Nobody has said a word yet: keeps only the newest sound.
     fn forget_silence(&mut self) {
         self.somebody_spoke = false;
-        self.sound.drain(..self.sound.len().saturating_sub(samples(BEFORE_SPEECH)));
+        let blocks = self.sound.len().saturating_sub(samples(BEFORE_SPEECH)) / BLOCK;
+        self.sound.drain(..blocks * BLOCK);
     }
 
     /// After the last planned check the language stays as it is.

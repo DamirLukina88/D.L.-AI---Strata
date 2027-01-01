@@ -45,10 +45,10 @@ export interface Speech {
 
 /** Speaks a text and returns a WAV file. `gone` ends the work when nobody is waiting for it any more. */
 export async function speak(settings: Settings, { text, voice, speed }: Speech, gone: AbortSignal): Promise<Buffer> {
-  // Piper makes a new sound file for every line, and a player would stop after the first: so it gets only one line.
-  const line = text.replace(/\s+/g, ' ').trim();
-  if (!line) throw new WebError(400, 'There is no text to speak.');
-  if (line.length > LONGEST_TEXT) throw new WebError(413, 'The text is too long. Send it in smaller pieces.');
+  // Piper makes a pause after every line, so the things on a list do not run together. Empty lines would only be silence.
+  const lines = text.split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  if (!lines) throw new WebError(400, 'There is no text to speak.');
+  if (lines.length > LONGEST_TEXT) throw new WebError(413, 'The text is too long. Send it in smaller pieces.');
   if (!settings.piper) throw new WebError(503, 'Piper is not installed. See the README.');
 
   const name = voice || settings.voice;
@@ -68,7 +68,7 @@ export async function speak(settings: Settings, { text, voice, speed }: Speech, 
   await takeTurn();
   try {
     if (gone.aborted) throw new WebError(408, 'Nobody is waiting for this any more.');
-    const sound = await runPiper(settings.piper, options, line, gone);
+    const sound = await runPiper(settings.piper, options, lines, gone);
     return wavFile(sound, await samplesPerSecond(file));
   } finally {
     giveTurn();
@@ -90,7 +90,7 @@ function voiceOptions(program: string, voiceFile: string): string[] {
 }
 
 /** Runs Piper once and collects the bare sound. */
-async function runPiper(program: string, options: string[], line: string, gone: AbortSignal): Promise<Buffer> {
+async function runPiper(program: string, options: string[], text: string, gone: AbortSignal): Promise<Buffer> {
   let problem = '';
   try {
     const piper = spawn(program, options, {
@@ -99,9 +99,9 @@ async function runPiper(program: string, options: string[], line: string, gone: 
       signal: gone,
       timeout: PATIENCE_MS,
     });
-    piper.stderr.setEncoding('utf8').on('data', (text) => (problem += text));
+    piper.stderr.setEncoding('utf8').on('data', (words) => (problem += words));
     piper.stdin.on('error', () => {}); // it stopped early: the check below reports that
-    piper.stdin.end(line);
+    piper.stdin.end(text);
 
     // "close" comes when Piper has ended and all of its sound has arrived. Only then we know that nothing is missing.
     const [sound, [code]] = await Promise.all([buffer(piper.stdout), once(piper, 'close')]);
