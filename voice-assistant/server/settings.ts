@@ -14,6 +14,9 @@ import { delimiter, join } from 'node:path';
 /** The folder that holds this project. */
 export const PROJECT_FOLDER = join(import.meta.dirname, '..');
 
+/** Programs have names like "piper.exe" on Windows, and just "piper" everywhere else. */
+const PROGRAM_ENDING = process.platform === 'win32' ? '.exe' : '';
+
 export interface Settings {
   /** Where this server listens. Only this computer can reach it. */
   port: number;
@@ -21,7 +24,7 @@ export interface Settings {
   strataUrl: string;
   /** Strata's API key, if it has one. It stays in this server and is never sent to the web page. */
   strataKey: string;
-  /** The dictation program, built by install.sh. */
+  /** The dictation program, built by the installer. */
   recognizer: string;
   /** The folder with the speech recognition models. */
   models: string;
@@ -41,9 +44,9 @@ export function readSettings(environment: NodeJS.ProcessEnv = process.env): Sett
     port: Number(environment.VOICE_PORT) || 8600,
     strataUrl: (environment.STRATA_URL || 'http://127.0.0.1:8080').replace(/\/+$/, ''),
     strataKey: environment.STRATA_API_KEY || '',
-    recognizer: environment.VOICE_RECOGNIZER || join(downloads, 'bin', 'voice-recognizer'),
+    recognizer: environment.VOICE_RECOGNIZER || join(downloads, 'bin', `voice-recognizer${PROGRAM_ENDING}`),
     models: environment.VOICE_MODELS || join(downloads, 'models'),
-    piper: environment.PIPER || installedPiper(join(downloads, 'piper', 'piper')) || findProgram('piper', environment),
+    piper: environment.PIPER || installedPiper(join(downloads, 'piper', `piper${PROGRAM_ENDING}`)) || findProgram('piper', environment),
     voices,
     voice: environment.PIPER_VOICE || standardVoice(voices),
   };
@@ -61,13 +64,13 @@ function standardVoice(folder: string): string {
   return !installed(RAYS_VOICE) && installed(FREE_VOICE) ? FREE_VOICE : RAYS_VOICE;
 }
 
-/** The voices that install.sh has fetched. Without them, the folder where many people keep their Piper voices. */
+/** The voices that the installer has fetched. Without them, the folder where many people keep their Piper voices. */
 function voicesFolder(ours: string): string {
   const hasVoices = existsSync(ours) && readdirSync(ours).some((file) => file.endsWith('.onnx'));
   return hasVoices ? ours : join(homedir(), '.local', 'share', 'piper', 'voices');
 }
 
-/** The Piper that install.sh has fetched, if it is there. */
+/** The Piper that the installer has fetched, if it is there. */
 function installedPiper(ours: string): string | undefined {
   return canRun(ours) ? ours : undefined;
 }
@@ -75,10 +78,10 @@ function installedPiper(ours: string): string | undefined {
 /** Looks for a program where the system looks for programs, and in the user's own program folder. */
 function findProgram(name: string, environment: NodeJS.ProcessEnv): string | undefined {
   const folders = [...(environment.PATH ?? '').split(delimiter), join(homedir(), '.local', 'bin')];
-  return folders.filter(Boolean).map((folder) => join(folder, name)).find(canRun);
+  return folders.filter(Boolean).map((folder) => join(folder, name + PROGRAM_ENDING)).find(canRun);
 }
 
-/** Whether there is a file here that we may run. */
+/** Whether there is a file here that we may run. Windows has no such permission: there, this only says that the file exists. */
 export function canRun(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);

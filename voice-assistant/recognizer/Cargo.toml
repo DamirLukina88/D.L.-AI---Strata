@@ -7,7 +7,7 @@ description = "Local dictation for the Strata voice assistant: sound in, live te
 publish = false
 
 [dependencies]
-# The speech recognition itself (Telegram, Apache-2.0). `install.sh` puts its source here, at one checked version.
+# The speech recognition itself (Telegram, Apache-2.0). The installer puts its source here, at one checked version.
 tinyasr = { path = "../downloads/tinyasr" }
 # Reads Hunspell word lists, to tell real words from misheard ones (MPL-2.0).
 spellbook = "0.4.2"

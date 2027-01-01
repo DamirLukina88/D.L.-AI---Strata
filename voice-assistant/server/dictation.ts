@@ -33,7 +33,10 @@ const MOST_DICTATIONS = 2;
 /** A dictation ends when nothing arrives for this long. It is also the longest we wait for one answer. */
 const PATIENCE_MS = 20_000;
 
-/** The recognizer needs nothing from our environment, so it does not get to see any keys or passwords in it. */
+/**
+ * The recognizer needs nothing from our environment, so it does not get to see any keys or passwords in it. On Windows,
+ * Node adds the few variables without which no program can start there, such as SYSTEMROOT.
+ */
 const EMPTY_ENVIRONMENT = { LANG: 'C.UTF-8' };
 
 /** The dictations that are running now, oldest first. */
@@ -148,7 +151,7 @@ export async function dictationLanguages(settings: Settings): Promise<string[]> 
 /** Starts the recognizer program. */
 function startRecognizer(settings: Settings, language: string, source: string, names: string) {
   if (!canRun(settings.recognizer)) {
-    throw new WebError(503, 'Dictation is not installed yet. Run install.sh first.');
+    throw new WebError(503, 'Dictation is not installed yet. Run the installer first (see README.md).');
   }
   const program = spawn(settings.recognizer, [settings.models, language, source, names], { env: EMPTY_ENVIRONMENT });
   program.stderr.setEncoding('utf8').on('data', (problem) => console.error(`recognizer: ${problem.trim()}`));

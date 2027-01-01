@@ -3,6 +3,8 @@
  *
  * They run without the speech models, without Piper and without a Strata server. Small stand-in programs take their
  * place: they answer in the same format, so we can see that everything is passed on correctly.
+ *
+ * The stand-ins are scripts, and Windows can only start real programs. So the tests that need one are skipped there.
  */
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -36,10 +38,13 @@ process.stdin.on('data', (piece) => {
 process.stdin.on('end', () => source === 'recording' && answer('recording of ' + data.length));
 `;
 
-/** "Speaks" by sending its options and the text back behind the letters that begin a WAV file. */
+/** "Speaks" by sending its options and the text back instead of sound. */
 const PIPER = `#!${process.execPath}
-process.stdin.on('data', (text) => process.stdout.write('RIFF ' + process.argv.slice(2).join(' ') + ' ' + text));
+process.stdin.on('data', (text) => process.stdout.write(process.argv.slice(2).join(' ') + ' ' + text));
 `;
+
+/** Added to each test that starts a stand-in program. */
+const withPrograms = { skip: process.platform === 'win32' && 'Windows cannot start a script as a program' };
 
 let folder = '';
 let strata: Server;
@@ -55,7 +60,7 @@ before(async () => {
     await chmod(join(folder, name), 0o755);
   }
   await writeFile(join(folder, 'anna.onnx'), '');
-  await writeFile(join(folder, 'anna.onnx.json'), '{}');
+  await writeFile(join(folder, 'anna.onnx.json'), '{"audio":{"sample_rate":16000}}');
 
   strata = createServer(async (request, response) => {
     if (request.url === '/v1/models') return void response.end('{}');
@@ -92,12 +97,12 @@ async function listen(which: Server): Promise<number> {
 
 const post = (path: string, body: BodyInit, headers = {}) => fetch(address + path, { method: 'POST', body, headers });
 
-test('the page learns what works on this computer', async () => {
+test('the page learns what works on this computer', withPrograms, async () => {
   const status = await (await fetch(`${address}/api/status`)).json();
   assert.deepEqual(status, { languages: ['auto', 'en', 'de'], voices: ['anna'], voice: 'anna', strata: 'ready' });
 });
 
-test('a dictation goes to the recognizer piece by piece', async () => {
+test('a dictation goes to the recognizer piece by piece', withPrograms, async () => {
   const { id } = await (await post('/api/dictation', '{"language":"de","names":"Ray"}')).json();
   const first = await (await post(`/api/dictation/${id}`, new Uint8Array(100))).json();
   assert.deepEqual(first, { language: 'de', text: '100 bytes', heard: '' });
@@ -106,23 +111,27 @@ test('a dictation goes to the recognizer piece by piece', async () => {
   assert.equal((await post(`/api/dictation/${id}`, new Uint8Array(2))).status, 404); // it is over
 });
 
-test('a third dictation ends the oldest one', async () => {
+test('a third dictation ends the oldest one', withPrograms, async () => {
   const start = async () => (await (await post('/api/dictation', '{"language":"en"}')).json()).id;
   const ids = [await start(), await start(), await start()];
   const answers = await Promise.all(ids.map((id) => post(`/api/dictation/${id}?finished=yes`, new Uint8Array(2))));
   assert.deepEqual(answers.map((answer) => answer.status), [404, 200, 200]);
 });
 
-test('a whole recording is written down in one go', async () => {
+test('a whole recording is written down in one go', withPrograms, async () => {
   const heard = await (await post('/api/recording?language=auto', new Uint8Array(50))).json();
   assert.equal(heard.text, 'recording of 50');
 });
 
-test('Piper gets one line of text and the right pace', async () => {
+test('Piper gets one line of text and the right pace', withPrograms, async () => {
   const answer = await post('/api/speech', JSON.stringify({ text: 'Two\nlines', voice: '', speed: 2 }));
   assert.equal(answer.headers.get('content-type'), 'audio/wav');
-  const sound = await answer.text();
-  assert.match(sound, /--length_scale 0\.500 .* Two lines$/);
+  const sound = Buffer.from(await answer.arrayBuffer());
+  assert.match(sound.subarray(44).toString(), /--length_scale 0\.500 .* Two lines$/);
+  // the header in front of the sound: its size, and the 16,000 samples a second from the voice's description
+  assert.equal(sound.subarray(0, 4).toString(), 'RIFF');
+  assert.equal(sound.readUInt32LE(24), 16_000);
+  assert.equal(sound.readUInt32LE(40), sound.length - 44);
 });
 
 test('Strata gets the conversation and the key, and a hint when the answer is spoken', async () => {

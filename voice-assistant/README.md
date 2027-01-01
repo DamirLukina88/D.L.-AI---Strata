@@ -20,8 +20,9 @@ Windows some people report that it never connects
 
 ## Try it
 
-You need Linux, [Node](https://nodejs.org) 24.12 or newer (Strata needs it too), and [Rust](https://rustup.rs). Then it is three
-steps.
+These steps are for Linux. For Windows, see [the next section](#windows-new-please-test).
+
+You need [Node](https://nodejs.org) 24.12 or newer (Strata needs it too), and [Rust](https://rustup.rs). Then it is three steps.
 
 **1. Get this folder:**
 
@@ -51,6 +52,33 @@ npm start
 If Strata is running on its usual address, it answers your questions. If not, every question gets a sample answer, so you
 can try everything without a model.
 
+### Windows (new, please test)
+
+I mainly use Linux. This is a port of the Linux version, and a few things work differently on Windows (see below). **It needs
+testing: please [tell me](https://github.com/Niko1221/Strata/issues/12631) whether it works for you, and what does not.**
+
+You need a 64-bit Windows 10 or 11, and [Node](https://nodejs.org) 24.12 or newer. Rust is not needed.
+
+**1. Get this folder**, as in step 1 above. Or download the
+[ZIP file](https://github.com/DamirLukina88/D.L.-AI---Strata/archive/refs/heads/main.zip), unpack it, and open the folder
+`voice-assistant` in it.
+
+**2. Double-click `install.bat`.** It downloads about 360 MB, checks every file, and builds a small program. Everything stays in the
+folder `downloads`. For the voice "john", which is free for every use, open a terminal in the folder and type
+`.\install.bat -FreeVoice`.
+
+**3. Double-click `start.bat`**, and open <http://localhost:8600>.
+
+What is different from Linux:
+
+| | Linux | Windows |
+|---|---|---|
+| Building the recognizer | with your own Rust | the installer fetches Rust for it, and deletes it afterwards |
+| Processor | one thread on each real core | half as many threads as Windows shows, and Windows places them |
+| Word lists for automatic language | from your distribution | from LibreOffice, if it is installed |
+
+If something fails, please send me the last lines of the window, your Windows version, and the browser you use.
+
 ### How to use it
 
 - **Tap** the microphone (or F9) to start, and tap again to stop. Or just stop speaking.
@@ -69,12 +97,12 @@ All of them are optional. To keep a setting, write it into a file named `.env` i
 | `STRATA_URL` | where Strata runs | `http://127.0.0.1:8080` |
 | `STRATA_API_KEY` | Strata's key, if it has one. The web page never sees it | |
 | `VOICE_PORT` | the port of this demo | `8600` |
-| `PIPER` | the Piper program | the one from `install.sh`, else the installed `piper` |
-| `PIPER_VOICES` | the folder with voices | the one from `install.sh`, else `~/.local/share/piper/voices` |
+| `PIPER` | the Piper program | the one from the installer, else the installed `piper` |
+| `PIPER_VOICES` | the folder with voices | the one from the installer, else `~/.local/share/piper/voices` |
 | `PIPER_VOICE` | the voice to begin with | `en_US-hfc_male-medium` (non-commercial use only), or `en_US-john-medium` when only that is installed |
 
 **Tip for automatic language:** install the Hunspell word lists of your languages from your Linux distribution (for example
-`hunspell-en_us` and `hunspell-de`), and then run `./install.sh` again. With them, the program notices when it has heard the
+`hunspell-en_us` and `hunspell-de`), and then run `./install.sh` again. On Windows, install LibreOffice with these languages, and then run `install.bat` again. With them, the program notices when it has heard the
 wrong language. This matters if you speak with an accent (see [the example](docs/BENCHMARK.md#an-accent-and-how-the-word-check-helps)).
 
 ## Meet Ray
@@ -89,7 +117,8 @@ He is drawn by the code, dot by dot. There are no picture files, and he costs no
 
 ## What it cannot do yet
 
-- It was tested by one person, on one Linux computer. **Windows and macOS are not tested.** The installer is for Linux.
+- It was tested by one person, on one Linux computer. **The Windows version has only been tested automatically**, without a
+  microphone, loudspeakers or Strata. **macOS is not tested**, and has no installer.
 - It runs in a web browser. **It has not been tried inside the window of Strata's desktop app.**
 - Three languages. TinyASR has models for more, but we only offer what we could check with our own ears.
 - The voice only speaks English. So Ray answers in English, whatever language you use. You can switch that off ("Reply only in
@@ -103,8 +132,8 @@ npm test
 cargo test --release --manifest-path recognizer/Cargo.toml
 ```
 
-The tests need no graphics card, no model and no Strata server. The second one needs the source that `install.sh` has
-downloaded.
+The tests need no graphics card, no model and no Strata server. The second one needs the source that the installer
+has downloaded, and Rust.
 
 - [How it works](docs/HOW_IT_WORKS.md): the way from your voice to the answer, and where to find each part.
 - [Benchmark](docs/BENCHMARK.md): how well it understands, and how we measured that.

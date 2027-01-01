@@ -1,0 +1,61 @@
+name: Voice assistant on Windows
+on:
+  push:
+    branches: [test/voice-windows]
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, folder: 'C:\voice', option: '' }
+          - { os: windows-2022, folder: 'C:\Voice Test 語音', option: '-FreeVoice' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      FOLDER: ${{ matrix.folder }}
+      VOICE_NO_PAUSE: 1
+      VOICE_PORT: 8600
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "voice-assistant\n.github" }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24.12.0' }
+      - name: Copy the folder to its place, and hide the Rust of this computer
+        shell: pwsh
+        run: |
+          Copy-Item voice-assistant $env:FOLDER -Recurse
+          Get-Command cargo, rustup -ErrorAction SilentlyContinue | ForEach-Object { Rename-Item $_.Source "$($_.Source).hidden" }
+          curl.exe -sSfL -o piper.zip https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip
+          $sum = (Get-FileHash piper.zip).Hash.ToLower()
+          Write-Host "Piper for Windows: $sum"
+          $file = Join-Path $env:FOLDER install.ps1
+          [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('PIPER_SUM_NOT_SET', $sum))
+      - name: Install
+        shell: cmd
+        run: |
+          cd /d "%FOLDER%"
+          call install.bat ${{ matrix.option }}
+      - name: Install again (nothing should be downloaded twice except Rust)
+        shell: cmd
+        run: |
+          cd /d "%FOLDER%"
+          call install.bat ${{ matrix.option }} -NoVoice
+      - name: What was installed
+        shell: pwsh
+        run: Get-ChildItem (Join-Path $env:FOLDER downloads) -Recurse -Depth 1 | Select-Object FullName, Length | Format-Table -AutoSize -Wrap
+      - name: The demo's own tests
+        shell: cmd
+        run: |
+          cd /d "%FOLDER%"
+          call npm test
+      - name: Speak, and understand what was spoken
+        shell: pwsh
+        run: |
+          $server = Start-Process cmd -ArgumentList '/c', "`"$env:FOLDER\start.bat`" > `"$env:RUNNER_TEMP\server.log`" 2>&1" -PassThru -WindowStyle Hidden
+          node "$env:GITHUB_WORKSPACE\.github\voice-windows-check.mjs"
+          $result = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP\server.log"
+          exit $result
