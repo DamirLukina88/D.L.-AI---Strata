@@ -6,7 +6,6 @@ permissions:
   contents: read
 jobs:
   windows:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +97,13 @@ jobs:
           Start-Process cmd.exe -ArgumentList '/c', "`"`"$env:FOLDER\start.bat`"`"" -RedirectStandardOutput "$env:RUNNER_TEMP\server.log" -RedirectStandardError "$env:RUNNER_TEMP\errors.log" -WindowStyle Hidden
           node "$env:GITHUB_WORKSPACE\.github\voice-windows-check.mjs" 8655
           $result = $LASTEXITCODE
+          # a German voice, which is found while the server runs: German speech makes the recognizer use the German word list
+          foreach ($ending in 'onnx', 'onnx.json') {
+            curl.exe -sSfL -o "$env:RUNNER_TEMP\german.$ending" "https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/high/de_DE-thorsten-high.$ending"
+            [IO.File]::Copy("$env:RUNNER_TEMP\german.$ending", "$env:FOLDER\downloads\voices\de_DE-thorsten-high.$ending")
+          }
+          node "$env:GITHUB_WORKSPACE\.github\voice-german-check.mjs" 8655
+          if ($result -eq 0) { $result = $LASTEXITCODE }
           Get-Content "$env:RUNNER_TEMP\server.log", "$env:RUNNER_TEMP\errors.log"
           if (Select-String -Path "$env:RUNNER_TEMP\errors.log" -Pattern 'cannot be used') { throw 'A word list cannot be used' }
           exit $result
@@ -120,7 +126,7 @@ jobs:
             foreach ($ending in 'aff', 'dic') { curl.exe -sSfL -o "$to\$(($list -split '/')[1]).$ending" "$from/$list.$ending" }
           }
           $env:VOICE_NO_PAUSE = 1; & cmd.exe /c "voice-assistant\install.bat -FreeVoice"; if ($LASTEXITCODE -ne 0) { exit 1 }
-          foreach ($ending in 'onnx', 'onnx.json') { curl.exe -sSfL -o "voice-assistant\downloads\voices\de_DE-thorsten-medium.$ending" "https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/medium/de_DE-thorsten-medium.$ending" }
+          foreach ($ending in 'onnx', 'onnx.json') { curl.exe -sSfL -o "voice-assistant\downloads\voices\de_DE-thorsten-high.$ending" "https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/high/de_DE-thorsten-high.$ending" }
       - name: German speech
         shell: pwsh
         run: |
@@ -143,12 +149,11 @@ jobs:
           for l in en_US de_DE hr_HR; do echo "$l: $(grep -am1 '^SET' /usr/share/hunspell/$l.aff)"; done; cargo --version
           cd voice-assistant; ./install.sh --free-voice; npm test 2>&1 | grep -E "^(✖|ℹ (pass|fail))"
           for l in en_US de_DE hr_HR; do echo "$l now: $(grep -am1 '^SET' downloads/models/words/$l.aff)"; done
-          for e in onnx onnx.json; do curl -sSfL -o downloads/voices/de_DE-thorsten-medium.$e https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/medium/de_DE-thorsten-medium.$e; done
+          for e in onnx onnx.json; do curl -sSfL -o downloads/voices/de_DE-thorsten-high.$e https://huggingface.co/rhasspy/piper-voices/resolve/a6a610ca99eea18a5730d7db5b46ad129b80d5ac/de/de_DE/thorsten/high/de_DE-thorsten-high.$e; done
       - name: German speech
         run: |
           (cd voice-assistant; npm start > "$RUNNER_TEMP/server.log" 2>&1 &) ; result=0; node .github/voice-german-check.mjs || result=$?; grep -v "dictation in" "$RUNNER_TEMP/server.log" || true; exit $result
   firefox:
-    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:

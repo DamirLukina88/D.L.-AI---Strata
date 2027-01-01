@@ -113,6 +113,10 @@ All of them are optional. To keep a setting, write it into a file named `.env` i
 | `PIPER_VOICES` | the folder with voices | the one from the installer, else `~/.local/share/piper/voices` |
 | `PIPER_VOICE` | the voice to begin with | `en_US-hfc_male-medium` (non-commercial use only), else `en_US-john-medium`, else any voice that is installed |
 
+**Other voices:** put the two files of a voice from [Piper's collection](https://huggingface.co/rhasspy/piper-voices) (`.onnx` and
+`.onnx.json`) into `downloads/voices`. Not all of them work with the version of Piper that the installer fetches
+(`en_US-joe-medium` does not, for example). If a voice stays silent, choose another one.
+
 **Tip for automatic language:** install the Hunspell word lists of your languages from your Linux distribution (for example
 `hunspell-en_us` and `hunspell-de`), and then run `./install.sh` again. On Windows, install LibreOffice with these languages, and
 then run `install.bat` again. With them, the program notices when it has heard the wrong language. This matters if you speak with an accent (see [the example](docs/BENCHMARK.md#an-accent-and-how-the-word-check-helps)).

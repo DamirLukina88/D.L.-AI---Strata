@@ -111,7 +111,8 @@ async function runPiper(program: string, options: string[], line: string, gone: 
     problem = error instanceof Error ? error.message : String(error);
   }
   if (!gone.aborted) console.error(`piper: ${problem.trim()}`);
-  throw new WebError(500, 'Piper could not speak this text.');
+  // Piper's own words are in the window of the server. A usual reason: some voice files need another version of Piper.
+  throw new WebError(500, 'Piper could not speak this text. If that happens with every text, choose another voice.');
 }
 
 /** How many samples make one second of this voice. Its description says so, and most voices use 22,050. */

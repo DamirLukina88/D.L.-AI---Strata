@@ -1,6 +1,6 @@
 // Real German from a German voice: is it recognised, in which language, and are the word lists used?
 import assert from 'node:assert/strict'; import os from 'node:os';
-const base = `http://127.0.0.1:${process.argv[2] ?? 8600}`; const voice = 'de_DE-thorsten-medium';
+const base = `http://127.0.0.1:${process.argv[2] ?? 8600}`; const voice = process.argv[3] ?? 'de_DE-thorsten-high';
 const post = async (path, body) => { const a = await fetch(base + path, { method: 'POST', body }); if (!a.ok) throw new Error(`${path}: ${a.status} ${await a.text()}`); return a; };
 let status; for (let i = 0; i < 60 && !status; i++) { status = await fetch(`${base}/api/status`).then((a) => a.json()).catch(() => undefined); if (!status) await new Promise((r) => setTimeout(r, 500)); }
 console.log(os.platform(), '|', os.cpus()[0].model, '|', os.cpus().length, 'threads |', JSON.stringify(status));
