@@ -1275,7 +1275,7 @@ def make_handler(svc: Service):
                 # this server: a diagram in an answer could name one elsewhere, and its address would carry away what Ray
                 # knows, without a click (Mermaid fetches it while it draws, before app-13-diagram.js can look at the result)
                 self.send_header("Content-Security-Policy", "frame-src 'none'; frame-ancestors 'self'; img-src 'self' data: blob:; "
-                                 "style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'")
+                                 "media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'")
                 self.send_header("X-Frame-Options", "SAMEORIGIN")
                 self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
                 self.send_header("Pragma", "no-cache")

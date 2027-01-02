@@ -133,7 +133,7 @@ const tests = {
     assert.ok(markdown("```md\n- a\n  ```js\n  x\n  ```\n```\nEnd").endsWith("<p>End</p>"));                        // a fence inside code that stands at the left
   },
 };
-const diagrams = () => new Function(`${cut("function ownDiagram", "function cleanDiagram")}\nreturn {ownDiagram, wantsPicture, diagramKind, repairDiagram, withoutAddresses};`)();
+const diagrams = () => new Function(`${cut("const plainStyle", "function cleanDiagram")}\nreturn {ownDiagram, wantsPicture, diagramKind, repairDiagram, withoutAddresses};`)();
 tests["a diagram brings no settings and no addresses of its own"] = () => {
   const {ownDiagram, wantsPicture, diagramKind, withoutAddresses} = diagrams(), flow = "flowchart TD\nA --> B";
   assert.strictEqual(ownDiagram('%%{init: {"themeCSS": ".a{fill:url(http://x/)}"}}%%\n' + flow), flow);

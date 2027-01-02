@@ -24,14 +24,17 @@ function diagramLook(theme) {
 }
 
 // The diagram without settings of its own (they can hold style sheets and HTML): only a title may stand above it.
+const plainStyle = (style) => !/\\|(?<!\b(?:rgb|hsl)a?)\(/i.test(style);
 function ownDiagram(text) {
-  return text.replace(/%%\{[\s\S]*?(\}%%|$)/g, "").replace(/^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(\n|$)/, (all, head) => {
+  const own = text.replace(/%%\{[\s\S]*?(\}%%|$)/g, "").replace(/^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(\n|$)/, (all, head) => {
     const title = head.match(/^title:[ \t]*[^\s{[&*!|>].*$/m);
     return title ? `---\n${title[0]}\n---\n` : "";
-  }).trim();
+  }).replace(/(^|;)[ \t]*(?:style|classDef|linkStyle)\b.*$/gim, (line, start) => (plainStyle(line) ? line : start)).trim();
+  return diagramKind(own) === "sequencediagram" ? own.replace(/^[ \t]*rect\b.*$/gim, (line) => (plainStyle(line) ? line : "rect transparent")) : own;
 }
 // A picture from another address: "img" in the data of a box (A@{ img: "https://..." }), also in another spelling ("\x69mg")
 const wantsPicture = (text) => /@\{/.test(text) && (/\bimg["']?\s*:/i.test(text) || [...text.matchAll(/"([^"\n]*)"\s*:/g)].some((m) => m[1].includes("\\")));
+const LABEL_RULES = {FORBID_TAGS: ["style", "img", "image", "feimage", "picture", "source", "track", "audio", "video", "input"], FORBID_ATTR: ["style", "src", "srcset", "poster", "background"]};
 // its first word: flowchart, sequenceDiagram, ...
 const diagramKind = (text) => (text.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^[ \t]*%%.*$/gm, "").trim().match(/^[\w-]+/) || [""])[0].toLowerCase();
 
@@ -89,7 +92,7 @@ async function drawDiagram(d, theme) {
   if (diagramTheme() !== theme) return;
   const look = diagramLook(theme);
   mermaid.initialize({
-    startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, htmlLabels: false, flowchart: {htmlLabels: false}, gantt: {useWidth: 640}, fontFamily: look.fontFamily,
+    startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, dompurifyConfig: LABEL_RULES, htmlLabels: false, flowchart: {htmlLabels: false}, gantt: {useWidth: 640}, fontFamily: look.fontFamily,
     sequence: {width: 110, actorMargin: 30, diagramMarginX: 8, actorFontSize: 14, messageFontSize: 14, noteFontSize: 14},        // narrower than usual, for a phone
     // the page's colours fit boxes and arrows; a pie, a mind map or a time line needs the many colours of Mermaid's own themes
     ...(plain ? {theme: "base", themeVariables: look} : {theme: theme === "light" ? "default" : "dark"}),
